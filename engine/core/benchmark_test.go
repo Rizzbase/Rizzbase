@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	rizzcrypto "rizzbase/engine/crypto"
 )
 
 const benchmarkPassphrase = "rizzbase-benchmark-only"
@@ -50,6 +52,10 @@ func benchmarkBySize(b *testing.B, run func(*testing.B, int, string, string, str
 	b.Helper()
 	for _, yapCount := range benchmarkYapCounts {
 		b.Run(fmt.Sprintf("Yaps=%d", yapCount), func(b *testing.B) {
+			// Benchmarks pay the production KDF cost so timings include the
+			// derivation users pay; TestMain lowers it for ordinary tests.
+			rizzcrypto.Iterations = rizzcrypto.DefaultIterations
+			b.Cleanup(func() { rizzcrypto.Iterations = testIterations })
 			b.StopTimer()
 			path, lobbyID, yapID := benchmarkProject(b, yapCount)
 			info, err := os.Stat(path)

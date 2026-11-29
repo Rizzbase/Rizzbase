@@ -8,7 +8,7 @@ encrypted Project files:
 
 ## Run from this repository
 
-The published `rizzbase@1.1.0` includes these features. The example scripts
+The published `rizzbase@1.2.0` includes these features. The example scripts
 import the SDK from this repository, so build the local SDK and engine to run
 them against the checked-out source:
 
@@ -17,7 +17,7 @@ cd sdk
 npm install
 npm run build
 cd ../engine
-go build -ldflags="-X main.version=1.1.0" -o /tmp/rizzbase-engine ./cmd/rizzbase
+go build -ldflags="-X main.version=1.3.0" -o /tmp/rizzbase-engine ./cmd/rizzbase
 cd ..
 ```
 

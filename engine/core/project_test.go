@@ -473,3 +473,17 @@ func TestBulkCreateYapsIsAtomic(t *testing.T) {
 		t.Fatalf("unexpected batch contents: %#v %v", yaps, err)
 	}
 }
+
+func TestListLobbiesForUncreatedProject(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing.rizz")
+	lobbies, err := ListLobbies(path, "test-only passphrase")
+	if err != nil {
+		t.Fatalf("list lobbies for uncreated project: %v", err)
+	}
+	if len(lobbies) != 0 {
+		t.Fatalf("expected no lobbies, got %+v", lobbies)
+	}
+	if _, err := OpenProject(path, "test-only passphrase"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("open must still report a missing project: %v", err)
+	}
+}

@@ -13,12 +13,19 @@ import (
 )
 
 const (
-	// V1 fixes the KDF cost rather than accepting attacker-controlled costs.
-	Iterations = 600_000
-	saltSize   = 16
-	nonceSize  = 12
-	headerSize = 8 + saltSize + nonceSize
+	// DefaultIterations is the PBKDF2 cost for V1 project files. The format
+	// fixes the KDF cost rather than accepting attacker controlled costs.
+	DefaultIterations = 600_000
+	saltSize          = 16
+	nonceSize         = 12
+	headerSize        = 8 + saltSize + nonceSize
 )
+
+// Iterations is the PBKDF2 cost Seal and Open derive keys with. Production
+// code must leave it at DefaultIterations. Tests may lower it so suites that
+// open many projects stay fast; the file format stores no iteration count,
+// so a file sealed at one cost opens only while the same cost is set.
+var Iterations = DefaultIterations
 
 var (
 	magic             = [8]byte{'R', 'I', 'Z', 'Z', 1, 1, 0, 0}

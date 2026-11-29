@@ -347,8 +347,9 @@ npx tsc --noEmit --strict --target ES2022 --module Node16 \
 Go 1.24+ and Node.js 20+ are required. The SDK's tests build the local Go CLI
 and exercise it using temporary encrypted projects. Binary releases build six
 OS/architecture variants when a matching version tag is pushed. The latest
-engine release is `v1.3.0`. Node.js and Python package metadata is aligned to
-`1.3.0` in the source tree; those package versions have not been published.
+engine release is `v1.3.0`. The published Node.js and Python packages are at
+`1.2.0` on npm and PyPI. The source tree already carries `1.3.0` package
+metadata for the next SDK release, which has not been published yet.
 The Go SDK has no `go.mod` version field; its Go module version is assigned
 through version tags.
 See the [conformance snapshot](conformance/README.md#recorded-v2-conformance-snapshot)

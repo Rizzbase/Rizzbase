@@ -263,6 +263,11 @@ test("PROJECT_BUSY includes structured owner context and preserves the lock", as
   assert.equal((await readFile(join(`${path}.lock`, "lock.json"), "utf8")).includes("0123456789abcdef0123456789abcdef"), true);
 });
 
+test("SDK lists no lobbies before the project is created", async () => {
+  const db = new Rizzbase(join(directory, "uncreated.rizz"), "passphrase", { binaryPath: binary });
+  assert.deepEqual(await db.listLobbies(), []);
+});
+
 test("package supports named ES module imports", async () => {
   const imported = await import(pathToFileURL(join(__dirname, "../dist/index.js")));
   assert.equal(typeof imported.Rizzbase, "function");

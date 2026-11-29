@@ -41,9 +41,14 @@ class BinaryResolutionTests(unittest.TestCase):
             executable = pathlib.Path(directory) / ("rizzbase.exe" if os.name == "nt" else "rizzbase")
             executable.write_text("binary")
             executable.chmod(0o755)
-            with patch.dict(os.environ, {"PATH": directory}, clear=False):
+            # RIZZBASE_BINARY outranks PATH in the SDK's resolution order, so
+            # scrub it from the environment or a developer who set it (as the
+            # docs suggest) would see this test fail for a non bug.
+            environment = {key: value for key, value in os.environ.items() if key != "RIZZBASE_BINARY"}
+            environment["PATH"] = directory
+            with patch.dict(os.environ, environment, clear=True):
                 self.assertEqual(_resolve_binary(None), str(executable.resolve()))
-            with patch.dict(os.environ, {"PATH": directory}, clear=False):
+            with patch.dict(os.environ, environment, clear=True):
                 executable.unlink()
                 with self.assertRaises(RizzbaseError) as caught:
                     _resolve_binary(None)

@@ -16,7 +16,9 @@ import (
 	rizzsync "rizzbase/engine/sync"
 )
 
-var version = "dev"
+// version is the engine release this source tree builds. Release builds
+// override it with -ldflags "-X main.version=<semver>".
+var version = "1.3.0"
 
 const projectFormatVersion = 2
 

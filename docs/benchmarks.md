@@ -90,7 +90,7 @@ cd sdk
 npm ci
 npm run build
 cd ../engine
-go build -ldflags="-X main.version=1.2.0" -o /tmp/rizzbase ./cmd/rizzbase
+go build -ldflags="-X main.version=1.3.0" -o /tmp/rizzbase ./cmd/rizzbase
 cd ..
 python -m pip install ./python
 export RIZZBASE_BINARY=/tmp/rizzbase

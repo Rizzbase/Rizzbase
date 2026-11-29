@@ -182,7 +182,6 @@ func TestAllOperationDispatches(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "not-created.rizz")
 	requests := []request{
 		{Operation: "lobby.create", Path: path, Name: "general", Passphrase: "test-only"},
-		{Operation: "lobby.list", Path: path, Passphrase: "test-only"},
 		{Operation: "lobby.delete", Path: path, LobbyID: "lobby", Passphrase: "test-only"},
 		{Operation: "yap.create", Path: path, LobbyID: "lobby", YapID: "yap", Data: json.RawMessage(`true`), Passphrase: "test-only"},
 		{Operation: "yap.get", Path: path, LobbyID: "lobby", YapID: "yap", Passphrase: "test-only"},
@@ -200,5 +199,23 @@ func TestAllOperationDispatches(t *testing.T) {
 		if !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("%s didn't reach storage: %v", req.Operation, err)
 		}
+	}
+
+	// lobby.list is the one read that tolerates a missing project: it
+	// reports an empty list so create-if-missing flows can probe with it.
+	data, err := json.Marshal(request{Operation: "lobby.list", Path: path, Passphrase: "test-only"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := run(bytes.NewReader(data), &out); err != nil {
+		t.Fatalf("lobby.list on a missing project: %v", err)
+	}
+	var res response
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if !res.OK || len(res.Lobbies) != 0 {
+		t.Fatalf("lobby.list on a missing project: %+v", res)
 	}
 }

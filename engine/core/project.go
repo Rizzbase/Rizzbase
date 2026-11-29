@@ -516,6 +516,12 @@ func CreateLobby(path, passphrase, name string, lockWait ...time.Duration) (Lobb
 func ListLobbies(path, passphrase string) ([]Lobby, error) {
 	project, err := OpenProject(path, passphrase)
 	if err != nil {
+		// A project that has not been created yet has no lobbies. Listing
+		// them is how create-if-missing flows probe for work, so report an
+		// empty list instead of an error.
+		if errors.Is(err, os.ErrNotExist) {
+			return []Lobby{}, nil
+		}
 		return nil, err
 	}
 	lobbies := make([]Lobby, 0, len(project.Lobbies))
