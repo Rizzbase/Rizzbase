@@ -10,7 +10,7 @@ import (
 	"rizzbase/engine/storage"
 )
 
-func TestProjectIndexesPersistUpdateAndAccelerateQueries(t *testing.T) {
+func TestProjectIndexesPersistUpdateAndQuery(t *testing.T) {
 	for _, paged := range []bool{false, true} {
 		t.Run(map[bool]string{false: "v1", true: "v2"}[paged], func(t *testing.T) {
 			path, passphrase, lobbyID := createIndexedTestProject(t, paged)
@@ -26,7 +26,8 @@ func TestProjectIndexesPersistUpdateAndAccelerateQueries(t *testing.T) {
 				Where: []Filter{{Field: "meta.status", Operator: "==", Value: json.RawMessage(`"open"`)}},
 				OrderBy: &OrderBy{Field: "meta.rank", Direction: "asc"},
 			})
-			if err != nil || len(page.Yaps) != 2 || page.Yaps[0].ID != "second" || page.Yaps[1].ID != "third" {
+			if err != nil || len(page.Yaps) != 3 ||
+				page.Yaps[0].ID != "second" || page.Yaps[1].ID != "third" || page.Yaps[2].ID != "first" {
 				t.Fatalf("indexed query = %+v, %v", page, err)
 			}
 
@@ -44,7 +45,7 @@ func TestProjectIndexesPersistUpdateAndAccelerateQueries(t *testing.T) {
 			}
 
 			project, err := OpenProject(path, passphrase)
-			if err != nil || len(project.Lobbies[lobbyID].Yaps) != 1 {
+			if err != nil || len(project.Lobbies[lobbyID].Yaps) != 2 {
 				t.Fatalf("index metadata changed Project payload: project=%+v err=%v", project, err)
 			}
 			sidecar := indexSidecarPath(path)
