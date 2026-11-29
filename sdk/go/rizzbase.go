@@ -234,6 +234,37 @@ type YapInput struct {
 	Data any    `json:"data"`
 }
 
+// BatchMutation is one ordered Lobby or Yap create, update, or delete.
+// Data is required (and may be nil/JSON null) for Yap create and update.
+type BatchMutation struct {
+	Operation string
+	LobbyID   string
+	YapID     string
+	Name      string
+	Data      any
+}
+
+func (mutation BatchMutation) MarshalJSON() ([]byte, error) {
+	fields := map[string]any{"operation": mutation.Operation}
+	switch mutation.Operation {
+	case "lobby.create", "lobby.update":
+		fields["lobbyId"] = mutation.LobbyID
+		fields["name"] = mutation.Name
+	case "lobby.delete":
+		fields["lobbyId"] = mutation.LobbyID
+	case "yap.create", "yap.update":
+		fields["lobbyId"] = mutation.LobbyID
+		fields["yapId"] = mutation.YapID
+		fields["data"] = mutation.Data
+	case "yap.delete":
+		fields["lobbyId"] = mutation.LobbyID
+		fields["yapId"] = mutation.YapID
+	default:
+		return nil, fmt.Errorf("unsupported batch mutation operation")
+	}
+	return json.Marshal(fields)
+}
+
 type Event struct {
 	ID        string          `json:"id"`
 	Kind      string          `json:"kind"`
@@ -273,6 +304,7 @@ type LockDiagnostics struct {
 type DoctorReport struct {
 	Exists             bool            `json:"exists"`
 	Regular            bool            `json:"regular"`
+	Paged              bool            `json:"paged"`
 	Readable           bool            `json:"readable"`
 	EncodedSize        int64           `json:"encodedSize"`
 	FormatVersion      int             `json:"formatVersion"`
@@ -546,7 +578,7 @@ func ensureCompatible(parent context.Context, binary string) error {
 		ProjectFormatVersion int    `json:"projectFormatVersion"`
 	}
 	if err := json.Unmarshal(collector.data.Bytes(), &version); err != nil ||
-		!validEngineVersion(version.Version) || version.ProjectFormatVersion != 1 {
+		!validEngineVersion(version.Version) || version.ProjectFormatVersion < 1 || version.ProjectFormatVersion > 2 {
 		return incompatibleError()
 	}
 	versionMu.Lock()
@@ -571,7 +603,7 @@ func incompatibleError() error {
 func knownEngineError(code string) ErrorCode {
 	switch ErrorCode(code) {
 	case CodeInvalidArgument, CodeAuthenticationFailed, CodeInvalidFormat, CodeProjectBusy,
-		CodeLobbyNotFound, CodeYapNotFound, CodeYapExists, CodeFileNotFound, CodeFileExists,
+		CodeLobbyNotFound, CodeLobbyExists, CodeYapNotFound, CodeYapExists, CodeFileNotFound, CodeFileExists,
 		CodePermissionDenied, CodeInvalidBackup, CodeInvalidCursor, CodeEngineError,
 		CodeSyncNotEnabled, CodeSyncIdentityUnavailable, CodeSyncAlreadyEnabled, CodeSyncConflict,
 		CodeSyncConflictNotFound, CodeSyncInvalidState, CodeSyncHistoryLimit, CodeSyncUnsupportedKey,
@@ -593,7 +625,9 @@ func safeEngineMessage(message string) string {
 }
 
 func isWriteOperation(operation string) bool {
-	return strings.HasPrefix(operation, "lobby.create") || strings.HasPrefix(operation, "lobby.delete") ||
+	return strings.HasPrefix(operation, "create.paged") || strings.HasPrefix(operation, "project.migrate") ||
+		strings.HasPrefix(operation, "project.batch") ||
+		strings.HasPrefix(operation, "lobby.create") || strings.HasPrefix(operation, "lobby.delete") ||
 		strings.HasPrefix(operation, "yap.create") || strings.HasPrefix(operation, "yap.bulkCreate") ||
 		strings.HasPrefix(operation, "yap.update") || strings.HasPrefix(operation, "yap.delete") ||
 		strings.HasPrefix(operation, "sync.initialize") || strings.HasPrefix(operation, "sync.identity.attach") ||
@@ -700,6 +734,62 @@ func (db *DB) DeleteLobby(ctx context.Context, lobbyID string) error {
 	return err
 }
 
+// ApplyBatch atomically applies 1–100 ordered Lobby/Yap mutations.
+func (db *DB) ApplyBatch(ctx context.Context, mutations []BatchMutation) error {
+	if len(mutations) == 0 || len(mutations) > 100 {
+		return invalid("mutations must be a non-empty slice of at most 100 items.")
+	}
+	for _, mutation := range mutations {
+		if err := validateBatchMutation(mutation); err != nil {
+			return err
+		}
+	}
+	_, err := db.request(ctx, "project.batch", map[string]any{"mutations": mutations})
+	return err
+}
+
+func validateBatchMutation(mutation BatchMutation) error {
+	validID := func(value string) bool {
+		return strings.TrimSpace(value) != "" && len([]byte(value)) <= 128
+	}
+	if !validID(mutation.LobbyID) {
+		return invalid("Lobby IDs must be between 1 and 128 bytes.")
+	}
+	switch mutation.Operation {
+	case "lobby.create", "lobby.update":
+		if mutation.YapID != "" || mutation.Data != nil {
+			return invalid(mutation.Operation + " accepts only lobbyId and name.")
+		}
+		if strings.TrimSpace(mutation.Name) == "" || len([]byte(mutation.Name)) > 256 {
+			return invalid("Lobby names must be between 1 and 256 bytes.")
+		}
+	case "lobby.delete":
+		if mutation.YapID != "" || mutation.Name != "" || mutation.Data != nil {
+			return invalid("lobby.delete accepts only lobbyId.")
+		}
+	case "yap.create", "yap.update":
+		if mutation.Name != "" {
+			return invalid(mutation.Operation + " does not accept name.")
+		}
+		if !validID(mutation.YapID) {
+			return invalid("Yap IDs must be between 1 and 128 bytes.")
+		}
+		if _, err := json.Marshal(mutation.Data); err != nil {
+			return invalid("Yaps must contain only JSON values.")
+		}
+	case "yap.delete":
+		if mutation.Name != "" || mutation.Data != nil {
+			return invalid("yap.delete accepts only lobbyId and yapId.")
+		}
+		if !validID(mutation.YapID) {
+			return invalid("Yap IDs must be between 1 and 128 bytes.")
+		}
+	default:
+		return invalid("Unsupported batch mutation operation.")
+	}
+	return nil
+}
+
 func (db *DB) CreateYap(ctx context.Context, lobbyID, yapID string, data any) (*Yap, error) {
 	if _, err := json.Marshal(data); err != nil {
 		return nil, invalid("Yaps must contain only JSON values.")
@@ -782,6 +872,38 @@ func (db *DB) DeleteYap(ctx context.Context, lobbyID, yapID string) error {
 
 func (db *DB) Create(ctx context.Context, name string) (*Project, error) {
 	response, err := db.request(ctx, "create", map[string]any{"name": name})
+	if err != nil {
+		return nil, err
+	}
+	if response.Project == nil {
+		return nil, sdkError(CodeEngineProtocolError, "Engine response omitted the Project.", nil)
+	}
+	return response.Project, nil
+}
+
+func (db *DB) CreatePaged(ctx context.Context, name string) (*Project, error) {
+	response, err := db.request(ctx, "create.paged", map[string]any{"name": name})
+	if err != nil {
+		return nil, err
+	}
+	if response.Project == nil {
+		return nil, sdkError(CodeEngineProtocolError, "Engine response omitted the Project.", nil)
+	}
+	return response.Project, nil
+}
+
+func (db *DB) MigrateToPaged(ctx context.Context, destinationPath string) (*Project, error) {
+	if !strings.HasSuffix(destinationPath, ".rizz") {
+		return nil, invalid("Invalid destination path: expected a .rizz file.")
+	}
+	destination, err := filepath.Abs(destinationPath)
+	if err != nil {
+		return nil, sdkError(CodeInvalidArgument, "Invalid migration destination path.", err)
+	}
+	if filepath.Clean(destination) == filepath.Clean(db.path) {
+		return nil, invalid("Migration destination must differ from the source Project path.")
+	}
+	response, err := db.request(ctx, "project.migrate", map[string]any{"destinationPath": destination})
 	if err != nil {
 		return nil, err
 	}

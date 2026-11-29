@@ -7,11 +7,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
 const atomicCrashPathEnv = "RIZZBASE_ATOMIC_CRASH_PATH"
+const lockCrashPathEnv = "RIZZBASE_LOCK_CRASH_PATH"
 
 func TestAtomicWriteCrashHelper(t *testing.T) {
 	path := os.Getenv(atomicCrashPathEnv)
@@ -22,6 +24,24 @@ func TestAtomicWriteCrashHelper(t *testing.T) {
 	err := writeAtomicallyBeforePublish(path, bytes.Repeat([]byte("replacement"), 1<<15), true, func() error {
 		if err := os.WriteFile(readyPath, []byte("ready"), 0600); err != nil {
 			return err
+		}
+		for {
+			time.Sleep(time.Hour)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestModifyCrashHelper(t *testing.T) {
+	path := os.Getenv(lockCrashPathEnv)
+	if path == "" {
+		return
+	}
+	err := Modify(path, "passphrase", func([]byte) ([]byte, error) {
+		if err := os.WriteFile(path+".mutating", []byte("ready"), 0600); err != nil {
+			return nil, err
 		}
 		for {
 			time.Sleep(time.Hour)
@@ -98,6 +118,80 @@ func TestAtomicWriteCrashBeforePublishPreservesOriginal(t *testing.T) {
 	}
 	if !bytes.Equal(partial, bytes.Repeat([]byte("replacement"), 1<<15)) {
 		t.Fatal("temporary file was not fully written before simulated crash")
+	}
+}
+
+func TestAtomicWriteFailureBeforePublishPreservesOriginal(t *testing.T) {
+	directory := t.TempDir()
+	path := filepath.Join(directory, "write.rizz")
+	original := []byte("original snapshot")
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	publishErr := errors.New("injected publish failure")
+	err := writeAtomicallyBeforePublish(path, []byte("replacement"), true, func() error {
+		return publishErr
+	})
+	if !errors.Is(err, publishErr) {
+		t.Fatalf("writeAtomicallyBeforePublish error = %v, want %v", err, publishErr)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("original file changed: %q, %v", got, err)
+	}
+	temporaryFiles, err := filepath.Glob(filepath.Join(directory, ".rizzbase-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(temporaryFiles) != 0 {
+		t.Fatalf("temporary atomic-write files were left behind: %v", temporaryFiles)
+	}
+}
+
+func TestModifyRecoversLockAfterWriterProcessCrashes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "crashed-writer.rizz")
+	if err := Create(path, "passphrase", []byte("before")); err != nil {
+		t.Fatal(err)
+	}
+
+	command := exec.Command(os.Args[0], "-test.run=^TestModifyCrashHelper$")
+	command.Env = append(os.Environ(), lockCrashPathEnv+"="+path)
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	readyPath := path + ".mutating"
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(readyPath); err == nil {
+			break
+		} else if !errors.Is(err, os.ErrNotExist) {
+			_ = command.Process.Kill()
+			_ = command.Wait()
+			t.Fatalf("inspect writer readiness: %v", err)
+		}
+		if time.Now().After(deadline) {
+			_ = command.Process.Kill()
+			_ = command.Wait()
+			t.Fatal("writer did not reach the in-mutation point")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err := command.Process.Kill(); err != nil {
+		_ = command.Wait()
+		t.Fatalf("kill writer while holding project lock: %v", err)
+	}
+	if err := command.Wait(); err == nil {
+		t.Fatal("writer unexpectedly exited before it was killed")
+	}
+
+	if err := Modify(path, "passphrase", func([]byte) ([]byte, error) {
+		return []byte("after"), nil
+	}); err != nil {
+		t.Fatalf("next write did not recover the crashed writer's lock: %v", err)
+	}
+	got, err := Read(path, "passphrase")
+	if err != nil || string(got) != "after" {
+		t.Fatalf("unexpected project contents after crash recovery: %q, %v", got, err)
 	}
 }
 
@@ -317,5 +411,174 @@ func TestModifyDoesNotWaitOnUnknownLock(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed > 100*time.Millisecond {
 		t.Fatalf("waited on an unknown lock for %s", elapsed)
+	}
+	if _, err := os.Stat(filepath.Join(lockPath, "lock.json")); err != nil {
+		t.Fatalf("unknown lock metadata was removed: %v", err)
+	}
+}
+
+func TestModifyAutomaticallyRecoversStaleOrIncompleteLocks(t *testing.T) {
+	for _, name := range []string{"stale", "empty", "interrupted"} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "recover.rizz")
+			if err := Create(path, "passphrase", []byte("0")); err != nil {
+				t.Fatal(err)
+			}
+			lockPath := path + ".lock"
+			if err := os.Mkdir(lockPath, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if name == "stale" {
+				metadata, err := newLockMetadata()
+				if err != nil {
+					t.Fatal(err)
+				}
+				metadata.PID = 2_147_483_647
+				if err := writeLockMetadata(filepath.Join(lockPath, "lock.json"), metadata); err != nil {
+					t.Fatal(err)
+				}
+			} else if name == "interrupted" {
+				if err := os.WriteFile(filepath.Join(lockPath, ".lock-interrupted"), []byte("partial"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := Modify(path, "passphrase", func([]byte) ([]byte, error) {
+				return []byte("1"), nil
+			})
+			if err != nil {
+				t.Fatalf("write did not recover %s lock: %v", name, err)
+			}
+			got, err := Read(path, "passphrase")
+			if err != nil || string(got) != "1" {
+				t.Fatalf("unexpected project contents after recovery: %q, %v", got, err)
+			}
+			if report := Diagnose(path); report.Lock.Present {
+				t.Fatalf("recovered lock remained present: %#v", report.Lock)
+			}
+		})
+	}
+}
+
+func TestModifySerializesConcurrentWritersDuringStaleRecovery(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), "concurrent.rizz.lock")
+	if err := os.Mkdir(lockPath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := newLockMetadata()
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata.PID = 2_147_483_647
+	if err := writeLockMetadata(filepath.Join(lockPath, "lock.json"), metadata); err != nil {
+		t.Fatal(err)
+	}
+
+	const writers = 8
+	var group sync.WaitGroup
+	errors := make(chan error, writers)
+	var committed sync.Mutex
+	committedWrites := 0
+	for range writers {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			metadata, err := newLockMetadata()
+			if err != nil {
+				errors <- err
+				return
+			}
+			_, err = acquireLock(lockPath, metadata, 5*time.Second)
+			if err != nil {
+				errors <- err
+				return
+			}
+			committed.Lock()
+			committedWrites++
+			committed.Unlock()
+			errors <- removeOwnedLock(lockPath, metadata.Token)
+		}()
+	}
+	group.Wait()
+	close(errors)
+	for err := range errors {
+		if err != nil {
+			t.Fatalf("concurrent write failed: %v", err)
+		}
+	}
+
+	if committedWrites != writers {
+		t.Fatalf("expected %d serialized writers, got %d", writers, committedWrites)
+	}
+}
+
+func TestModifyPreservesUnexpectedEntriesInStaleLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "unexpected.rizz")
+	if err := Create(path, "passphrase", []byte("before")); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := path + ".lock"
+	if err := os.Mkdir(lockPath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := newLockMetadata()
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata.PID = 2_147_483_647
+	if err := writeLockMetadata(filepath.Join(lockPath, "lock.json"), metadata); err != nil {
+		t.Fatal(err)
+	}
+	unexpectedPath := filepath.Join(lockPath, "user-data")
+	if err := os.WriteFile(unexpectedPath, []byte("preserve"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	err = Modify(path, "passphrase", func(data []byte) ([]byte, error) {
+		return data, nil
+	})
+	if err == nil {
+		t.Fatal("expected recovery to fail closed on an unexpected lock entry")
+	}
+	if data, readErr := os.ReadFile(unexpectedPath); readErr != nil || string(data) != "preserve" {
+		t.Fatalf("unexpected lock entry was not preserved: %q, %v", data, readErr)
+	}
+}
+
+func TestModifyDoesNotRecoverStaleSymlinkLockDirectory(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "symlink.rizz")
+	if err := Create(path, "passphrase", []byte("before")); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "target")
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := newLockMetadata()
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata.PID = 2_147_483_647
+	targetMetadata := filepath.Join(target, "lock.json")
+	if err := writeLockMetadata(targetMetadata, metadata); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := path + ".lock"
+	if err := os.Symlink(target, lockPath); err != nil {
+		t.Skipf("symlink creation is unavailable: %v", err)
+	}
+
+	err = Modify(path, "passphrase", func([]byte) ([]byte, error) {
+		return []byte("after"), nil
+	})
+	if err == nil {
+		t.Fatal("write unexpectedly recovered a symlink lock path")
+	}
+	if _, err := os.Stat(targetMetadata); err != nil {
+		t.Fatalf("target lock metadata was removed: %v", err)
+	}
+	got, err := Read(path, "passphrase")
+	if err != nil || string(got) != "before" {
+		t.Fatalf("symlink lock changed project contents: %q, %v", got, err)
 	}
 }

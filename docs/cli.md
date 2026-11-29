@@ -9,9 +9,9 @@ The `rizzbase` executable is the whole database. SDKs are thin wrappers around i
 rizzbase < request.json
 ```
 - `rizzbase --version` writes one JSON object and exits 0 without reading stdin:
-  `{"version":"1.1.0","projectFormatVersion":1}`. `version` is injected at
-  build time and defaults to `dev`; `projectFormatVersion` describes the
-  on-disk project format, independently of the engine version.
+  `{"version":"dev","projectFormatVersion":2}`. `version` is injected at
+  build time and defaults to `dev`; `projectFormatVersion` is the highest
+  project format supported by that engine.
 - `rizzbase --help` prints usage. Other extra argv is an error (exit 2).
 - Reads **one** JSON object from stdin (max 64 KiB), writes **one** JSON object to stdout.
 - One operation per process. Exit 0 on success, 1 on failure.
@@ -33,10 +33,12 @@ rizzbase < request.json
 | Field | Required for | Notes |
 | --- | --- | --- |
 | `operation` | all | See table below |
-| `path` | all | Must end in `.rizz` (SDK rule; engine accepts any path) |
+| `path` | all | Must end in `.rizz` |
 | `passphrase` | all except `doctor` | Private stdin only; omit on `doctor` for structural checks only |
-| `name` | `create`, `lobby.create` | Project or Lobby display name |
+| `name` | `create`, `create.paged`, `lobby.create` | Project or Lobby display name |
 | `backupPath` | `project.import` | Validated `.json` backup; must differ from `path` |
+| `destinationPath` | `project.migrate` | New `.rizz` directory destination; must differ from `path` |
+| `mutations` | `project.batch` | Ordered array of 1–100 Lobby/Yap create, update, and delete operations |
 | `lobbyId` | `lobby.delete`, all `yap.*` | Generated Lobby ID |
 | `yapId` | `yap.create/get/update/delete` | 1–128 bytes, caller-chosen |
 | `data` | `yap.create`, `yap.update` | Valid JSON value |
@@ -51,11 +53,14 @@ Unknown fields are rejected.
 | --- | --- | --- |
 | `doctor` | `path` | `{ ok:true, doctor }` — non-destructive file, format, lock, permission, temp-file, and engine diagnostics; include `passphrase` for full decrypt + project validation |
 | `create` | `name` | `{ ok:true, project }` — never overwrites an existing file |
+| `create.paged` | `name` | `{ ok:true, project }` — creates a V2 paged-project directory |
 | `open` | — | `{ ok:true, project }` — decrypt + metadata |
 | `project.import` | `backupPath` | `{ ok:true, project }` — validate a `.json` backup and encrypt it into a new file; never overwrites |
+| `project.migrate` | `destinationPath` | `{ ok:true, project }` — verify a V2 copy at a new destination; leaves the V1 source unchanged |
 | `lobby.create` | `name` | `{ ok:true, lobby }` with generated `id` |
 | `lobby.list` | — | `{ ok:true, lobbies }` sorted by ID |
 | `lobby.delete` | `lobbyId` | `{ ok:true }` — deletes contained Yaps too |
+| `project.batch` | `mutations` | `{ ok:true }` — atomically commits an ordered batch; supports only `lobby.create/update/delete` and `yap.create/update/delete` |
 | `yap.create` | `lobbyId`, `yapId`, `data` | `{ ok:true, yap:{id,data} }` — duplicate is an error |
 | `yap.bulkCreate` | `lobbyId`, `yaps` | `{ ok:true, yaps }` — atomically creates 1–1000 items; any duplicate rejects the entire batch |
 | `yap.get` | `lobbyId`, `yapId` | `{ ok:true, data }` |
@@ -63,6 +68,17 @@ Unknown fields are rejected.
 | `yap.update` | `lobbyId`, `yapId`, `data` | `{ ok:true, yap }` — full replace |
 | `yap.delete` | `lobbyId`, `yapId` | `{ ok:true }` |
 | `yap.query` | `lobbyId`, `query` | `{ ok:true, yaps, page:{ yaps, nextCursor } }` filtered, ordered, cursor-resumed, then limited |
+
+Each `project.batch` accepts 1–100 mutations within the 64 KiB request limit. Each
+mutation is an object with an `operation` and the fields that operation needs:
+`lobby.create` (`lobbyId`, `name`),
+`lobby.update` (`lobbyId`, `name`), `lobby.delete` (`lobbyId`), `yap.create`
+or `yap.update` (`lobbyId`, `yapId`, `data`), and `yap.delete`
+(`lobbyId`, `yapId`). Lobby IDs are supplied by the caller for batch creation;
+Lobby updates replace only the name. Mutations execute in order and see prior
+mutations in the same batch. Any validation or operation error leaves both
+project contents and the sync journal unchanged. The batch does not include
+Events, project metadata, membership, or sync exchange.
 
 Failure shape:
 
@@ -72,7 +88,7 @@ Failure shape:
 
 `PROJECT_BUSY` may also include an `errorContext` object with lock state,
 owner metadata, and age. Error codes: `AUTHENTICATION_FAILED`, `INVALID_FORMAT`,
-`PROJECT_BUSY`, `LOBBY_NOT_FOUND`, `YAP_NOT_FOUND`, `YAP_EXISTS`,
+`PROJECT_BUSY`, `LOBBY_NOT_FOUND`, `LOBBY_EXISTS`, `YAP_NOT_FOUND`, `YAP_EXISTS`,
 `FILE_NOT_FOUND`, `FILE_EXISTS`, `PERMISSION_DENIED`, `INVALID_BACKUP`,
 `ENGINE_ERROR`.
 
@@ -141,7 +157,7 @@ for the recommended procedure.
 - Request body: 64 KiB. Large single `create`/`update` payloads are rejected.
 - Encoded project file: 64 MiB.
 - IDs: 1–128 bytes.
-- Writes serialize on an adjacent `.lock` directory containing `lock.json` owner metadata. Without `lockWaitMs`, a held lock immediately returns `PROJECT_BUSY`; with it, the engine waits only up to that bound for an active lock. Stale locks return immediately. The error identifies the PID/host when available.
-- `doctor` reports whether a lock owner is active, stale, or unknown. It never removes a lock; malformed metadata and locks on another host are unknown, not stale. Only consider manual removal after checking the owner and confirming no writer can still run.
+- Writes serialize on an adjacent `.lock` directory containing `lock.json` owner metadata. A persistent `.lock.guard` file coordinates creation and recovery. Without `lockWaitMs`, a held active lock immediately returns `PROJECT_BUSY`; with it, the engine waits only up to that bound. Verified stale local locks and interrupted initialization containing only temporary metadata are recovered automatically; malformed locks and unexpected entries fail closed.
+- `doctor` reports whether a lock owner is active, stale, or unknown and never removes a lock. Malformed metadata and locks on another host are unknown, not stale; unknown locks are never recovered automatically.
 - Writes are atomic rename after full sync; the old file stays intact until publish.
 - The supported engine/project-format matrix and local-only locking scope are documented in the [SDK overview](./sdks.md) and [concurrency contract](./concurrency.md).

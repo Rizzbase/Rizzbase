@@ -1,5 +1,9 @@
 # V1 project format and Go API
 
+The canonical, language-neutral `.rizz` container specification and its
+conformance vector are in [`docs/format-v1.md`](../docs/format-v1.md). This
+legacy reference retains the Go API and CLI protocol notes.
+
 ## Terms
 
 | Database concept | Rizzbase name | V1 representation |
@@ -84,10 +88,11 @@ stdin stream, never command arguments.
 
 ## Disk safety
 
-Project modifications use an adjacent lock directory to serialize cooperating
-writers within one local filesystem. A present lock blocks writes. If a process
-crashes, its lock directory may need manual cleanup after verifying that no
-writer is active. New bytes are fully written and synced before atomic rename;
-the previous file remains intact until publication. Cross-process locking over
-network filesystems and recovery on filesystems without atomic same-directory
-rename are not supported.
+Project modifications use an adjacent lock directory and persistent OS-locked
+guard file to serialize cooperating writers within one local filesystem.
+Verified stale local locks and interrupted initialization containing only
+temporary metadata are recovered automatically; malformed locks and unknown
+entries fail closed. New bytes are fully written and synced before atomic
+rename; the previous file remains intact until publication. Cross-process
+locking over network filesystems and recovery on filesystems without atomic
+same-directory rename are not supported.

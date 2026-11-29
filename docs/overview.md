@@ -1,56 +1,77 @@
 # What is Rizzbase?
 
-Rizzbase is a **local-first database**. Each Project is one encrypted `.rizz` file on your computer. There is no cloud service, no network database, no account, and no realtime connection.
+Rizzbase is a local-first database. A Project is encrypted on your device and
+can be stored as either a V1 `.rizz` file or a V2 `.rizz` directory. There is no
+hosted database, account service, or realtime connection.
 
-V1 ships three pieces:
+## What ships
 
-- **Go engine + CLI** (`engine/`) — the source of truth. It encrypts, decrypts, and mutates `.rizz` files.
-- **Official Go, Node.js, and Python SDKs** (`sdk/go/`, `sdk/`, `python/`) — thin wrappers that use the engine protocol. The Go engine also exposes an in-process core API.
-- **Product UI** (this site) — a Coming Soon preview. Its dashboard screens are mockups and are **not** wired to your `.rizz` files.
+- **Go engine and CLI** — the source of truth for encryption, storage, queries,
+  and Project mutations.
+- **Official Go, Node.js, and Python SDKs** — thin clients for the engine
+  protocol. The Go engine also exposes an in-process core API.
+- **Rizzbase Studio** — a Wails desktop application that opens local V1 files
+  and V2 directories, creates either format, restores JSON backups, and copies
+  V1 Projects to a new V2 destination.
+- **Web preview** — sample-data screens only. The browser UI does not access
+  local `.rizz` Projects.
 
-## The vocabulary
+V2 is a preview format. Its 64 KiB authenticated pages and copy-on-write
+manifest raise the format limit, and its query path streams documents with
+bounded result memory. Full-project open, edits, and JSON backup export still
+materialize the Project. See [V2 storage](#/docs/format-v2) and
+[project scaling and release gates](#/docs/project-scaling).
 
-| Word | Means | V1 representation |
-| --- | --- | --- |
-| Project | The database | One encrypted `.rizz` file |
-| Lobby | A collection | Named group with a generated ID |
-| Yap | A document | JSON value under an ID you choose |
-| Event | An activity record | Append-only JSON data with an engine timestamp |
-| Field | A value | Any JSON value |
+## Vocabulary
 
-Think of it like this:
+| Word | Means |
+| --- | --- |
+| Project | An encrypted database stored in a V1 file or V2 directory |
+| Lobby | A named collection with a generated ID |
+| Yap | A JSON document with an ID chosen by the caller |
+| Event | An append-only activity record with an engine timestamp |
+| Field | A value inside a JSON document |
 
 ```text
-my-project.rizz (Project)
-├── general (Lobby, id: abc123)
+Project
+├── general (Lobby)
 │   ├── welcome (Yap)
 │   └── rules (Yap)
-└── users (Lobby, id: def456)
+└── users (Lobby)
     └── mika (Yap)
 ```
 
-- **Lobbies** get generated IDs from `createLobby`. Group related records, e.g. `users` or `messages`.
-- **Yaps** use IDs you choose (1–128 bytes), unique per Lobby. Store plain JSON: objects, arrays, strings, numbers, booleans, `null`.
-- Deleting a Lobby deletes all Yaps inside it in the same atomic write.
+Lobbies group related records such as users or messages. Yaps accept JSON
+objects, arrays, strings, numbers, booleans, and `null`; their IDs are unique
+within a Lobby. Deleting a Lobby also deletes its Yaps in the same mutation.
 
-## How data flows
+## Data flow and limits
 
 ```text
-Your code (SDK)
-  │  JSON over stdin: { operation, path, passphrase, ... }
-  ▼
-Go engine (one process per operation)
-  │  decrypt → mutate → encrypt → atomic rename
-  ▼
-./my-project.rizz (AES-256-GCM + Brainrot word encoding)
+Your app (SDK or Studio)
+        │ private request
+        ▼
+Go engine / core API
+        │ encrypt, validate, and publish
+        ▼
+V1 encrypted file or V2 encrypted page directory
 ```
 
-- The SDK never hosts a server. It calls `rizzbase` with one JSON object on stdin and reads one JSON object on stdout.
-- Your passphrase travels on stdin only. Never in argv, never in env.
-- Project writes use an adjacent `.lock` directory so two cooperating writers fail instead of corrupting each other.
+The SDKs do not host a server. CLI and SDK passphrases travel in the request
+body on stdin, not in command-line arguments or environment variables. Studio
+keeps its passphrase in process memory until the Project is closed or Studio
+exits.
 
-## What V1 does not do
+V1 remains limited to a 64 MiB encoded file. V2 has a theoretical manifest
+boundary of 65,536 pages (4 GiB plaintext), but that is not an end-to-end
+capacity promise: open and mutations still materialize the complete Project.
+Plaintext JSON backups are limited to 64 MiB. Rizzbase has no indexes, joins,
+multi-user service, or hosted backups. Queries scan the selected Lobby;
+V2 query scanning streams the Project but does not yet seek directly to Lobby
+pages.
 
-No server, realtime, or multi-user access. No accounts, hosted backups, schema enforcement, indexes, or joins. Backups are manual JSON exports you protect yourself. Queries decrypt and scan one Lobby in memory. The UI preview is not connected to the engine.
-
-> Next: [install the engine](./installation.md), then use the [Go SDK](../sdk/go/README.md), [Node.js SDK](./node-sdk.md), or [Python SDK](../python/README.md). See [append-only Events](./events.md) for activity logs.
+For installation, start with the [engine installation guide](#/docs/installation)
+and then choose a [Go](#/docs/go-sdk), [Node.js](#/docs/node-sdk), or
+[Python](#/docs/python-sdk) SDK. For the desktop application, see
+[Rizzbase Studio](#/docs/studio). For security assumptions and limits, read
+[Security and limits](#/docs/security).

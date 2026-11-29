@@ -14,8 +14,8 @@ def canonical(value):
 
 
 def main():
-    if len(sys.argv) != 4:
-        raise SystemExit("usage: compare.py NODE.json PYTHON.json GO.json")
+    if len(sys.argv) < 3:
+        raise SystemExit("usage: compare.py RESULT.json RESULT.json [RESULT.json ...]")
     paths = [pathlib.Path(name) for name in sys.argv[1:]]
     results = [json.loads(path.read_text(encoding="utf-8")) for path in paths]
     baseline = canonical(results[0])
@@ -28,7 +28,7 @@ def main():
                 expected, actual, fromfile=str(paths[0]), tofile=str(path), lineterm=""
             ))
             raise SystemExit(f"Normalized conformance results differ:\n{diff}")
-    print("Node, Python, and Go conformance results match.")
+    print(f"All {len(paths)} conformance results match.")
 
 
 if __name__ == "__main__":

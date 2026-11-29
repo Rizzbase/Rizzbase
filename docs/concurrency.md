@@ -10,6 +10,9 @@ multi-host coordination are not supported.
   a reader sees a complete old or new file, not a partially written project.
 - Every mutation acquires the adjacent `<project>.rizz.lock` directory before
   reading the project and holds it through atomic publication.
+- Lock creation and recovery are coordinated with an OS file lock on the
+  adjacent `<project>.rizz.lock.guard` file. The guard file is persistent; the
+  operating system releases its lock if a process exits or crashes.
 - Lock acquisition is exclusive across SDK instances and engine processes that
   share the filesystem and honor this protocol.
 - Calls made through one Node SDK instance are serialized in call order. The
@@ -17,8 +20,11 @@ multi-host coordination are not supported.
   instance queues do not coordinate other instances or external processes;
   the engine lock provides that coordination.
 - A write with `lockWaitMs` waits for a known active local writer only for the
-  requested bounded interval. A stale or unknown lock returns immediately as
-  `PROJECT_BUSY`; the engine never deletes it automatically.
+  requested bounded interval. A stale lock with a verified dead PID on this
+  host is automatically removed under the guard before the new write proceeds.
+  Empty or interrupted initialization locks containing only temporary metadata
+  are also recovered under the guard. Malformed locks and unexpected entries
+  fail closed as `PROJECT_BUSY` for manual inspection.
 - If a write times out, the SDK does not replay it: the operation may already
   have committed. The caller must inspect state before deciding whether to
   repeat an application-level action.
@@ -32,13 +38,17 @@ multi-host coordination are not supported.
 - `unknown`: metadata is malformed/unavailable, the host differs, or the
   process state cannot be established.
 
-Only `stale` is a positive dead-process observation, not authorization to
-delete automatically. Confirm the process cannot be restarted and the lock
-still belongs to the expected project before manual removal. Never treat
-`unknown` as stale.
+`doctor` is diagnostic and never removes locks. Writes recover locks whose
+valid metadata identifies a dead PID on this host, or incomplete initialization
+containing only temporary metadata, while holding the guard that serializes
+cooperating lock creators. Malformed metadata, unknown entries, and locks
+belonging to another host remain untouched; never treat `unknown` as stale.
 
 ## Scope
 
-This is single-host file locking, not a transaction service, distributed lock,
-or multi-user database. Do not share a project over a network filesystem or
-expect a process that bypasses the engine protocol to honor the lock.
+This is single-host file locking, not a distributed lock or multi-user
+database. The bounded `project.batch` operation groups 1–100 ordered Lobby
+and Yap mutations into one commit; it does not provide general transactions
+across arbitrary requests or operations. Do not share a project over a
+network filesystem or expect a process that bypasses the engine protocol to
+honor the lock.

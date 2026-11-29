@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -27,9 +28,10 @@ type App struct {
 }
 
 type ProjectInfo struct {
-	Path      string `json:"path"`
-	Name      string `json:"name"`
-	CreatedAt string `json:"createdAt"`
+	Path          string `json:"path"`
+	Name          string `json:"name"`
+	CreatedAt     string `json:"createdAt"`
+	FormatVersion int    `json:"formatVersion"`
 }
 
 type BackupInfo struct {
@@ -67,8 +69,18 @@ func (a *App) ChooseProjectToOpen() (string, error) {
 	})
 }
 
+func (a *App) ChoosePagedProjectToOpen() (string, error) {
+	return wailsruntime.OpenDirectoryDialog(a.ctx, wailsruntime.OpenDialogOptions{
+		Title: "Open V2 Rizzbase Project Folder",
+	})
+}
+
 func (a *App) ChooseProjectToCreate() (string, error) {
 	return a.chooseProjectDestination("Create Rizzbase Project", "my-project.rizz")
+}
+
+func (a *App) ChooseMigrationDestination() (string, error) {
+	return a.chooseProjectDestination("Migrate Project to V2", "my-project-v2.rizz")
 }
 
 func (a *App) ChooseRestoreDestination() (string, error) {
@@ -128,7 +140,23 @@ func (a *App) CreateProject(path, name, passphrase string) (*ProjectInfo, error)
 		return nil, err
 	}
 	a.setProject(projectPath, passphrase)
-	return projectInfo(projectPath, project), nil
+	return projectInfo(projectPath, project)
+}
+
+func (a *App) CreatePagedProject(path, name, passphrase string) (*ProjectInfo, error) {
+	projectPath, err := validateProjectPath(path)
+	if err != nil {
+		return nil, err
+	}
+	if passphrase == "" {
+		return nil, errors.New("passphrase must not be empty")
+	}
+	project, err := core.CreateProjectPaged(projectPath, name, passphrase)
+	if err != nil {
+		return nil, err
+	}
+	a.setProject(projectPath, passphrase)
+	return projectInfo(projectPath, project)
 }
 
 func (a *App) OpenProject(path, passphrase string) (*ProjectInfo, error) {
@@ -144,7 +172,7 @@ func (a *App) OpenProject(path, passphrase string) (*ProjectInfo, error) {
 		return nil, err
 	}
 	a.setProject(projectPath, passphrase)
-	return projectInfo(projectPath, project), nil
+	return projectInfo(projectPath, project)
 }
 
 func (a *App) InspectBackup(path string) (BackupInfo, error) {
@@ -181,7 +209,27 @@ func (a *App) RestoreProject(path, backupPath, passphrase string) (*ProjectInfo,
 		return nil, err
 	}
 	a.setProject(projectPath, passphrase)
-	return projectInfo(projectPath, project), nil
+	return projectInfo(projectPath, project)
+}
+
+func (a *App) RestorePagedProject(path, backupPath, passphrase string) (*ProjectInfo, error) {
+	projectPath, err := validateProjectPath(path)
+	if err != nil {
+		return nil, err
+	}
+	backupPath, err = validateBackupPath(backupPath)
+	if err != nil {
+		return nil, err
+	}
+	if passphrase == "" {
+		return nil, errors.New("passphrase must not be empty")
+	}
+	project, err := core.ImportProjectPaged(projectPath, passphrase, backupPath)
+	if err != nil {
+		return nil, err
+	}
+	a.setProject(projectPath, passphrase)
+	return projectInfo(projectPath, project)
 }
 
 func (a *App) CurrentProject() (*ProjectInfo, error) {
@@ -194,7 +242,34 @@ func (a *App) CurrentProject() (*ProjectInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	return projectInfo(path, project), nil
+	return projectInfo(path, project)
+}
+
+func (a *App) MigrateProjectToPaged(destinationPath string) (*ProjectInfo, error) {
+	destination, err := validateProjectPath(destinationPath)
+	if err != nil {
+		return nil, err
+	}
+	source, passphrase, done, err := a.projectCredentials()
+	if err != nil {
+		return nil, err
+	}
+	sourceInfo, err := os.Stat(source)
+	if err != nil {
+		done()
+		return nil, err
+	}
+	if sourceInfo.IsDir() {
+		done()
+		return nil, errors.New("Project is already in V2 paged format")
+	}
+	project, err := core.MigrateProjectToPaged(source, destination, passphrase)
+	done()
+	if err != nil {
+		return nil, err
+	}
+	a.setProject(destination, passphrase)
+	return projectInfo(destination, project)
 }
 
 func (a *App) CloseProject() {
@@ -346,8 +421,23 @@ func (a *App) projectCredentials() (string, string, func(), error) {
 	return a.projectPath, string(a.passphrase), a.mu.RUnlock, nil
 }
 
-func projectInfo(path string, project *core.Project) *ProjectInfo {
-	return &ProjectInfo{Path: path, Name: project.Name, CreatedAt: project.CreatedAt.Format(time.RFC3339Nano)}
+func projectInfo(path string, project *core.Project) (*ProjectInfo, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("inspect Project format: %w", err)
+	}
+	formatVersion := 1
+	if info.IsDir() {
+		formatVersion = 2
+	} else if !info.Mode().IsRegular() {
+		return nil, errors.New("Project path is neither a V1 file nor a V2 directory")
+	}
+	return &ProjectInfo{
+		Path:          path,
+		Name:          project.Name,
+		CreatedAt:     project.CreatedAt.Format(time.RFC3339Nano),
+		FormatVersion: formatVersion,
+	}, nil
 }
 
 func validateProjectPath(path string) (string, error) {

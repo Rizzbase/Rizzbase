@@ -37,6 +37,7 @@ function normalize(value, generatedIds, directory, key = "") {
   if (key === "createdAt") return "<timestamp>";
   if (key === "nextCursor" && typeof value === "string" && value) return "<cursor>";
   if (key === "projectId" && typeof value === "string") return "<generated-id>";
+  if (key === "encodedSize" && typeof value === "number") return "<encoded-size>";
   if (typeof value === "string") {
     if (generatedIds.includes(value)) return "<generated-id>";
     return value.replaceAll(directory, "<temporary-directory>");
@@ -56,6 +57,8 @@ async function runFixture(fixturePath) {
   const directory = await mkdtemp(join(tmpdir(), "rizzbase-conformance-"));
   const references = {
     "$project": join(directory, "project.rizz"),
+    "$pagedProject": join(directory, "paged-project.rizz"),
+    "$createdPagedProject": join(directory, "created-paged-project.rizz"),
     "$missingProject": join(directory, "missing.rizz"),
     "$invalidProject": join(directory, "invalid.rizz"),
     "$restoredProject": join(directory, "restored.rizz"),
@@ -105,8 +108,14 @@ async function runFixture(fixturePath) {
           case "create":
             result = { project: await db.create(args.name) };
             break;
+          case "create.paged":
+            result = { project: await db.createPaged(args.name) };
+            break;
           case "open":
             result = { project: await db.open() };
+            break;
+          case "doctor":
+            result = { doctor: await db.doctor() };
             break;
           case "sync.initialize":
             await db.initializeSync();
@@ -125,6 +134,9 @@ async function runFixture(fixturePath) {
           case "project.import":
             result = { project: await db.importBackup(args.backupPath) };
             break;
+          case "project.migrate":
+            result = { project: await db.migrateToPaged(args.destinationPath) };
+            break;
           case "project.export":
             await db.export(args.backupPath);
             result = {};
@@ -141,6 +153,10 @@ async function runFixture(fixturePath) {
             break;
           case "lobby.delete":
             await db.deleteLobby(args.lobbyId);
+            result = {};
+            break;
+          case "project.batch":
+            await db.applyBatch(args.mutations);
             result = {};
             break;
           case "event.append":

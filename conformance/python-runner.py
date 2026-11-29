@@ -68,6 +68,8 @@ def normalize(value, generated_ids, directory, key=""):
         return "<cursor>"
     if key == "projectId" and isinstance(value, str):
         return "<generated-id>"
+    if key == "encodedSize" and isinstance(value, int):
+        return "<encoded-size>"
     if isinstance(value, str):
         if value in generated_ids:
             return "<generated-id>"
@@ -89,6 +91,8 @@ def run_fixture(fixture_path):
         directory = pathlib.Path(temporary)
         references = {
             "$project": str(directory / "project.rizz"),
+            "$pagedProject": str(directory / "paged-project.rizz"),
+            "$createdPagedProject": str(directory / "created-paged-project.rizz"),
             "$missingProject": str(directory / "missing.rizz"),
             "$invalidProject": str(directory / "invalid.rizz"),
             "$restoredProject": str(directory / "restored.rizz"),
@@ -139,8 +143,12 @@ def run_fixture(fixture_path):
                 operation = step["operation"]
                 if operation == "create":
                     result = {"project": database.create(args["name"])}
+                elif operation == "create.paged":
+                    result = {"project": database.create_paged(args["name"])}
                 elif operation == "open":
                     result = {"project": database.open()}
+                elif operation == "doctor":
+                    result = {"doctor": database.doctor()}
                 elif operation == "sync.initialize":
                     database.initialize_sync()
                     result = {}
@@ -153,6 +161,8 @@ def run_fixture(fixture_path):
                     }}
                 elif operation == "project.import":
                     result = {"project": database.import_backup(args["backupPath"])}
+                elif operation == "project.migrate":
+                    result = {"project": database.migrate_to_paged(args["destinationPath"])}
                 elif operation == "project.export":
                     database.export(args["backupPath"])
                     result = {}
@@ -165,6 +175,9 @@ def run_fixture(fixture_path):
                     result = {"lobbies": database.list_lobbies()}
                 elif operation == "lobby.delete":
                     database.delete_lobby(args["lobbyId"])
+                    result = {}
+                elif operation == "project.batch":
+                    database.apply_batch(args["mutations"])
                     result = {}
                 elif operation == "event.append":
                     result = {"event": database.append_event(args["kind"], args["data"], args.get("source", ""))}

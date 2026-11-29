@@ -371,6 +371,7 @@ input, select, textarea, .tag-input, .score-input { width: 100%; min-height: 45p
 .studio-sidebar-footer button { min-height: 37px; color: var(--studio-ink); background: var(--studio-panel); border: 1px solid var(--studio-line); border-radius: 5px; font-size: 10px; font-weight: 700; letter-spacing: .04em; }
 .studio-sidebar-footer button:first-child { background: var(--studio-accent); border-color: var(--studio-accent); }
 .studio-sidebar-footer button:disabled { cursor: not-allowed; opacity: 1; color: #545d59; background: var(--studio-subtle); border-color: var(--studio-line); }
+.studio-backup-note { color: var(--studio-muted); font-size: 9px; line-height: 1.4; }
 .studio-contact { display: grid; gap: 5px; padding: 5px 2px 0; }
 .studio-contact a { color: var(--studio-muted); font-size: 10px; text-decoration: none; }
 .studio-contact a:hover { color: var(--studio-ink); text-decoration: underline; }
@@ -411,9 +412,9 @@ input, select, textarea, .tag-input, .score-input { width: 100%; min-height: 45p
 .studio-modal { width: min(480px, 100%); padding: 30px; position: relative; display: grid; gap: 15px; background: var(--studio-panel); border: 1px solid var(--studio-line); border-radius: 9px; box-shadow: 0 18px 50px rgba(11, 15, 14, .18); }
 .studio-modal h2 { margin: 0; font: 31px/1.1 Manrope, Inter, sans-serif; font-weight: 700; letter-spacing: -.05em; }
 .studio-modal label { display: grid; gap: 6px; font-size: 10px; font-weight: 700; letter-spacing: .07em; }
-.studio-modal input, .studio-modal textarea { min-height: 42px; padding: 9px; border: 1px solid var(--studio-line); border-radius: 5px; background: var(--studio-bg); font: 12px Inter, system-ui, sans-serif; letter-spacing: normal; }
+.studio-modal input, .studio-modal textarea, .studio-modal select { min-height: 42px; padding: 9px; border: 1px solid var(--studio-line); border-radius: 5px; background: var(--studio-bg); font: 12px Inter, system-ui, sans-serif; letter-spacing: normal; }
 .studio-root :focus-visible { outline: 3px solid var(--studio-accent-active); outline-offset: 3px; }
-.studio-modal input:focus-visible, .studio-modal textarea:focus-visible { outline: 3px solid var(--studio-accent-active); outline-offset: 3px; }
+.studio-modal input:focus-visible, .studio-modal textarea:focus-visible, .studio-modal select:focus-visible { outline: 3px solid var(--studio-accent-active); outline-offset: 3px; }
 .studio-modal-close { position: absolute; top: 8px; right: 10px; border: 0; background: transparent; font-size: 25px; }
 .studio-path, .studio-form-hint { margin: 0; color: var(--studio-muted); font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
 .studio-backup-summary { padding: 12px; background: var(--studio-subtle); border: 1px solid var(--studio-line); border-radius: 5px; }

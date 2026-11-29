@@ -1,9 +1,11 @@
 # Engine performance benchmarks
 
-The engine reads and rewrites a complete encrypted Project for each operation.
-Query currently decrypts the full file, scans the Lobby, and sorts matching
-Yaps when ordering is requested. The benchmarks below measure those costs as
-the Lobby grows.
+The measurements below are the V1 whole-file baseline: each operation reads or
+rewrites the complete encrypted Project, and query decrypts the file before
+scanning and sorting the Lobby. V2 query measurements and operation samples
+are recorded separately in
+[`project-size-scaling.md`](./project-size-scaling.md); V2 open and mutations
+still materialize the complete Project.
 
 ## Reference measurements
 
@@ -43,7 +45,7 @@ even before reaching the 64 MiB file cap. It does not by itself select a
 daemon or index design: query still decrypts the whole-file envelope, so an
 index cannot avoid the current full-file decryption cost.
 
-This is not a fixed Yap-count limit. The hard encoded project limit is 64 MiB,
+This is not a fixed Yap-count limit. The hard V1 encoded-file limit is 64 MiB,
 but record sizes and metadata vary, so the file-size limit may be reached at
 very different Yap counts. Benchmark representative data on the target host
 before choosing a production capacity. SDK calls also include process startup

@@ -21,8 +21,12 @@ func TestProjectWorkflowAndBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if created.Name != "Workspace" {
 		t.Fatalf("created project name = %q, want Workspace", created.Name)
+	}
+	if created.FormatVersion != 1 {
+		t.Fatalf("created format version = %d, want 1", created.FormatVersion)
 	}
 
 	lobbies, err := app.ListLobbies()
@@ -197,5 +201,91 @@ func TestProjectWorkflowAndBackup(t *testing.T) {
 	}
 	if len(yaps) != 0 {
 		t.Fatalf("Yaps after deletion = %#v, want none", yaps)
+	}
+}
+
+func TestPagedProjectCreationRestoreAndMigration(t *testing.T) {
+	directory := t.TempDir()
+	pagedPath := filepath.Join(directory, "paged.rizz")
+	app := NewApp()
+	t.Cleanup(app.CloseProject)
+
+	created, err := app.CreatePagedProject(pagedPath, "Paged workspace", "correct horse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.FormatVersion != 2 {
+		t.Fatalf("created format version = %d, want 2", created.FormatVersion)
+	}
+	if _, err := app.MigrateProjectToPaged(filepath.Join(directory, "unnecessary-copy.rizz")); err == nil {
+		t.Fatal("Studio migrated an already-V2 Project")
+	}
+	lobby, err := app.CreateLobby("notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.CreateYap(lobby.ID, "entry", `{"value":1}`); err != nil {
+		t.Fatal(err)
+	}
+
+	backupPath := filepath.Join(directory, "paged-backup.json")
+	if err := app.ExportBackup(backupPath); err != nil {
+		t.Fatal(err)
+	}
+	restoredApp := NewApp()
+	t.Cleanup(restoredApp.CloseProject)
+	restored, err := restoredApp.RestorePagedProject(
+		filepath.Join(directory, "restored-paged.rizz"),
+		backupPath,
+		"restore passphrase",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.FormatVersion != 2 {
+		t.Fatalf("restored format version = %d, want 2", restored.FormatVersion)
+	}
+	restoredYaps, err := restoredApp.ListYaps(lobby.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(restoredYaps) != 1 || restoredYaps[0].ID != "entry" {
+		t.Fatalf("restored Yaps = %#v, want entry", restoredYaps)
+	}
+
+	sourcePath := filepath.Join(directory, "source-v1.rizz")
+	if _, err := core.CreateProject(sourcePath, "Legacy workspace", "migration passphrase"); err != nil {
+		t.Fatal(err)
+	}
+	migrationApp := NewApp()
+	t.Cleanup(migrationApp.CloseProject)
+	source, err := migrationApp.OpenProject(sourcePath, "migration passphrase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if source.FormatVersion != 1 {
+		t.Fatalf("source format version = %d, want 1", source.FormatVersion)
+	}
+	destinationPath := filepath.Join(directory, "source-v2.rizz")
+	migrated, err := migrationApp.MigrateProjectToPaged(destinationPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if migrated.FormatVersion != 2 {
+		t.Fatalf("migrated format version = %d, want 2", migrated.FormatVersion)
+	}
+	sourceInfo, err := os.Stat(sourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sourceInfo.Mode().IsRegular() {
+		t.Fatal("migration changed the V1 source path")
+	}
+	current, err := migrationApp.CurrentProject()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current == nil || current.Path != destinationPath || current.FormatVersion != 2 {
+		t.Fatalf("current Project after migration = %#v, want V2 destination", current)
 	}
 }

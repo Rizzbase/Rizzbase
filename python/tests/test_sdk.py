@@ -12,6 +12,7 @@ from rizzbase.sdk import (
     _parse_version,
     _resolve_binary,
     _run_bounded,
+    _validate_batch_mutations,
     _validate_json,
     _validate_query,
     Rizzbase,
@@ -53,14 +54,15 @@ class BinaryResolutionTests(unittest.TestCase):
 
 class ValidationTests(unittest.TestCase):
     def test_engine_compatibility(self):
-        for version in ("1.1.0", "1.9.99"):
-            _parse_version(json.dumps({"version": version, "projectFormatVersion": 1}))
+        for version, format_version in (("1.1.0", 1), ("1.9.99", 1), ("1.3.0", 2)):
+            _parse_version(json.dumps({"version": version, "projectFormatVersion": format_version}))
         for version, format_version in (
             ("1.0.9", 1),
             ("2.0.0", 1),
             ("dev", 1),
             ("01.1.0", 1),
-            ("1.1.0", 2),
+            ("1.1.0", 0),
+            ("1.1.0", 3),
             ("1.1.0", True),
         ):
             with self.subTest(version=version, format_version=format_version):
@@ -114,6 +116,26 @@ class ValidationTests(unittest.TestCase):
             with self.subTest(yaps=yaps):
                 with self.assertRaises(RizzbaseError) as caught:
                     database.create_yaps("lobby", yaps)
+                self.assertEqual(caught.exception.code, ErrorCode.INVALID_ARGUMENT)
+
+    def test_batch_mutation_validation_precedes_engine_spawn(self):
+        valid = [
+            {"operation": "lobby.create", "lobbyId": "lobby", "name": "general"},
+            {"operation": "yap.create", "lobbyId": "lobby", "yapId": "entry", "data": None},
+        ]
+        _validate_batch_mutations(valid)
+        database = Rizzbase("batch.rizz", "passphrase", binary_path="missing-engine")
+        for mutations in (
+            [],
+            [*valid] * 51,
+            [{"operation": [], "lobbyId": "lobby"}],
+            [{"operation": "lobby.create", "lobbyId": "lobby", "name": "  "}],
+            [{"operation": "yap.create", "lobbyId": "lobby", "yapId": "entry"}],
+            [{"operation": "yap.delete", "lobbyId": "lobby", "yapId": "entry", "data": None}],
+        ):
+            with self.subTest(mutations=mutations):
+                with self.assertRaises(RizzbaseError) as caught:
+                    database.apply_batch(mutations)
                 self.assertEqual(caught.exception.code, ErrorCode.INVALID_ARGUMENT)
 
     def test_event_query_validation_precedes_engine_spawn(self):
@@ -266,6 +288,38 @@ else:
                     Rizzbase("test.rizz", "passphrase", retry=retry)
                 self.assertEqual(caught.exception.code, ErrorCode.INVALID_ARGUMENT)
         Rizzbase("test.rizz", "passphrase", timeout_s=0.0005)
+
+    def test_paged_project_methods_dispatch_without_path_aliasing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            requests = pathlib.Path(directory) / "requests.jsonl"
+            executable = pathlib.Path(directory) / "paged-engine"
+            source = f"""#!{sys.executable}
+import json
+import pathlib
+import sys
+
+if "--version" in sys.argv:
+    print(json.dumps({{"version": "1.3.0", "projectFormatVersion": 2}}))
+else:
+    request = json.loads(sys.stdin.read())
+    with pathlib.Path({str(requests)!r}).open("a", encoding="utf-8") as log:
+        log.write(json.dumps(request) + "\\n")
+    print(json.dumps({{"ok": True, "project": {{"version": 1, "name": "paged"}}}}))
+"""
+            executable.write_text(source)
+            executable.chmod(0o755)
+            source_path = pathlib.Path(directory) / "source.rizz"
+            database = Rizzbase(str(source_path), "passphrase", binary_path=str(executable))
+            self.assertEqual(database.create_paged("paged")["name"], "paged")
+            destination = pathlib.Path(directory) / "destination.rizz"
+            self.assertEqual(database.migrate_to_paged(str(destination))["name"], "paged")
+            with self.assertRaises(RizzbaseError) as caught:
+                database.migrate_to_paged(str(source_path))
+            self.assertEqual(caught.exception.code, ErrorCode.INVALID_ARGUMENT)
+            payloads = [json.loads(line) for line in requests.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(payloads[0]["operation"], "create.paged")
+            self.assertEqual(payloads[1]["operation"], "project.migrate")
+            self.assertEqual(payloads[1]["destinationPath"], str(destination.resolve()))
 
 
 if __name__ == "__main__":

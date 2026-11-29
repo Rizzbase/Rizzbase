@@ -4,7 +4,8 @@
     "$corruptProject": { "brainrotBytes": 60 }
   },
   "setupDirectories": {
-    "$projectLock": { "path": "project.rizz.lock", "mode": 448 }
+    "$projectLock": { "path": "project.rizz.lock", "mode": 448 },
+    "$unknownLockContents": { "path": "project.rizz.lock/unknown", "mode": 448 }
   },
   "steps": [
     { "id": "create", "operation": "create", "args": { "name": "Error fixture" } },

@@ -3,6 +3,7 @@ package storage
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -46,6 +47,7 @@ type LockInfo struct {
 type Diagnostics struct {
 	Exists             bool     `json:"exists"`
 	Regular            bool     `json:"regular"`
+	Paged              bool     `json:"paged"`
 	Readable           bool     `json:"readable"`
 	EncodedSize        int64    `json:"encodedSize"`
 	FormatVersion      int      `json:"formatVersion"`
@@ -69,7 +71,7 @@ func (e *BusyError) Error() string {
 	case e.Lock.Metadata != nil && e.Lock.State == "active":
 		return fmt.Sprintf("project is locked by PID %d on host %q (started %s); wait for that writer to finish, or inspect with doctor", e.Lock.Metadata.PID, e.Lock.Metadata.Hostname, e.Lock.Metadata.StartedAt.Format(time.RFC3339))
 	case e.Lock.Metadata != nil && e.Lock.State == "stale":
-		return fmt.Sprintf("project lock belongs to PID %d on host %q, which is not running; inspect with doctor before manually removing the adjacent .lock directory", e.Lock.Metadata.PID, e.Lock.Metadata.Hostname)
+		return fmt.Sprintf("project lock belongs to PID %d on host %q, which is not running; inspect with doctor before manual recovery", e.Lock.Metadata.PID, e.Lock.Metadata.Hostname)
 	default:
 		return "project lock owner is unknown; inspect with doctor before removing the .lock directory"
 	}
@@ -83,12 +85,19 @@ func Read(path, passphrase string) ([]byte, error) {
 	if err := validatePath(path); err != nil {
 		return nil, err
 	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.IsDir() {
+		return readPaged(path, passphrase)
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	info, err := f.Stat()
+	info, err = f.Stat()
 	if err != nil {
 		return nil, err
 	}
@@ -132,9 +141,22 @@ func Create(path, passphrase string, plaintext []byte) error {
 
 // Modify locks one project, decrypts its current contents, runs the caller's
 // mutation, then atomically replaces the file with a freshly encrypted copy.
-// A pre-existing lock fails closed unless a bounded wait was supplied. Stale
-// locks are never removed automatically.
+// A pre-existing lock fails closed unless a bounded wait was supplied. Locks
+// proven stale locally and interrupted lock initialization are recovered under
+// a process-wide coordination file.
 func Modify(path, passphrase string, mutate func([]byte) ([]byte, error), lockWait ...time.Duration) (result error) {
+	return ModifyWithCommitHook(path, passphrase, mutate, nil, lockWait...)
+}
+
+// ModifyWithCommitHook invokes afterCommit after the Project snapshot has
+// been published and while the project lock is still held. The hook must not
+// modify the Project itself.
+func ModifyWithCommitHook(
+	path, passphrase string,
+	mutate func([]byte) ([]byte, error),
+	afterCommit func() error,
+	lockWait ...time.Duration,
+) (result error) {
 	if err := validatePath(path); err != nil {
 		return err
 	}
@@ -160,6 +182,18 @@ func Modify(path, passphrase string, mutate func([]byte) ([]byte, error), lockWa
 		}
 	}()
 
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	var manifest pagedManifest
+	if info.IsDir() {
+		manifest, err = readPagedManifest(path, passphrase)
+		if err != nil {
+			return err
+		}
+		defer clear(manifest.Key)
+	}
 	plaintext, err := Read(path, passphrase)
 	if err != nil {
 		return err
@@ -170,6 +204,9 @@ func Modify(path, passphrase string, mutate func([]byte) ([]byte, error), lockWa
 		return err
 	}
 	defer clear(next)
+	if info.IsDir() {
+		return replacePagedWithCommitHook(path, manifest, passphrase, next, afterCommit)
+	}
 	envelope, err := rizzcrypto.Seal(next, passphrase)
 	if err != nil {
 		return err
@@ -178,7 +215,74 @@ func Modify(path, passphrase string, mutate func([]byte) ([]byte, error), lockWa
 	if len(text) > MaxFileSize {
 		return errors.New("project exceeds the V1 file-size limit")
 	}
-	return writeAtomically(path, text, true)
+	return writeAtomicallyWithCallbacks(path, text, true, nil, afterCommit)
+}
+
+// AcquireProjectLock excludes engine writers while callers inspect a Project
+// and its auxiliary encrypted sidecars.
+func AcquireProjectLock(path string, wait time.Duration) (func() error, error) {
+	if err := validatePath(path); err != nil {
+		return nil, err
+	}
+	if wait < 0 || wait > time.Minute {
+		return nil, errors.New("lock wait must be between 0 and 1 minute")
+	}
+	metadata, err := newLockMetadata()
+	if err != nil {
+		return nil, err
+	}
+	_, err = acquireLock(path+".lock", metadata, wait)
+	if err != nil {
+		return nil, err
+	}
+	return func() error {
+		return removeOwnedLock(path+".lock", metadata.Token)
+	}, nil
+}
+
+// SnapshotFingerprint identifies the exact encrypted V1 file or V2 manifest
+// currently published at path. V2 pages are authenticated when read.
+func SnapshotFingerprint(path string) (string, error) {
+	if err := validatePath(path); err != nil {
+		return "", err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	target := path
+	if info.IsDir() {
+		target = filepath.Join(path, pagedManifestName)
+	}
+	file, err := os.Open(target)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	info, err = file.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() || info.Size() > MaxFileSize {
+		return "", errors.New("project snapshot is invalid or too large")
+	}
+	hash := sha256.New()
+	if _, err := io.Copy(hash, io.LimitReader(file, MaxFileSize+1)); err != nil {
+		return "", err
+	}
+	if info.Size() > MaxFileSize {
+		return "", errors.New("project snapshot is too large")
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+// WriteAuxiliaryAtomic atomically replaces an owner-only file used for
+// encrypted, rebuildable Project metadata.
+func WriteAuxiliaryAtomic(path string, data []byte) error {
+	if len(data) > MaxFileSize {
+		return errors.New("auxiliary Project data exceeds the 64 MiB limit")
+	}
+	return writeAtomically(path, data, true)
 }
 
 func Diagnose(path string) Diagnostics {
@@ -197,47 +301,52 @@ func Diagnose(path string) Diagnostics {
 		}
 	} else {
 		report.Exists = true
-		report.Regular = info.Mode().IsRegular()
 		report.Permissions = fmt.Sprintf("%04o", info.Mode().Perm())
-		report.EncodedSize = info.Size()
-		if !report.Regular {
-			report.Problems = append(report.Problems, "project path is not a regular file")
-		} else if info.Size() > MaxFileSize {
-			report.Problems = append(report.Problems, "project exceeds the V1 file-size limit")
+		if info.IsDir() {
+			report.Paged = true
+			diagnosePaged(path, &report)
 		} else {
-			file, openErr := os.Open(path)
-			if openErr != nil {
-				report.Problems = append(report.Problems, "project file is not readable: "+openErr.Error())
+			report.Regular = info.Mode().IsRegular()
+			report.EncodedSize = info.Size()
+			if !report.Regular {
+				report.Problems = append(report.Problems, "project path is not a regular file or paged directory")
+			} else if info.Size() > MaxFileSize {
+				report.Problems = append(report.Problems, "project exceeds the V1 file-size limit")
 			} else {
-				data, readErr := io.ReadAll(io.LimitReader(file, MaxFileSize+1))
-				closeErr := file.Close()
-				if readErr != nil {
-					report.Problems = append(report.Problems, "cannot read project file: "+readErr.Error())
-				} else if closeErr != nil {
-					report.Problems = append(report.Problems, "cannot close project file after reading: "+closeErr.Error())
+				file, openErr := os.Open(path)
+				if openErr != nil {
+					report.Problems = append(report.Problems, "project file is not readable: "+openErr.Error())
 				} else {
-					report.Readable = true
-					envelope, decodeErr := encoding.Decode(string(data))
-					if decodeErr != nil {
-						report.Problems = append(report.Problems, "project encoding is invalid: "+decodeErr.Error())
+					data, readErr := io.ReadAll(io.LimitReader(file, MaxFileSize+1))
+					closeErr := file.Close()
+					if readErr != nil {
+						report.Problems = append(report.Problems, "cannot read project file: "+readErr.Error())
+					} else if closeErr != nil {
+						report.Problems = append(report.Problems, "cannot close project file after reading: "+closeErr.Error())
 					} else {
-						report.FormatVersion, decodeErr = rizzcrypto.Inspect(envelope)
-						report.FormatValid = decodeErr == nil
-						report.FormatCompatible = report.FormatValid && report.FormatVersion == 1
+						report.Readable = true
+						envelope, decodeErr := encoding.Decode(string(data))
 						if decodeErr != nil {
-							report.Problems = append(report.Problems, "project envelope is truncated or unsupported")
-						} else if !report.FormatCompatible {
-							report.Problems = append(report.Problems, fmt.Sprintf("project format %d is not supported by this engine", report.FormatVersion))
+							report.Problems = append(report.Problems, "project encoding is invalid: "+decodeErr.Error())
+						} else {
+							report.FormatVersion, decodeErr = rizzcrypto.Inspect(envelope)
+							report.FormatValid = decodeErr == nil
+							report.FormatCompatible = report.FormatValid && report.FormatVersion == 1
+							if decodeErr != nil {
+								report.Problems = append(report.Problems, "project envelope is truncated or unsupported")
+							} else if !report.FormatCompatible {
+								report.Problems = append(report.Problems, fmt.Sprintf("project format %d is not supported by this engine", report.FormatVersion))
+							}
+							clear(envelope)
 						}
-						clear(envelope)
+						clear(data)
 					}
-					clear(data)
 				}
 			}
 		}
 	}
 	if report.Lock.Present && report.Lock.State == "stale" {
-		report.Problems = append(report.Problems, "project lock appears stale; inspect it before manual removal")
+		report.Problems = append(report.Problems, "project lock appears stale; the next write will attempt safe automatic recovery")
 	}
 	if report.Lock.Present && report.Lock.State == "unknown" {
 		report.Problems = append(report.Problems, "project lock owner could not be verified")
@@ -248,7 +357,96 @@ func Diagnose(path string) Diagnostics {
 	} else {
 		report.TempFiles = tempFiles
 	}
+	if report.Paged {
+		pageTemps, err := listTempFiles(filepath.Join(path, pagedPagesDirectory), path+".lock")
+		if err != nil {
+			report.Problems = append(report.Problems, "cannot inspect paged-project temporary files: "+err.Error())
+		} else {
+			report.TempFiles = append(report.TempFiles, pageTemps...)
+		}
+	}
 	return report
+}
+
+func diagnosePaged(path string, report *Diagnostics) {
+	report.FormatVersion = pagedFormatVersion
+	pagesPath := filepath.Join(path, pagedPagesDirectory)
+	pagesInfo, err := os.Stat(pagesPath)
+	if err != nil {
+		report.Problems = append(report.Problems, "cannot inspect paged-project pages: "+err.Error())
+	} else if !pagesInfo.IsDir() {
+		report.Problems = append(report.Problems, "paged-project pages path is not a directory")
+	}
+
+	manifestPath := filepath.Join(path, pagedManifestName)
+	file, err := os.Open(manifestPath)
+	if err != nil {
+		report.Problems = append(report.Problems, "cannot read paged-project manifest: "+err.Error())
+		return
+	}
+	info, err := file.Stat()
+	if err != nil {
+		report.Problems = append(report.Problems, "cannot inspect paged-project manifest: "+err.Error())
+		if closeErr := file.Close(); closeErr != nil {
+			report.Problems = append(report.Problems, "cannot close paged-project manifest: "+closeErr.Error())
+		}
+		return
+	}
+	if !info.Mode().IsRegular() || info.Size() > MaxFileSize {
+		report.Problems = append(report.Problems, "paged-project manifest is invalid or too large")
+		if closeErr := file.Close(); closeErr != nil {
+			report.Problems = append(report.Problems, "cannot close paged-project manifest: "+closeErr.Error())
+		}
+		return
+	}
+	data, readErr := io.ReadAll(io.LimitReader(file, MaxFileSize+1))
+	closeErr := file.Close()
+	if readErr != nil {
+		report.Problems = append(report.Problems, "cannot read paged-project manifest: "+readErr.Error())
+		return
+	}
+	if closeErr != nil {
+		report.Problems = append(report.Problems, "cannot close paged-project manifest: "+closeErr.Error())
+		return
+	}
+	report.Readable = true
+	report.EncodedSize = int64(len(data))
+	envelope, err := encoding.Decode(string(data))
+	clear(data)
+	if err != nil {
+		report.Problems = append(report.Problems, "paged-project manifest encoding is invalid: "+err.Error())
+		return
+	}
+	wrapperVersion, err := rizzcrypto.Inspect(envelope)
+	clear(envelope)
+	report.FormatValid = err == nil && wrapperVersion == 1
+	report.FormatCompatible = report.FormatValid
+	if !report.FormatValid {
+		report.Problems = append(report.Problems, "paged-project manifest envelope is unsupported")
+	}
+	if pagesInfo == nil || !pagesInfo.IsDir() {
+		return
+	}
+	entries, err := os.ReadDir(pagesPath)
+	if err != nil {
+		report.Problems = append(report.Problems, "cannot list paged-project pages: "+err.Error())
+		return
+	}
+	for _, entry := range entries {
+		if filepath.Ext(entry.Name()) != ".page" {
+			continue
+		}
+		pageInfo, err := entry.Info()
+		if err != nil {
+			report.Problems = append(report.Problems, fmt.Sprintf("cannot inspect page %q: %v", entry.Name(), err))
+			continue
+		}
+		if !pageInfo.Mode().IsRegular() {
+			report.Problems = append(report.Problems, fmt.Sprintf("page %q is not a regular file", entry.Name()))
+			continue
+		}
+		report.EncodedSize += pageInfo.Size()
+	}
 }
 
 func newLockMetadata() (LockMetadata, error) {
@@ -272,23 +470,83 @@ func newLockMetadata() (LockMetadata, error) {
 func acquireLock(lockPath string, metadata LockMetadata, wait time.Duration) (LockInfo, error) {
 	deadline := time.Now().Add(wait)
 	for {
-		err := os.Mkdir(lockPath, 0700)
+		guard, err := lockRecoveryGuard(lockPath)
+		if err != nil {
+			return LockInfo{}, fmt.Errorf("coordinate project lock: %w", err)
+		}
+		err = os.Mkdir(lockPath, 0700)
 		if err == nil {
 			if err := writeLockMetadata(filepath.Join(lockPath, "lock.json"), metadata); err != nil {
 				cleanupErr := removeIncompleteLock(lockPath)
-				return LockInfo{}, errors.Join(fmt.Errorf("write lock metadata: %w", err), cleanupErr)
+				guardErr := guard.Close()
+				return LockInfo{}, errors.Join(fmt.Errorf("write lock metadata: %w", err), cleanupErr, guardErr)
+			}
+			if err := guard.Close(); err != nil {
+				cleanupErr := removeOwnedLock(lockPath, metadata.Token)
+				return LockInfo{}, errors.Join(fmt.Errorf("release project lock coordination: %w", err), cleanupErr)
 			}
 			return LockInfo{Present: true, State: "active", Metadata: &metadata}, nil
 		}
 		if !errors.Is(err, os.ErrExist) {
-			return LockInfo{}, fmt.Errorf("lock project: %w", err)
+			guardErr := guard.Close()
+			return LockInfo{}, errors.Join(fmt.Errorf("lock project: %w", err), guardErr)
 		}
 		current := inspectLock(lockPath)
+		incomplete, incompleteErr := isIncompleteLock(lockPath)
+		if incompleteErr != nil {
+			current.Problem = "cannot inspect incomplete lock: " + incompleteErr.Error()
+			current.State = "unknown"
+		}
+		if current.State == "stale" || incomplete {
+			cleanupErr := removeRecoverableLock(lockPath)
+			guardErr := guard.Close()
+			if err := errors.Join(cleanupErr, guardErr); err != nil {
+				return current, fmt.Errorf("recover project lock: %w", err)
+			}
+			continue
+		}
+		guardErr := guard.Close()
+		if guardErr != nil {
+			return current, fmt.Errorf("release project lock coordination: %w", guardErr)
+		}
 		if current.State != "active" || time.Now().After(deadline) {
 			return current, &BusyError{Lock: current}
 		}
 		time.Sleep(min(25*time.Millisecond, max(time.Until(deadline), time.Millisecond)))
 	}
+}
+
+func isIncompleteLock(lockPath string) (bool, error) {
+	entries, err := os.ReadDir(lockPath)
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		if entry.Name() == "lock.json" || !strings.HasPrefix(entry.Name(), ".lock-") || entry.IsDir() {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func removeRecoverableLock(lockPath string) error {
+	info, err := os.Lstat(lockPath)
+	if err != nil {
+		return fmt.Errorf("inspect lock before recovery: %w", err)
+	}
+	if !info.IsDir() {
+		return errors.New("lock path is not a real directory")
+	}
+	entries, err := os.ReadDir(lockPath)
+	if err != nil {
+		return fmt.Errorf("inspect lock before recovery: %w", err)
+	}
+	for _, entry := range entries {
+		if (entry.Name() != "lock.json" && !strings.HasPrefix(entry.Name(), ".lock-")) || entry.IsDir() {
+			return fmt.Errorf("lock contains unexpected entry %q", entry.Name())
+		}
+	}
+	return removeIncompleteLock(lockPath)
 }
 
 func writeLockMetadata(path string, metadata LockMetadata) error {
@@ -414,6 +672,16 @@ func validToken(token string) bool {
 }
 
 func removeOwnedLock(lockPath, token string) error {
+	guard, err := lockRecoveryGuard(lockPath)
+	if err != nil {
+		return fmt.Errorf("coordinate project lock cleanup: %w", err)
+	}
+	removeErr := removeOwnedLockUnderGuard(lockPath, token)
+	guardErr := guard.Close()
+	return errors.Join(removeErr, guardErr)
+}
+
+func removeOwnedLockUnderGuard(lockPath, token string) error {
 	data, err := os.ReadFile(filepath.Join(lockPath, "lock.json"))
 	if err != nil {
 		return err
@@ -458,6 +726,16 @@ func writeAtomically(path string, data []byte, replace bool) error {
 }
 
 func writeAtomicallyBeforePublish(path string, data []byte, replace bool, beforePublish func() error) error {
+	return writeAtomicallyWithCallbacks(path, data, replace, beforePublish, nil)
+}
+
+func writeAtomicallyWithCallbacks(
+	path string,
+	data []byte,
+	replace bool,
+	beforePublish func() error,
+	afterPublish func() error,
+) error {
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, ".rizzbase-*")
 	if err != nil {
@@ -488,18 +766,22 @@ func writeAtomicallyBeforePublish(path string, data []byte, replace bool, before
 	} else if err := os.Link(temp, path); err != nil {
 		return fmt.Errorf("publish project (existing files are never overwritten): %w", err)
 	}
+	var afterPublishErr error
+	if afterPublish != nil {
+		afterPublishErr = afterPublish()
+	}
 	// Windows does not support syncing directories through os.File.Sync.
 	if runtime.GOOS != "windows" {
 		d, err := os.Open(dir)
 		if err != nil {
-			return fmt.Errorf("file published but directory sync failed: %w", err)
+			return errors.Join(afterPublishErr, fmt.Errorf("file published but directory sync failed: %w", err))
 		}
 		defer d.Close()
 		if err := d.Sync(); err != nil {
-			return fmt.Errorf("file published but directory sync failed: %w", err)
+			return errors.Join(afterPublishErr, fmt.Errorf("file published but directory sync failed: %w", err))
 		}
 	}
-	return nil
+	return afterPublishErr
 }
 
 func validatePath(path string) error {

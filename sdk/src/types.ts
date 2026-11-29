@@ -4,6 +4,13 @@ export type Operator = "==" | "!=" | ">" | ">=" | "<" | "<=";
 export type OrderDirection = "asc" | "desc";
 export interface Yap<T = JsonValue> { id: string; data: T }
 export interface YapInput<T = JsonValue> { id: string; data: T }
+export type BatchMutation =
+  | { operation: "lobby.create"; lobbyId: string; name: string }
+  | { operation: "lobby.update"; lobbyId: string; name: string }
+  | { operation: "lobby.delete"; lobbyId: string }
+  | { operation: "yap.create"; lobbyId: string; yapId: string; data: JsonValue }
+  | { operation: "yap.update"; lobbyId: string; yapId: string; data: JsonValue }
+  | { operation: "yap.delete"; lobbyId: string; yapId: string };
 export interface QueryPage<T = JsonValue> { yaps: Yap<T>[]; nextCursor: string }
 export interface Lobby {
   id: string;
@@ -80,6 +87,7 @@ export interface LockDiagnostics {
 export interface DoctorReport {
   exists: boolean;
   regular: boolean;
+  paged: boolean;
   readable: boolean;
   encodedSize: number;
   formatVersion: number;

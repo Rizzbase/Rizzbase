@@ -168,6 +168,62 @@ test("SDK covers project, Lobby, Yap and query operations", async () => {
   assert.deepEqual(await db.listLobbies(), []);
 });
 
+test("SDK creates and migrates paged projects", async () => {
+  const sourcePath = join(directory, "paged-source.rizz");
+  const source = new Rizzbase(sourcePath, "paged SDK passphrase", { binaryPath: binary });
+  await source.create("paged migration");
+  const lobby = await source.createLobby("general");
+  await source.createYap(lobby.id, "welcome", { message: "hello" });
+
+  const destinationPath = join(directory, "paged-destination.rizz");
+  const migrated = await source.migrateToPaged(destinationPath);
+  assert.equal(migrated.name, "paged migration");
+  const destination = new Rizzbase(destinationPath, "paged SDK passphrase", { binaryPath: binary });
+  assert.deepEqual(await destination.getYap(lobby.id, "welcome"), { message: "hello" });
+  await destination.createYap(lobby.id, "after-migration", { score: 2 });
+  assert.deepEqual((await destination.query(lobby.id).orderBy("score").exec()).map(yap => yap.id), ["after-migration", "welcome"]);
+  await assert.rejects(source.migrateToPaged(destinationPath), error => error.code === "FILE_EXISTS");
+
+  const newPath = join(directory, "paged-created.rizz");
+  const created = new Rizzbase(newPath, "paged SDK passphrase", { binaryPath: binary });
+  assert.equal((await created.createPaged("new paged project")).name, "new paged project");
+  assert.equal((await created.doctor()).paged, true);
+});
+
+test("SDK applies ordered batches atomically", async () => {
+  const db = new Rizzbase(join(directory, "batch.rizz"), "batch passphrase", { binaryPath: binary });
+  await db.create("Batch");
+  await db.applyBatch([
+    { operation: "lobby.create", lobbyId: "batch-lobby", name: "before" },
+    { operation: "yap.create", lobbyId: "batch-lobby", yapId: "entry", data: { value: 1 } },
+    { operation: "yap.update", lobbyId: "batch-lobby", yapId: "entry", data: { value: 2 } },
+    { operation: "lobby.update", lobbyId: "batch-lobby", name: "after" },
+  ]);
+  assert.equal((await db.listLobbies())[0].name, "after");
+  assert.deepEqual(await db.getYap("batch-lobby", "entry"), { value: 2 });
+  await assert.rejects(db.applyBatch([
+    { operation: "lobby.update", lobbyId: "batch-lobby", name: "must roll back" },
+    { operation: "yap.create", lobbyId: "batch-lobby", yapId: "uncommitted", data: true },
+    { operation: "yap.create", lobbyId: "batch-lobby", yapId: "entry", data: false },
+  ]), error => error.code === "YAP_EXISTS");
+  assert.equal((await db.listLobbies())[0].name, "after");
+  assert.deepEqual((await db.listYaps("batch-lobby")).map(yap => yap.id), ["entry"]);
+  await assert.rejects(db.applyBatch([]), error => error.code === "INVALID_ARGUMENT");
+  await assert.rejects(db.applyBatch(Array.from({ length: 101 }, () =>
+    ({ operation: "lobby.delete", lobbyId: "batch-lobby" }))), error => error.code === "INVALID_ARGUMENT");
+  await assert.rejects(db.applyBatch([{ operation: "yap.create", lobbyId: "lobby", yapId: "bad", data: undefined }]), error => error.code === "INVALID_ARGUMENT");
+
+  const paged = new Rizzbase(join(directory, "batch-paged.rizz"), "batch passphrase", { binaryPath: binary });
+  await paged.createPaged("Paged batch");
+  await paged.applyBatch([
+    { operation: "lobby.create", lobbyId: "paged-lobby", name: "before" },
+    { operation: "yap.create", lobbyId: "paged-lobby", yapId: "entry", data: "value" },
+    { operation: "lobby.update", lobbyId: "paged-lobby", name: "after" },
+  ]);
+  assert.equal((await paged.listLobbies())[0].name, "after");
+  assert.equal(await paged.getYap("paged-lobby", "entry"), "value");
+});
+
 test("SDK reports typed engine and input errors without exposing passphrase", async () => {
   const path = join(directory, "errors.rizz");
   const db = new Rizzbase(path, "never-echo-this", { binaryPath: binary });

@@ -105,6 +105,8 @@ func runFixture(path string) (result map[string]any, resultErr error) {
 	}
 	references := map[string]any{
 		"$project":                filepath.Join(directory, "project.rizz"),
+		"$pagedProject":           filepath.Join(directory, "paged-project.rizz"),
+		"$createdPagedProject":    filepath.Join(directory, "created-paged-project.rizz"),
 		"$missingProject":         filepath.Join(directory, "missing.rizz"),
 		"$invalidProject":         filepath.Join(directory, "invalid.rizz"),
 		"$restoredProject":        filepath.Join(directory, "restored.rizz"),
@@ -262,9 +264,15 @@ func runOperation(operation string, args map[string]any, db *rizzbase.DB) (map[s
 	case "create":
 		project, err := db.Create(ctx, stringArg(args, "name", ""))
 		return map[string]any{"project": project}, err
+	case "create.paged":
+		project, err := db.CreatePaged(ctx, stringArg(args, "name", ""))
+		return map[string]any{"project": project}, err
 	case "open":
 		project, err := db.Open(ctx)
 		return map[string]any{"project": project}, err
+	case "doctor":
+		report, err := db.Doctor(ctx)
+		return map[string]any{"doctor": report}, err
 	case "sync.initialize":
 		_, err := db.InitializeSync(ctx)
 		return map[string]any{}, err
@@ -284,6 +292,9 @@ func runOperation(operation string, args map[string]any, db *rizzbase.DB) (map[s
 	case "project.import":
 		project, err := db.ImportBackup(ctx, stringArg(args, "backupPath", ""))
 		return map[string]any{"project": project}, err
+	case "project.migrate":
+		project, err := db.MigrateToPaged(ctx, stringArg(args, "destinationPath", ""))
+		return map[string]any{"project": project}, err
 	case "project.export", "sdk.export":
 		err := db.Export(ctx, stringArg(args, "backupPath", ""))
 		return map[string]any{}, err
@@ -295,6 +306,12 @@ func runOperation(operation string, args map[string]any, db *rizzbase.DB) (map[s
 		return map[string]any{"lobbies": lobbies}, err
 	case "lobby.delete":
 		return map[string]any{}, db.DeleteLobby(ctx, stringArg(args, "lobbyId", ""))
+	case "project.batch":
+		mutations, err := batchMutations(args["mutations"])
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{}, db.ApplyBatch(ctx, mutations)
 	case "event.append":
 		event, err := db.AppendEvent(ctx, stringArg(args, "kind", ""), stringArg(args, "source", ""), args["data"])
 		return map[string]any{"event": event}, err
@@ -381,6 +398,28 @@ func yapInputs(value any) ([]rizzbase.YapInput, error) {
 		yaps[i] = rizzbase.YapInput{ID: stringArg(fields, "id", ""), Data: fields["data"]}
 	}
 	return yaps, nil
+}
+
+func batchMutations(value any) ([]rizzbase.BatchMutation, error) {
+	items, ok := value.([]any)
+	if !ok {
+		return nil, errors.New("fixture mutations must be an array")
+	}
+	mutations := make([]rizzbase.BatchMutation, len(items))
+	for i, item := range items {
+		fields, ok := item.(map[string]any)
+		if !ok {
+			return nil, errors.New("fixture mutation must be an object")
+		}
+		mutations[i] = rizzbase.BatchMutation{
+			Operation: stringArg(fields, "operation", ""),
+			LobbyID:   stringArg(fields, "lobbyId", ""),
+			YapID:     stringArg(fields, "yapId", ""),
+			Name:      stringArg(fields, "name", ""),
+			Data:      fields["data"],
+		}
+	}
+	return mutations, nil
 }
 
 func queryOptions(value any) (rizzbase.QueryOptions, error) {
@@ -523,6 +562,11 @@ func normalizeValue(value any, generatedIDs []string, directory, key string) any
 	if key == "projectId" {
 		if _, ok := value.(string); ok {
 			return "<generated-id>"
+		}
+	}
+	if key == "encodedSize" {
+		if _, ok := value.(float64); ok {
+			return "<encoded-size>"
 		}
 	}
 	if key == "nextCursor" {

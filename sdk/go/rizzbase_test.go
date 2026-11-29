@@ -29,6 +29,39 @@ func TestNewValidation(t *testing.T) {
 	}
 }
 
+func TestBatchMutationValidation(t *testing.T) {
+	valid := []BatchMutation{
+		{Operation: "lobby.create", LobbyID: "lobby", Name: "general"},
+		{Operation: "yap.create", LobbyID: "lobby", YapID: "entry", Data: nil},
+	}
+	for _, mutation := range valid {
+		if err := validateBatchMutation(mutation); err != nil {
+			t.Errorf("valid mutation %+v: %v", mutation, err)
+		}
+	}
+	for _, mutation := range []BatchMutation{
+		{Operation: "unknown", LobbyID: "lobby"},
+		{Operation: "lobby.create", LobbyID: "lobby", Name: " "},
+		{Operation: "yap.create", LobbyID: "lobby"},
+		{Operation: "yap.delete", LobbyID: "lobby", YapID: "entry", Data: true},
+	} {
+		if err := validateBatchMutation(mutation); !hasCode(err, CodeInvalidArgument) {
+			t.Errorf("invalid mutation %+v error = %v, want INVALID_ARGUMENT", mutation, err)
+		}
+	}
+	db, err := New(filepath.Join(t.TempDir(), "batch.rizz"), "secret", WithBinaryPath(filepath.Join(t.TempDir(), "missing")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tooMany := make([]BatchMutation, 101)
+	for i := range tooMany {
+		tooMany[i] = BatchMutation{Operation: "lobby.delete", LobbyID: "lobby"}
+	}
+	if err := db.ApplyBatch(context.Background(), tooMany); !hasCode(err, CodeInvalidArgument) {
+		t.Fatalf("too-large ApplyBatch() error = %v, want INVALID_ARGUMENT", err)
+	}
+}
+
 func TestEngineVersionCompatibility(t *testing.T) {
 	for _, version := range []string{"1.1.0", "1.1.1", "1.9.99"} {
 		if !validEngineVersion(version) {
@@ -238,6 +271,24 @@ func TestEngineIntegration(t *testing.T) {
 	if _, err := db.ListLobbies(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.ApplyBatch(ctx, []BatchMutation{
+		{Operation: "lobby.create", LobbyID: "batch-lobby", Name: "before"},
+		{Operation: "yap.create", LobbyID: "batch-lobby", YapID: "entry", Data: map[string]any{"value": 1}},
+		{Operation: "lobby.update", LobbyID: "batch-lobby", Name: "after"},
+	}); err != nil {
+		t.Fatalf("ApplyBatch() = %v", err)
+	}
+	if err := db.ApplyBatch(ctx, []BatchMutation{
+		{Operation: "lobby.update", LobbyID: "batch-lobby", Name: "rollback"},
+		{Operation: "yap.create", LobbyID: "batch-lobby", YapID: "new", Data: true},
+		{Operation: "yap.create", LobbyID: "batch-lobby", YapID: "entry", Data: false},
+	}); !hasCode(err, CodeYapExists) {
+		t.Fatalf("failed ApplyBatch() error = %v, want YAP_EXISTS", err)
+	}
+	batchLobby, err := db.ListLobbies(ctx)
+	if err != nil || len(batchLobby) != 1 || batchLobby[0].Name != "after" || len(batchLobby[0].Yaps) != 1 {
+		t.Fatalf("ApplyBatch() was not atomic: lobbies=%+v error=%v", batchLobby, err)
+	}
 	if _, err := restored.ImportBackup(ctx, filepath.Join(dir, "bad.json")); !hasCode(err, CodeFileNotFound) {
 		t.Fatalf("ImportBackup() missing file error = %v, want FILE_NOT_FOUND", err)
 	}
@@ -392,16 +443,15 @@ func TestWriteWaitsForActiveLockAndRejectsStaleLock(t *testing.T) {
 	}
 
 	writeLock(2_000_000_000)
-	_, err = db.CreateLobby(ctx, "stale")
-	var sdkErr *Error
-	if !errors.As(err, &sdkErr) || sdkErr.Code != CodeProjectBusy {
-		t.Fatalf("stale lock error = %v, want PROJECT_BUSY", err)
+	lobby, err = db.CreateLobby(ctx, "stale")
+	if err != nil {
+		t.Fatalf("write did not recover stale lock: %v", err)
 	}
-	if got, _ := sdkErr.Context["state"].(string); got != "stale" {
-		t.Fatalf("lock error state = %v, want stale", sdkErr.Context["state"])
+	if lobby.Name != "stale" {
+		t.Fatalf("stale-lock recovery created Lobby %q", lobby.Name)
 	}
-	if err := os.RemoveAll(lockPath); err != nil {
-		t.Fatal(err)
+	if _, err := os.Lstat(lockPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale lock remains after successful recovery: %v", err)
 	}
 }
 
@@ -489,6 +539,56 @@ func TestSyncSDKIntegration(t *testing.T) {
 	}
 	if _, err := db.MergeSyncOperations(ctx, []SyncOperation{{}}); !hasCode(err, CodeSyncInvalidOperation) {
 		t.Fatalf("invalid sync operation error = %v, want SYNC_INVALID_OPERATION", err)
+	}
+}
+
+func TestPagedProjectSDKIntegration(t *testing.T) {
+	binary := os.Getenv("RIZZBASE_BINARY")
+	if binary == "" {
+		t.Skip("set RIZZBASE_BINARY to run engine integration tests")
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	source, err := New(filepath.Join(dir, "source.rizz"), "paged-sdk-passphrase", WithBinaryPath(binary))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.Create(ctx, "paged integration"); err != nil {
+		t.Fatal(err)
+	}
+	lobby, err := source.CreateLobby(ctx, "general")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.CreateYap(ctx, lobby.ID, "entry", map[string]any{"score": 5}); err != nil {
+		t.Fatal(err)
+	}
+	destinationPath := filepath.Join(dir, "migrated.rizz")
+	if _, err := source.MigrateToPaged(ctx, destinationPath); err != nil {
+		t.Fatal(err)
+	}
+	destination, err := New(destinationPath, "paged-sdk-passphrase", WithBinaryPath(binary))
+	if err != nil {
+		t.Fatal(err)
+	}
+	yaps, err := destination.QueryYaps(ctx, lobby.ID, QueryOptions{
+		OrderBy: &OrderBy{Field: "score", Direction: "desc"},
+		Limit:   intPointer(1),
+	})
+	if err != nil || len(yaps) != 1 || yaps[0].ID != "entry" {
+		t.Fatalf("QueryYaps() = %#v, %v", yaps, err)
+	}
+	pagedPath := filepath.Join(dir, "created.rizz")
+	paged, err := New(pagedPath, "paged-sdk-passphrase", WithBinaryPath(binary))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := paged.CreatePaged(ctx, "new paged project"); err != nil {
+		t.Fatal(err)
+	}
+	report, err := paged.Doctor(ctx)
+	if err != nil || !report.Paged {
+		t.Fatalf("Doctor() = %#v, %v", report, err)
 	}
 }
 

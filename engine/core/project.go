@@ -168,6 +168,17 @@ func InspectProjectBackup(backupPath string) (ProjectBackupSummary, error) {
 // ImportProject validates a decrypted JSON backup and creates a new encrypted
 // project. Existing project files are never overwritten.
 func ImportProject(path, passphrase, backupPath string) (*Project, error) {
+	return importProjectWithStorage(path, passphrase, backupPath, storage.Create)
+}
+
+func ImportProjectPaged(path, passphrase, backupPath string) (*Project, error) {
+	return importProjectWithStorage(path, passphrase, backupPath, storage.CreatePaged)
+}
+
+func importProjectWithStorage(
+	path, passphrase, backupPath string,
+	create func(string, string, []byte) error,
+) (*Project, error) {
 	project, err := readProjectBackup(backupPath)
 	if err != nil {
 		return nil, err
@@ -177,7 +188,7 @@ func ImportProject(path, passphrase, backupPath string) (*Project, error) {
 		return nil, fmt.Errorf("encode imported project: %w", err)
 	}
 	defer clear(plaintext)
-	if err := storage.Create(path, passphrase, plaintext); err != nil {
+	if err := create(path, passphrase, plaintext); err != nil {
 		return nil, err
 	}
 	return project, nil
@@ -220,6 +231,14 @@ func clearProjectYaps(project *Project) {
 }
 
 func CreateProject(path, name, passphrase string) (*Project, error) {
+	return createProjectWithStorage(path, name, passphrase, storage.Create)
+}
+
+func CreateProjectPaged(path, name, passphrase string) (*Project, error) {
+	return createProjectWithStorage(path, name, passphrase, storage.CreatePaged)
+}
+
+func createProjectWithStorage(path, name, passphrase string, create func(string, string, []byte) error) (*Project, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 256 {
 		return nil, errors.New("project name must be between 1 and 256 bytes")
@@ -234,7 +253,7 @@ func CreateProject(path, name, passphrase string) (*Project, error) {
 		return nil, err
 	}
 	defer clear(data)
-	if err := storage.Create(path, passphrase, data); err != nil {
+	if err := create(path, passphrase, data); err != nil {
 		return nil, err
 	}
 	return project, nil
@@ -443,6 +462,34 @@ func OpenProject(path, passphrase string) (*Project, error) {
 	}
 	defer clear(data)
 	return decodeProject(data)
+}
+
+func MigrateProjectToPaged(sourcePath, destinationPath, passphrase string) (*Project, error) {
+	project, err := OpenProject(sourcePath, passphrase)
+	if err != nil {
+		return nil, fmt.Errorf("open migration source: %w", err)
+	}
+	sourceData, err := marshalProject(project)
+	if err != nil {
+		return nil, fmt.Errorf("serialize migration source: %w", err)
+	}
+	defer clear(sourceData)
+	if err := storage.CreatePaged(destinationPath, passphrase, sourceData); err != nil {
+		return nil, fmt.Errorf("create paged migration destination: %w", err)
+	}
+	verified, err := OpenProject(destinationPath, passphrase)
+	if err != nil {
+		return nil, fmt.Errorf("verify paged migration destination: %w", err)
+	}
+	verifiedData, err := marshalProject(verified)
+	if err != nil {
+		return nil, fmt.Errorf("serialize paged migration destination: %w", err)
+	}
+	defer clear(verifiedData)
+	if !bytes.Equal(sourceData, verifiedData) {
+		return nil, errors.New("paged migration destination does not match the source")
+	}
+	return verified, nil
 }
 
 func CreateLobby(path, passphrase, name string, lockWait ...time.Duration) (Lobby, error) {
@@ -690,7 +737,18 @@ func getLobby(path, passphrase, lobbyID string) (Lobby, error) {
 }
 
 func modifyProject(path, passphrase string, change func(*Project) error, lockWait ...time.Duration) error {
-	return storage.Modify(path, passphrase, func(data []byte) ([]byte, error) {
+	var indexedDefinitions []IndexDefinition
+	var indexSidecarExists bool
+	var changedProject *Project
+	return storage.ModifyWithCommitHook(path, passphrase, func(data []byte) ([]byte, error) {
+		catalog, found, err := readIndexCatalog(path, passphrase)
+		if err != nil {
+			return nil, err
+		}
+		indexSidecarExists = found
+		if found {
+			indexedDefinitions = indexDefinitions(catalog)
+		}
 		project, err := decodeProject(data)
 		if err != nil {
 			return nil, err
@@ -701,13 +759,29 @@ func modifyProject(path, passphrase string, change func(*Project) error, lockWai
 		if err := change(project); err != nil {
 			return nil, err
 		}
+		changedProject = project
 		return marshalProject(project)
+	}, func() error {
+		if !indexSidecarExists {
+			return nil
+		}
+		fingerprint, err := storage.SnapshotFingerprint(path)
+		if err != nil {
+			return err
+		}
+		catalog, err := buildIndexCatalog(changedProject, indexedDefinitions, fingerprint)
+		if errors.Is(err, ErrIndexLimit) {
+			catalog = disabledIndexCatalog(indexedDefinitions, fingerprint)
+		} else if err != nil {
+			return err
+		}
+		return writeIndexCatalog(path, passphrase, catalog)
 	}, lockWait...)
 }
 
 func Diagnose(path, passphrase string) storage.Diagnostics {
 	report := storage.Diagnose(path)
-	if passphrase == "" || !report.Exists || !report.Regular || !report.Readable || !report.FormatCompatible {
+	if passphrase == "" || !report.Exists || (!report.Regular && !report.Paged) || !report.Readable || !report.FormatCompatible {
 		return report
 	}
 	valid := false

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	rizzcrypto "rizzbase/engine/crypto"
 	"rizzbase/engine/encoding"
@@ -64,6 +65,56 @@ func TestCreateAndReopen(t *testing.T) {
 	}
 }
 
+func TestMigrateProjectToPagedPreservesSourceAndSupportsWrites(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "source.rizz")
+	destination := filepath.Join(dir, "paged.rizz")
+	const passphrase = "migration-test-passphrase"
+	if _, err := CreateProject(source, "migration source", passphrase); err != nil {
+		t.Fatal(err)
+	}
+	lobby, err := CreateLobby(source, passphrase, "general")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CreateYap(source, passphrase, lobby.ID, "welcome", map[string]any{"message": "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	sourceBefore, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	migrated, err := MigrateProjectToPaged(source, destination, passphrase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if migrated.Name != "migration source" || len(migrated.Lobbies) != 1 {
+		t.Fatalf("migrated project content mismatch: %+v", migrated)
+	}
+	destinationInfo, err := os.Stat(destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !destinationInfo.IsDir() {
+		t.Fatal("migration destination is not a paged project directory")
+	}
+	report := Diagnose(destination, passphrase)
+	if !report.Paged || report.Regular || !report.FormatCompatible || report.ProjectValid == nil || !*report.ProjectValid {
+		t.Fatalf("paged project diagnostics = %+v", report)
+	}
+	if err := CreateYap(destination, passphrase, lobby.ID, "after-migration", map[string]any{"ok": true}); err != nil {
+		t.Fatalf("write to migrated project: %v", err)
+	}
+	sourceAfter, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(sourceBefore, sourceAfter) {
+		t.Fatal("migration modified the V1 source")
+	}
+}
+
 func TestImportProjectFromJSONBackup(t *testing.T) {
 	dir := t.TempDir()
 	source := filepath.Join(dir, "source.rizz")
@@ -102,6 +153,36 @@ func TestImportProjectFromJSONBackup(t *testing.T) {
 	}
 	if _, err := OpenProject(destination, "new-passphrase"); err != nil {
 		t.Fatalf("imported project cannot be opened: %v", err)
+	}
+	pagedDestination := filepath.Join(dir, "restored-paged.rizz")
+	paged, err := ImportProjectPaged(pagedDestination, "paged-passphrase", backupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pagedInfo, err := os.Stat(pagedDestination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pagedInfo.IsDir() {
+		t.Fatal("paged import did not create a V2 project directory")
+	}
+	openedPaged, err := OpenProject(pagedDestination, "paged-passphrase")
+	if err != nil {
+		t.Fatalf("paged imported project cannot be opened: %v", err)
+	}
+	pagedJSON, err := json.Marshal(openedPaged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pagedExpected, err := json.Marshal(paged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(pagedJSON, pagedExpected) {
+		t.Fatal("paged import changed the backup contents")
+	}
+	if _, err := ImportProjectPaged(pagedDestination, "another-passphrase", backupPath); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("paged import replaced an existing project: %v", err)
 	}
 	if _, err := ImportProject(destination, "another-passphrase", backupPath); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("import replaced an existing project: %v", err)
@@ -323,6 +404,24 @@ func TestActiveLockFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Mkdir(path+".lock", 0700); err != nil {
+		t.Fatal(err)
+	}
+	hostname, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockMetadata := storage.LockMetadata{
+		PID:           os.Getpid(),
+		Hostname:      hostname,
+		StartedAt:     time.Now().UTC(),
+		EngineVersion: "test",
+		Token:         "0123456789abcdef0123456789abcdef",
+	}
+	lockData, err := json.Marshal(lockMetadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path+".lock", "lock.json"), lockData, 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := CreateLobby(path, passphrase, "general"); err == nil {

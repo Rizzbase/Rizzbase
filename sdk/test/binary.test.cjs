@@ -72,8 +72,9 @@ test("missing binaries report searched paths and installation guidance", async (
 
 test("rejects unsupported engine versions and project formats", () => {
   assert.doesNotThrow(() => validateEngineVersion("1.1.0", 1));
+  assert.doesNotThrow(() => validateEngineVersion("1.3.0", 2));
   assert.doesNotThrow(() => validateEngineVersion("1.9.99", 1));
-  for (const [version, format] of [["1.0.9", 1], ["2.0.0", 1], ["dev", 1], ["01.1.0", 1], ["1.1.0", 2]]) {
+  for (const [version, format] of [["1.0.9", 1], ["2.0.0", 1], ["dev", 1], ["01.1.0", 1], ["1.1.0", 0], ["1.1.0", 3]]) {
     assert.throws(
       () => validateEngineVersion(version, format),
       error => error.code === "ENGINE_INCOMPATIBLE",

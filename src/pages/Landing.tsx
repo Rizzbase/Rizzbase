@@ -67,7 +67,7 @@ export default function Landing({ theme, toggle, go }: PageProps) {
   return (
     <>
       <Ticker />
-      <ComingSoonNotice message="Preview only: the dashboard below uses sample data and is not connected to local .rizz files. Use the official Go SDK, Node.js SDK, or Python SDK to work with real local files. See Docs → Installation." />
+      <ComingSoonNotice message="Web preview only: these dashboard screens use sample data. Use Rizzbase Studio (the Wails desktop app) or an official SDK to work with local .rizz Projects. See Docs → Studio and Installation." />
       <Header theme={theme} toggle={toggle} go={go} />
       <main className="landing">
         <section className="hero">
@@ -108,7 +108,7 @@ export default function Landing({ theme, toggle, go }: PageProps) {
             <div className="live-sticker">● UI PREVIEW</div>
             <MiniDashboard go={go} />
             <div className="install">
-              LOCAL V1 <b>GO OFFICIAL + NODE + PYTHON</b>
+              V1 STABLE · V2 PREVIEW <b>GO + NODE + PYTHON</b>
             </div>
           </div>
         </section>
@@ -134,7 +134,7 @@ export default function Landing({ theme, toggle, go }: PageProps) {
               [
                 "data",
                 "LOCAL FIRST",
-                "One encrypted .rizz Project file lives on your device. No hosted database or network service.",
+                "V1 uses one encrypted .rizz file; V2 preview uses encrypted pages in a local directory. No hosted database or network service.",
                 "yellow",
               ],
               [

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"rizzbase/engine/storage"
 )
 
 func TestComparisons(t *testing.T) {
@@ -142,6 +144,129 @@ func TestQueryYaps(t *testing.T) {
 	}
 	if _, err := QueryYaps(path, "test-only", "missing", QueryOptions{}); err != ErrLobbyNotFound {
 		t.Fatal(err)
+	}
+}
+
+func TestPagedQueryStreamsFilteredOrderedPages(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "paged-query.rizz")
+	if _, err := CreateProjectPaged(path, "paged query", "test-only"); err != nil {
+		t.Fatal(err)
+	}
+	lobby, err := CreateLobby(path, "test-only", "general")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs := []YapInput{
+		{ID: "one", Data: json.RawMessage(`{"score":2,"active":true}`)},
+		{ID: "two", Data: json.RawMessage(`{"score":7,"active":true}`)},
+		{ID: "three", Data: json.RawMessage(`{"score":5,"active":false}`)},
+		{ID: "four", Data: json.RawMessage(`{"score":9,"active":true}`)},
+		{ID: "five", Data: json.RawMessage(`{"score":4,"active":true}`)},
+	}
+	if _, err := CreateYaps(path, "test-only", lobby.ID, inputs); err != nil {
+		t.Fatal(err)
+	}
+	limit := 2
+	options := QueryOptions{
+		Where:   []Filter{{Field: "active", Operator: "==", Value: json.RawMessage(`true`)}},
+		OrderBy: &OrderBy{Field: "score", Direction: "desc"},
+		Limit:   &limit,
+	}
+	first, err := QueryYapPage(path, "test-only", lobby.ID, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := []string{first.Yaps[0].ID, first.Yaps[1].ID}; !reflect.DeepEqual(got, []string{"four", "two"}) {
+		t.Fatalf("first page IDs = %v", got)
+	}
+	if first.NextCursor == "" {
+		t.Fatal("first page did not return a continuation cursor")
+	}
+	options.Cursor = first.NextCursor
+	second, err := QueryYapPage(path, "test-only", lobby.ID, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Yaps) != 2 || second.Yaps[0].ID != "five" || second.Yaps[1].ID != "one" || second.NextCursor != "" {
+		t.Fatalf("second page = %#v", second)
+	}
+}
+
+func TestPagedQueryPathExtractionMatchesJSONFieldLookup(t *testing.T) {
+	tests := []string{
+		`{"user":{"active":false,"active":true},"active":false,"act\u0069ve":true}`,
+		`{"user":{"active":true},"user":{"rank":3}}`,
+		`{"user":{"active":null,"rank":[1,{"score":2}]},"active":{"nested":true}}`,
+		`null`,
+	}
+	options := QueryOptions{
+		Where: []Filter{
+			{Field: "active", Operator: "==", Value: json.RawMessage(`true`)},
+			{Field: "user.active", Operator: "==", Value: json.RawMessage(`true`)},
+			{Field: "user.rank", Operator: "==", Value: json.RawMessage(`[1,{"score":2}]`)},
+		},
+		OrderBy: &OrderBy{Field: "user", Direction: "asc"},
+	}
+	paths, values := makeQueryPathTree(options, nil)
+	for _, input := range tests {
+		document, err := decodeValue([]byte(input))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for index := range values {
+			values[index] = queryFieldValue{}
+		}
+		if err := extractQueryPaths([]byte(input), paths, values); err != nil {
+			t.Fatalf("extract %s: %v", input, err)
+		}
+		for index, filter := range options.Where {
+			want, exists := fieldValue(document, filter.Field)
+			got := values[index]
+			if got.present != exists || (exists && !equalJSON(got.value, want)) {
+				t.Errorf("field %q in %s = %#v (present %v), want %#v (present %v)",
+					filter.Field, input, got.value, got.present, want, exists)
+			}
+		}
+		want, exists := fieldValue(document, options.OrderBy.Field)
+		got := values[len(options.Where)]
+		if got.present != exists || (exists && !equalJSON(got.value, want)) {
+			t.Errorf("order field %q in %s = %#v (present %v), want %#v (present %v)",
+				options.OrderBy.Field, input, got.value, got.present, want, exists)
+		}
+	}
+}
+
+func TestPagedQueryRejectsNonCanonicalMapOrder(t *testing.T) {
+	const timestamp = "2026-01-01T00:00:00Z"
+	tests := []struct {
+		name    string
+		lobbies string
+		lobbyID string
+	}{
+		{
+			name: "lobby keys",
+			lobbies: `{"z":{"id":"z","name":"last","createdAt":"` + timestamp +
+				`","yaps":{}},"a":{"id":"a","name":"first","createdAt":"` + timestamp + `","yaps":{}}}`,
+			lobbyID: "a",
+		},
+		{
+			name: "Yap keys",
+			lobbies: `{"lobby":{"id":"lobby","name":"general","createdAt":"` + timestamp +
+				`","yaps":{"b":{"score":2},"a":{"score":1}}}}`,
+			lobbyID: "lobby",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "non-canonical.rizz")
+			project := `{"version":1,"name":"query","createdAt":"` + timestamp + `","lobbies":` + test.lobbies + `}`
+			if err := storage.CreatePaged(path, "test-only", []byte(project)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := QueryYaps(path, "test-only", test.lobbyID, QueryOptions{}); err == nil {
+				t.Fatal("query accepted a non-canonical map")
+			}
+		})
 	}
 }
 

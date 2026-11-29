@@ -10,6 +10,10 @@ SDKs. It never downloads the engine.
 go get github.com/pazti/Rizz-Base/sdk/go
 ```
 
+The module version is supplied by repository tags rather than a version field
+in `go.mod`; for example, the Go 1.3.0 module tag is
+`sdk/go/v1.3.0`.
+
 Install the engine separately and put `rizzbase` on `PATH`, set
 `RIZZBASE_BINARY`, or provide an explicit trusted executable path.
 
@@ -80,8 +84,8 @@ manager. Never hardcode, log, or pass the passphrase in process arguments.
 Create a client with `New(path, passphrase, options...)`; project paths must
 end in `.rizz`. All engine operations take a `context.Context`.
 
-- Project: `Create`, `Open`, `Doctor`, `Export`, `ImportBackup`
-- Lobby: `CreateLobby`, `ListLobbies`, `DeleteLobby`
+- Project: `Create`, `CreatePaged`, `MigrateToPaged`, `Open`, `Doctor`, `Export`, `ImportBackup`
+- Lobby: `CreateLobby`, `ListLobbies`, `DeleteLobby`, `ApplyBatch`
 - Yap: `CreateYap`, `CreateYaps` (atomic batches of 1–1000), `GetYap`,
   `ListYaps`, `UpdateYap`, `DeleteYap`
 - Queries: `QueryYaps`, `QueryYapPage`, and immutable `Query` builder with
@@ -103,10 +107,20 @@ owner when inviting a member.
 decode into their own types. Creation and update methods accept ordinary Go
 values encodable by `encoding/json`.
 
+`ApplyBatch(ctx, mutations)` accepts 1–100 ordered `BatchMutation` values
+(subject to the engine's 64 KiB request limit) with
+operations `lobby.create`, `lobby.update`, `lobby.delete`, `yap.create`,
+`yap.update`, and `yap.delete`. Lobby creation requires a caller-chosen ID;
+Lobby update changes only its name. Yap updates replace the full JSON value.
+All mutations share one lock and storage commit; any validation, operation, or
+sync-journal error discards the complete batch. Synced projects record one
+journal operation per mutation. Events, project metadata, membership, and
+sync exchange are intentionally outside this API.
+
 Use `WithBinaryPath`, `WithTimeout`, and `WithRetry` to configure the client.
 Binary resolution is explicit path → `RIZZBASE_BINARY` → `PATH`. Before the
 first request to each binary, the SDK validates engine version `>=1.1.0 <2.0.0`
-and project format `1`. Only safe read timeouts are retried; writes are not
+and project formats 1–2. Only safe read timeouts are retried; writes are not
 replayed, and wait for locks only within the configured `LockWait`.
 
 `WithRetry` takes a complete `RetryOptions` value. Defaults are 3 attempts,

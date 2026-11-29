@@ -15,7 +15,8 @@ from .errors import ErrorCode, RizzbaseError
 
 MIN_ENGINE_VERSION = (1, 1, 0)
 MAX_ENGINE_MAJOR = 2
-PROJECT_FORMAT_VERSION = 1
+MIN_PROJECT_FORMAT_VERSION = 1
+MAX_PROJECT_FORMAT_VERSION = 2
 MAX_REQUEST_SIZE = 64 << 10
 MAX_RESPONSE_SIZE = 64 << 20
 MAX_BACKUP_SIZE = 64 << 20
@@ -28,6 +29,7 @@ _ENGINE_ERROR_CODES = {
     ErrorCode.INVALID_FORMAT,
     ErrorCode.PROJECT_BUSY,
     ErrorCode.LOBBY_NOT_FOUND,
+    ErrorCode.LOBBY_EXISTS,
     ErrorCode.YAP_NOT_FOUND,
     ErrorCode.YAP_EXISTS,
     ErrorCode.FILE_NOT_FOUND,
@@ -57,7 +59,7 @@ _ENGINE_ERROR_CODES = {
     ErrorCode.SYNC_INVALID_VALUE,
 }
 _READ_OPERATIONS = {"open", "lobby.list", "yap.get", "yap.list", "yap.query", "event.list", "event.query"}
-_WRITE_OPERATIONS = {"lobby.create", "lobby.delete", "yap.create", "yap.bulkCreate", "yap.update", "yap.delete", "sync.initialize", "event.append"}
+_WRITE_OPERATIONS = {"create.paged", "project.migrate", "project.batch", "lobby.create", "lobby.delete", "yap.create", "yap.bulkCreate", "yap.update", "yap.delete", "sync.initialize", "event.append"}
 
 
 def _invalid(message: str):
@@ -149,7 +151,7 @@ def _parse_version(text):
     if (
         isinstance(format_version, bool)
         or not isinstance(format_version, int)
-        or format_version != PROJECT_FORMAT_VERSION
+        or not MIN_PROJECT_FORMAT_VERSION <= format_version <= MAX_PROJECT_FORMAT_VERSION
         or not (numbers >= MIN_ENGINE_VERSION and numbers[0] < MAX_ENGINE_MAJOR)
     ):
         raise _incompatible()
@@ -326,6 +328,42 @@ def _validate_query(options):
             _invalid("orderBy direction must be asc or desc.")
 
 
+def _validate_batch_mutations(mutations):
+    if not isinstance(mutations, list) or not 1 <= len(mutations) <= 100:
+        _invalid("mutations must be a non-empty list of at most 100 items.")
+    fields = {
+        "lobby.create": {"operation", "lobbyId", "name"},
+        "lobby.update": {"operation", "lobbyId", "name"},
+        "lobby.delete": {"operation", "lobbyId"},
+        "yap.create": {"operation", "lobbyId", "yapId", "data"},
+        "yap.update": {"operation", "lobbyId", "yapId", "data"},
+        "yap.delete": {"operation", "lobbyId", "yapId"},
+    }
+    for mutation in mutations:
+        if not isinstance(mutation, dict):
+            _invalid("Each batch mutation must be a mapping.")
+        operation = mutation.get("operation")
+        allowed = fields.get(operation) if isinstance(operation, str) else None
+        if allowed is None:
+            _invalid("Unsupported batch mutation operation.")
+        if set(mutation) != allowed:
+            _invalid(f"{operation} requires exactly: {', '.join(sorted(allowed))}.")
+        lobby_id = mutation["lobbyId"]
+        if not isinstance(lobby_id, str) or not lobby_id.strip() or len(lobby_id.encode("utf-8")) > 128:
+            _invalid("Lobby IDs must be between 1 and 128 bytes.")
+        if operation.startswith("lobby."):
+            if operation != "lobby.delete":
+                name = mutation["name"]
+                if not isinstance(name, str) or not name.strip() or len(name.encode("utf-8")) > 256:
+                    _invalid("Lobby names must be between 1 and 256 bytes.")
+        else:
+            yap_id = mutation["yapId"]
+            if not isinstance(yap_id, str) or not yap_id.strip() or len(yap_id.encode("utf-8")) > 128:
+                _invalid("Yap IDs must be between 1 and 128 bytes.")
+            if operation != "yap.delete":
+                _validate_json(mutation["data"])
+
+
 class Rizzbase:
     def __init__(self, path, passphrase, *, binary_path=None, timeout_s=30, retry=None):
         if not isinstance(path, str) or not path.endswith(".rizz"):
@@ -424,6 +462,17 @@ class Rizzbase:
     def create(self, name):
         return self._request("create", name=name)["project"]
 
+    def create_paged(self, name):
+        return self._request("create.paged", name=name)["project"]
+
+    def migrate_to_paged(self, destination_path):
+        if not isinstance(destination_path, str) or not destination_path.endswith(".rizz"):
+            _invalid("Invalid destination path: expected a .rizz file.")
+        destination = pathlib.Path(destination_path).expanduser().resolve()
+        if str(destination) == self.path:
+            _invalid("Migration destination must differ from the source Project path.")
+        return self._request("project.migrate", destinationPath=str(destination))["project"]
+
     def open(self):
         return self._request("open")["project"]
 
@@ -480,6 +529,10 @@ class Rizzbase:
 
     def delete_lobby(self, lobby_id):
         self._request("lobby.delete", lobbyId=lobby_id)
+
+    def apply_batch(self, mutations):
+        _validate_batch_mutations(mutations)
+        self._request("project.batch", mutations=mutations)
 
     def create_yap(self, lobby_id, yap_id, data):
         _validate_json(data)

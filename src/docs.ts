@@ -8,6 +8,10 @@ import pythonSdk from "../python/README.md?raw";
 import sdks from "../docs/sdks.md?raw";
 import events from "../docs/events.md?raw";
 import security from "../docs/security.md?raw";
+import studio from "../docs/studio.md?raw";
+import formatV1 from "../docs/format-v1.md?raw";
+import formatV2 from "../docs/format-v2.md?raw";
+import projectScaling from "../docs/project-size-scaling.md?raw";
 
 export interface DocEntry {
   slug: string;
@@ -36,17 +40,25 @@ export const docs: DocEntry[] = [
     markdown: installation,
   },
   {
+    slug: "studio",
+    title: "Rizzbase Studio",
+    kicker: "DESKTOP WORKSPACE",
+    blurb: "Create, open, restore, and migrate local Projects.",
+    badge: "WAILS",
+    markdown: studio,
+  },
+  {
     slug: "cli",
     title: "CLI + engine reference",
     kicker: "SOURCE OF TRUTH",
     blurb: "Every operation, request shape, errors.",
-    badge: "12 OPS",
+    badge: "ENGINE API",
     markdown: cli,
   },
   {
     slug: "go-sdk",
     title: "Go SDK",
-    kicker: "OFFICIAL V1",
+    kicker: "OFFICIAL GO",
     blurb: "Use the engine-native Go API directly.",
     badge: "GO",
     markdown: goSdk,
@@ -54,7 +66,7 @@ export const docs: DocEntry[] = [
   {
     slug: "node-sdk",
     title: "Node.js SDK",
-    kicker: "STABLE V1",
+    kicker: "NODE SDK",
     blurb: "Install, quickstart, full API.",
     badge: "NPM",
     markdown: nodeSdk,
@@ -62,7 +74,7 @@ export const docs: DocEntry[] = [
   {
     slug: "python-sdk",
     title: "Python SDK",
-    kicker: "STABLE V1",
+    kicker: "PYTHON SDK",
     blurb: "Install Python, set up the engine, and run a quickstart.",
     badge: "PYTHON",
     markdown: pythonSdk,
@@ -76,18 +88,42 @@ export const docs: DocEntry[] = [
     markdown: events,
   },
   {
+    slug: "format-v1",
+    title: "V1 storage format",
+    kicker: "SINGLE-FILE FORMAT",
+    blurb: "Encrypted envelope and backward-compatible Project document.",
+    badge: "FORMAT V1",
+    markdown: formatV1,
+  },
+  {
+    slug: "format-v2",
+    title: "V2 storage format",
+    kicker: "PAGED FORMAT · PREVIEW",
+    blurb: "Encrypted pages, manifest publication, and recovery semantics.",
+    badge: "FORMAT V2",
+    markdown: formatV2,
+  },
+  {
+    slug: "project-scaling",
+    title: "Project scaling",
+    kicker: "MEASUREMENTS + GATES",
+    blurb: "V2 resource measurements, tested limits, and work remaining.",
+    badge: "BENCHMARKS",
+    markdown: projectScaling,
+  },
+  {
     slug: "sdks",
     title: "SDKs in other languages",
     kicker: "PYTHON + BEYOND",
     blurb: "Supported SDKs and the shared engine protocol.",
-    badge: "NODE · PYTHON",
+    badge: "GO · NODE · PY",
     markdown: sdks,
   },
   {
     slug: "security",
     title: "Security and limits",
     kicker: "READ ONCE",
-    blurb: "Passphrase, encryption, locks, V1 bounds.",
+    blurb: "Passphrase, encryption, recovery, and format limits.",
     badge: "MUST READ",
     markdown: security,
   },

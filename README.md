@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Local-first storage. Your data stays on your machine.</strong><br />
-  Encrypted Projects in one portable <code>.rizz</code> file. No hosted database, accounts, or realtime service.
+  Encrypted Projects in a V1 file or V2 paged directory. No hosted database, accounts, or realtime service.
 </p>
 
 <p align="center">
@@ -27,19 +27,24 @@
 ## Why Rizzbase?
 
 - **Your data stays local.** No hosted database, account, or network service.
-- **Encrypted Projects.** AES-256-GCM protects one portable `.rizz` file with
-  a key derived from your passphrase.
+- **Encrypted Projects.** V1 stores one encrypted `.rizz` file; V2 preview
+  stores authenticated encrypted pages in a `.rizz` directory.
 - **Ordinary TypeScript.** Store JSON documents and query them with a small,
   typed API backed by a Go engine.
 - **Back up on your terms.** Keep encrypted `.rizz` copies, or export a
   decrypted JSON snapshot when you need an interoperable backup.
 - **Small, transparent scope.** Rizzbase is a local file library, not a
-  realtime cloud platform. Queries scan a Lobby in memory; there are no indexes.
+  realtime cloud platform. Queries scan data; persistent indexes and general
+  multi-request transactions are not available. A bounded atomic Lobby/Yap
+  batch API is available.
 
-V1 includes the Go engine and CLI, official TypeScript/Node.js, Python, and Go
-SDKs, Project/Lobby/Yap operations, append-only Events, in-memory filters and
-ordering, and JSON export/restore. See [Events](docs/events.md) for SDK usage.
-The React product UI is a preview and is not connected to local database files.
+The Go engine and CLI, official TypeScript/Node.js, Python, and Go SDKs support
+V1 Projects and V2 paged-storage preview, including migration and streaming
+query paths. V2 open and mutations still materialize the complete Project;
+JSON backups remain plaintext with a 64 MiB limit. See [V2 storage](docs/format-v2.md),
+[scaling measurements](docs/project-size-scaling.md), and [Events](docs/events.md).
+The React web preview uses sample data. The separate Wails Studio app works
+with real local Projects.
 
 ## Technology stack
 
@@ -57,7 +62,7 @@ The React product UI is a preview and is not connected to local database files.
 
 - **Core:** Go engine and CLI; encrypted Projects use AES-256-GCM.
 - **SDKs:** Node.js with TypeScript, Python, and the official Go process client.
-- **Desktop:** Wails app with a React interface.
+- **Desktop:** Wails Studio app with a React interface, using the local Go core.
 - **Web preview:** React, Vite, and Tailwind CSS; it uses sample data and
   cannot access local `.rizz` files.
 
@@ -134,7 +139,8 @@ each SDK: Node.js uses `binaryPath`, Python uses `binary_path`, and Go uses
 [SDKs](docs/sdks.md) never download the engine automatically; provide it using
 the constructor option, `RIZZBASE_BINARY`, or `PATH`. See the [Node.js guide](docs/node-sdk.md),
 [Python SDK guide](python/README.md), [Go SDK guide](sdk/go/README.md), [installers and conformance details](docs/installation.md),
-[conformance fixtures](conformance/README.md), and [runnable examples](examples/README.md).
+[conformance fixtures](conformance/README.md), [V1 file-format specification](docs/format-v1.md),
+and [runnable examples](examples/README.md).
 
 > **What's new since 1.1.0:** checksum-verifying engine installers, Python and
 > Go SDKs, and safer engine discovery and compatibility checks. The SDKs still
@@ -215,13 +221,14 @@ local `.rizz` files and does not provide hosted database features.
 
 ## Rizzbase Studio
 
-Rizzbase Studio is the Wails desktop app for creating and opening local
-Projects, browsing and editing Lobbies and Yaps, and exporting JSON backups.
-It calls the Go engine directly and does not add a hosted database or account
-service. See the [Studio development guide](studio/README.md) for prerequisites
-and build instructions. The Go engine is compiled into the Studio executable;
-users do not need to install an external engine binary to use Studio. The
-browser preview remains separate and cannot access local `.rizz` files.
+Rizzbase Studio is the Wails desktop app for creating and opening V1 Projects
+and V2 paged Projects, restoring JSON backups, and copying V1 Projects into a
+new V2 destination. It also browses and edits Lobbies and Yaps and exports JSON
+backups. V2 remains a preview: full-project open and edits still use
+whole-project memory, and JSON backups are plaintext and capped at 64 MiB. See
+the [Studio user guide](docs/studio.md) and [development guide](studio/README.md).
+The Go engine is compiled into the Studio executable. The browser preview
+remains separate and cannot access local `.rizz` files.
 
 The [Microsoft Store packaging guide](studio/store/README.md) covers MSIX
 generation and Partner Center setup. The public
@@ -244,13 +251,15 @@ const recent = await db.query(notes.id).limit(10).exec();
 console.log(project.name, recent.length);
 ```
 
-`create()` is for first-time project setup and refuses to overwrite an existing
-file. Keep the project path and passphrase private. Read the
+`create()` is for first-time V1 project setup and refuses to overwrite an
+existing destination. Use `createPaged()` for V2. Keep the project path and
+passphrase private. Read the
 [beginner-friendly guide and API reference](docs/node-sdk.md).
 
 ## Project vocabulary
 
-- **Project**: one encrypted `.rizz` file. It holds its name, metadata and Lobbies.
+- **Project**: an encrypted V1 `.rizz` file or V2 `.rizz` directory. It holds
+  its name, metadata and Lobbies.
 - **Lobby**: a named group in a Project, with a generated ID and a set of Yaps.
 - **Yap**: a JSON document with an ID you choose, stored inside a Lobby.
 
@@ -258,8 +267,8 @@ file. Keep the project path and passphrase private. Read the
 
 Filters are AND-combined, dot-separated paths access nested object fields, and
 the optional limit is applied after filtering and ordering. Without `orderBy`,
-results are sorted by Yap ID. Queries read the Lobby into memory; V1 has no
-indexes or persisted query engine.
+results are sorted by Yap ID. V1 reads the Lobby into memory. V2 streams a scan
+of the Project and retains a bounded result page; neither format has indexes.
 
 ```ts
 const active = await db.query("YOUR-LOBBY-ID")
@@ -307,18 +316,20 @@ the imported project before switching applications. See the
   version and project format before using it.
 - Keep secure backups of `.rizz` files. JSON export is also available, but it
   contains decrypted data and must be protected accordingly. A local file lock
-  blocks a second writer; after a crash, check that no process is still writing
-  before manually removing its adjacent `.lock` directory.
-- Each operation's JSON request is limited to 64 KiB; query results are
-  bounded by the 64 MiB encoded-project file limit.
-- The proposal for a larger V1+ Project limit remains tracked in
-  [Project size scaling proposal](docs/project-size-scaling.md). The 64 MiB
-  limit remains unchanged unless an approved implementation increases it.
+  blocks a second writer; verified stale locks and interrupted lock
+  initialization are recovered automatically. Malformed or unknown locks fail
+  closed.
+- Each operation's JSON request is limited to 64 KiB.
+- V1 remains limited to a 64 MiB encoded file. V2's theoretical format limit is
+  4 GiB, but full-project open and mutations materialize the Project; it is not
+  a 4 GiB practical-capacity guarantee. See
+  [Project size scaling](docs/project-size-scaling.md).
 - Performance depends on encrypted Project size; see the
   [measured engine benchmarks](docs/benchmarks.md) before choosing a Lobby
   capacity.
-- This is local-only V1: no realtime, cloud storage, multi-user access, remote
-  backup, or UI connection. The Go API and CLI have their own documented limits.
+- Rizzbase is local-only: no realtime, cloud storage, multi-user access, or
+  remote backup. The browser UI remains a sample-data preview; Studio is the
+  local desktop interface.
 
 ## Develop this repository
 
@@ -336,9 +347,12 @@ npx tsc --noEmit --strict --target ES2022 --module Node16 \
 Go 1.24+ and Node.js 20+ are required. The SDK's tests build the local Go CLI
 and exercise it using temporary encrypted projects. Binary releases build six
 OS/architecture variants when a matching version tag is pushed. The latest
-engine release is `v1.3.0`; the official Go SDK follows the engine module,
-while Node.js and Python SDK packages remain on their independent `1.1.0`
-version line.
+engine release is `v1.3.0`. Node.js and Python package metadata is aligned to
+`1.3.0` in the source tree; those package versions have not been published.
+The Go SDK has no `go.mod` version field; its Go module version is assigned
+through version tags.
+See the [conformance snapshot](conformance/README.md#recorded-v2-conformance-snapshot)
+for tested per-SDK results.
 
 See [SDK guide](docs/node-sdk.md), [file format and Go API](doc/FORMAT-legacy.md),
 [contributing](CONTRIBUTING.md) and [security](SECURITY.md). Rizzbase is

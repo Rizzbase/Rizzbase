@@ -18,7 +18,7 @@ import (
 
 var version = "dev"
 
-const projectFormatVersion = 1
+const projectFormatVersion = 2
 
 func init() {
 	storage.EngineVersion = version
@@ -27,12 +27,16 @@ func init() {
 type request struct {
 	Operation          string                       `json:"operation"`
 	Path               string                       `json:"path"`
+	IndexName          string                       `json:"indexName,omitempty"`
+	FieldPath          string                       `json:"fieldPath,omitempty"`
+	DestinationPath    string                       `json:"destinationPath,omitempty"`
 	BackupPath         string                       `json:"backupPath,omitempty"`
 	LobbyID            string                       `json:"lobbyId,omitempty"`
 	YapID              string                       `json:"yapId,omitempty"`
 	Name               string                       `json:"name,omitempty"`
 	Data               json.RawMessage              `json:"data,omitempty"`
 	Yaps               []core.YapInput              `json:"yaps,omitempty"`
+	Mutations          []core.BatchMutation         `json:"mutations,omitempty"`
 	Passphrase         string                       `json:"passphrase"`
 	LockWaitMs         int                          `json:"lockWaitMs,omitempty"`
 	Query              core.QueryOptions            `json:"query,omitempty"`
@@ -65,6 +69,7 @@ type response struct {
 	Event        *core.Event                   `json:"event,omitempty"`
 	Events       []core.Event                  `json:"events,omitempty"`
 	EventPage    *core.EventPage               `json:"eventPage,omitempty"`
+	Indexes      []core.IndexDefinition        `json:"indexes,omitempty"`
 	Error        string                        `json:"error,omitempty"`
 	ErrorCode    string                        `json:"errorCode,omitempty"`
 	ErrorContext *storage.LockInfo             `json:"errorContext,omitempty"`
@@ -92,8 +97,8 @@ func run(input io.Reader, output io.Writer) error {
 	}
 	for field := range fields {
 		switch field {
-		case "operation", "path", "backupPath", "lobbyId", "yapId", "name", "data", "yaps", "passphrase", "lockWaitMs", "query",
-			"identityPassphrase", "identityEnvelope", "trustedOwner", "operationKey", "deleted", "members", "membership", "operations", "kind", "source", "eventQuery":
+		case "operation", "path", "indexName", "fieldPath", "destinationPath", "backupPath", "lobbyId", "yapId", "name", "data", "yaps", "passphrase", "lockWaitMs", "query",
+			"identityPassphrase", "identityEnvelope", "trustedOwner", "operationKey", "deleted", "members", "membership", "operations", "kind", "source", "eventQuery", "mutations":
 		default:
 			return errors.New("unknown request field")
 		}
@@ -105,10 +110,14 @@ func run(input io.Reader, output io.Writer) error {
 	switch req.Operation {
 	case "create":
 		res.Project, err = core.CreateProject(req.Path, req.Name, req.Passphrase)
+	case "create.paged":
+		res.Project, err = core.CreateProjectPaged(req.Path, req.Name, req.Passphrase)
 	case "open":
 		res.Project, err = core.OpenProject(req.Path, req.Passphrase)
 	case "project.import":
 		res.Project, err = core.ImportProject(req.Path, req.Passphrase, req.BackupPath)
+	case "project.migrate":
+		res.Project, err = core.MigrateProjectToPaged(req.Path, req.DestinationPath, req.Passphrase)
 	case "doctor":
 		diagnostics := core.Diagnose(req.Path, req.Passphrase)
 		res.Doctor = &diagnostics
@@ -156,6 +165,14 @@ func run(input io.Reader, output io.Writer) error {
 		res.Lobbies, err = core.ListLobbies(req.Path, req.Passphrase)
 	case "lobby.delete":
 		err = core.DeleteLobby(req.Path, req.Passphrase, req.LobbyID, time.Duration(req.LockWaitMs)*time.Millisecond)
+	case "project.batch":
+		err = core.ApplyProjectBatch(req.Path, req.Passphrase, req.Mutations, time.Duration(req.LockWaitMs)*time.Millisecond)
+	case "index.create":
+		err = core.CreateProjectIndex(req.Path, req.Passphrase, req.IndexName, req.FieldPath)
+	case "index.list":
+		res.Indexes, err = core.ListProjectIndexes(req.Path, req.Passphrase)
+	case "index.drop":
+		err = core.DropProjectIndex(req.Path, req.Passphrase, req.IndexName)
 	case "event.append":
 		if len(req.Data) == 0 || !json.Valid(req.Data) {
 			return errors.New("event.append requires valid JSON data")
@@ -260,8 +277,18 @@ func errorCode(err error) string {
 		return "PROJECT_BUSY"
 	case errors.Is(err, core.ErrInvalidCursor):
 		return "INVALID_ARGUMENT"
+	case errors.Is(err, core.ErrInvalidProjectMutation):
+		return "INVALID_ARGUMENT"
+	case errors.Is(err, core.ErrIndexNotFound):
+		return "INDEX_NOT_FOUND"
+	case errors.Is(err, core.ErrIndexExists):
+		return "INDEX_EXISTS"
+	case errors.Is(err, core.ErrIndexLimit):
+		return "INDEX_LIMIT"
 	case errors.Is(err, core.ErrLobbyNotFound):
 		return "LOBBY_NOT_FOUND"
+	case errors.Is(err, core.ErrLobbyExists):
+		return "LOBBY_EXISTS"
 	case errors.Is(err, core.ErrYapNotFound):
 		return "YAP_NOT_FOUND"
 	case errors.Is(err, core.ErrInvalidBackup):

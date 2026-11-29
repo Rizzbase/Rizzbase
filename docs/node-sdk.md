@@ -2,7 +2,7 @@
 
 The Node.js SDK wraps the engine binary: each method resolves a user-provided binary, spawns one engine process with your request on stdin, and resolves with the decoded result. Official Go and Python SDKs are also available; see the [SDK overview](./sdks.md).
 
-Requires **Node.js 20+** and an installed Rizzbase engine. The SDK supports engine versions `>=1.1.0 <2.0.0` and project format `1`. Engine, SDK, and project-format versions are independent.
+Requires **Node.js 20+** and an installed Rizzbase engine. The SDK supports engine versions `>=1.1.0 <2.0.0` and project formats 1–2. Engine, SDK, and project-format versions are independent.
 
 ## Install
 
@@ -64,7 +64,8 @@ Only read-only operations (`open`, list, get, query) retry
 `ENGINE_TIMEOUT`; authentication, validation, not-found, permission, and other
 engine errors are returned immediately. Writes are never replayed after timeout
 or `PROJECT_BUSY`; instead, the engine waits for an active lock up to
-`lockWaitMs` and reports stale locks immediately.
+`lockWaitMs`; the engine automatically recovers verified stale local locks and
+reports unknown locks immediately.
 Create/import are also not replayed because their outcome can be ambiguous.
 
 ```ts
@@ -92,6 +93,8 @@ try {
 ### Project
 
 - `create(name): Promise<Project>` — new encrypted project; `FILE_EXISTS` if present.
+- `createPaged(name): Promise<Project>` — new V2 paged project directory; `FILE_EXISTS` if present.
+- `migrateToPaged(destinationPath): Promise<Project>` — verify a V2 copy at a new `.rizz` destination without changing the source.
 - `open(): Promise<Project>` — decrypt + metadata.
 - `doctor(): Promise<DoctorReport>` — non-destructive file, format, lock, permission, temporary-file, and engine diagnostics. The SDK supplies its passphrase for full decrypt and project validation; use the protocol directly for structural-only checks.
 - `export(backupPath): Promise<void>` — write a decrypted JSON snapshot; never overwrites, owner-only permissions, 64 MiB cap. The backup is sensitive plaintext.
@@ -120,6 +123,7 @@ For complete runnable apps, see the `examples/` folder in the repository (Notes 
 - `createLobby(name): Promise<Lobby>` — generated `id` plus `name`, `createdAt`, `yaps`.
 - `listLobbies(): Promise<Lobby[]>` — ID order.
 - `deleteLobby(lobbyId): Promise<void>` — deletes Yaps too.
+- `applyBatch(mutations): Promise<void>` — atomically apply 1–100 ordered Lobby/Yap mutations in one engine request and one project commit.
 
 ### Yap
 
@@ -131,6 +135,26 @@ For complete runnable apps, see the `examples/` folder in the repository (Notes 
 - `deleteYap(lobbyId, yapId): Promise<void>`
 
 `Yap<T>` is `{ id, data }`. Pass plain JSON only — no cycles, no class instances, no symbol keys. Numbers must be finite.
+
+`applyBatch` accepts 1–100 mutations (subject to the engine's 64 KiB request
+limit) using `lobby.create`, `lobby.update`, `lobby.delete`,
+`yap.create`, `yap.update`, and `yap.delete` operations. Lobby creation uses a
+caller-supplied ID; Lobby updates replace only the name and preserve its ID,
+creation time, and Yaps. Yap create/update replace the complete JSON value.
+Mutations run in array order, so a Lobby may be created before its Yaps are
+added or deleted. Any invalid mutation, missing target, duplicate create, or
+sync-journal failure rejects the entire batch without publishing partial
+changes. Synced projects journal one ordered operation per mutation. This API
+does not batch Events, project metadata, membership changes, or sync exchange.
+
+```ts
+await db.applyBatch([
+  { operation: "lobby.create", lobbyId: "notes", name: "Notes" },
+  { operation: "yap.create", lobbyId: "notes", yapId: "first", data: { text: "hello" } },
+  { operation: "yap.update", lobbyId: "notes", yapId: "first", data: { text: "updated" } },
+  { operation: "lobby.update", lobbyId: "notes", name: "Journal" },
+]);
+```
 
 ### Queries
 
@@ -189,13 +213,14 @@ Cursors are query-specific opaque tokens; reuse the same filters and ordering fo
 
 ### Error codes
 
-`INVALID_ARGUMENT`, `BINARY_UNAVAILABLE`, `ENGINE_INCOMPATIBLE`, `ENGINE_TIMEOUT`, `ENGINE_PROTOCOL_ERROR`, `ENGINE_ERROR`, plus engine codes `AUTHENTICATION_FAILED`, `INVALID_FORMAT`, `PROJECT_BUSY`, `LOBBY_NOT_FOUND`, `YAP_NOT_FOUND`, `YAP_EXISTS`, `FILE_NOT_FOUND`, `FILE_EXISTS`, `PERMISSION_DENIED`, `INVALID_BACKUP`, and SDK-side `EXPORT_FAILED`.
+`INVALID_ARGUMENT`, `BINARY_UNAVAILABLE`, `ENGINE_INCOMPATIBLE`, `ENGINE_TIMEOUT`, `ENGINE_PROTOCOL_ERROR`, `ENGINE_ERROR`, plus engine codes `AUTHENTICATION_FAILED`, `INVALID_FORMAT`, `PROJECT_BUSY`, `LOBBY_NOT_FOUND`, `LOBBY_EXISTS`, `YAP_NOT_FOUND`, `YAP_EXISTS`, `FILE_NOT_FOUND`, `FILE_EXISTS`, `PERMISSION_DENIED`, `INVALID_BACKUP`, and SDK-side `EXPORT_FAILED`.
 
 `PROJECT_BUSY` includes lock owner details when metadata is readable. Use the
 engine's `doctor` operation to distinguish active, stale, and unknown locks.
-It never deletes a lock; do not remove an unknown lock or one owned by a live
-process. The typed `RizzbaseError.context` carries the lock state, metadata,
-and owner age when the engine can provide them.
+It never deletes locks itself; writes recover only verified stale locks owned
+by dead processes on the local host. Unknown locks are not recovered
+automatically. The typed `RizzbaseError.context` carries the lock state,
+metadata, and owner age when the engine can provide them.
 
 ## Typing
 

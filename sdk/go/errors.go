@@ -15,6 +15,7 @@ const (
 	CodeInvalidFormat           ErrorCode = "INVALID_FORMAT"
 	CodeProjectBusy             ErrorCode = "PROJECT_BUSY"
 	CodeLobbyNotFound           ErrorCode = "LOBBY_NOT_FOUND"
+	CodeLobbyExists             ErrorCode = "LOBBY_EXISTS"
 	CodeYapNotFound             ErrorCode = "YAP_NOT_FOUND"
 	CodeYapExists               ErrorCode = "YAP_EXISTS"
 	CodeFileNotFound            ErrorCode = "FILE_NOT_FOUND"

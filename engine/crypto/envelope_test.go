@@ -2,8 +2,13 @@ package crypto
 
 import (
 	"bytes"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"os"
 	"testing"
+
+	brainrot "rizzbase/engine/encoding"
 )
 
 func TestEnvelope(t *testing.T) {
@@ -61,6 +66,43 @@ func TestInvalidEnvelope(t *testing.T) {
 	}
 }
 
+func TestPublishedFormatVector(t *testing.T) {
+	var vector struct {
+		Passphrase    string `json:"passphrase"`
+		SaltHex       string `json:"saltHex"`
+		NonceHex      string `json:"nonceHex"`
+		PlaintextUTF8 string `json:"plaintextUtf8"`
+		EnvelopeHex   string `json:"envelopeHex"`
+		BrainrotText  string `json:"brainrotText"`
+	}
+	data, err := os.ReadFile("../../conformance/format-v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &vector); err != nil {
+		t.Fatal(err)
+	}
+	expectedEnvelope, err := hex.DecodeString(vector.EnvelopeHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(expectedEnvelope) < headerSize+16 {
+		t.Fatal("format vector envelope is too short")
+	}
+	encodedEnvelope, err := brainrot.Decode(vector.BrainrotText)
+	if err != nil || !bytes.Equal(encodedEnvelope, expectedEnvelope) {
+		t.Fatalf("format vector Brainrot encoding mismatch: %v", err)
+	}
+	if hex.EncodeToString(expectedEnvelope[8:24]) != vector.SaltHex ||
+		hex.EncodeToString(expectedEnvelope[24:36]) != vector.NonceHex {
+		t.Fatal("format vector salt or nonce mismatch")
+	}
+	plaintext, err := Open(expectedEnvelope, vector.Passphrase)
+	if err != nil || !bytes.Equal(plaintext, []byte(vector.PlaintextUTF8)) {
+		t.Fatalf("format vector did not authenticate and decrypt: %v", err)
+	}
+}
+
 func FuzzInspectEnvelope(f *testing.F) {
 	f.Add([]byte{})
 	f.Add([]byte("not an envelope"))
@@ -70,5 +112,20 @@ func FuzzInspectEnvelope(f *testing.F) {
 			t.Skip()
 		}
 		_, _ = Inspect(data)
+	})
+}
+
+func FuzzOpenEnvelope(f *testing.F) {
+	valid, err := Seal([]byte(`{"fuzz":true}`), "fuzz-passphrase")
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(valid)
+	f.Add([]byte("not an envelope"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 1<<20 {
+			t.Skip()
+		}
+		_, _ = Open(data, "fuzz-passphrase")
 	})
 }

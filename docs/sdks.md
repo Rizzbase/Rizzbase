@@ -1,22 +1,32 @@
 # SDKs in other languages
 
 Install the engine separately; no SDK downloads it. The official Go, Node.js,
-and Python SDKs each own their language API and binary resolution. All use the
-API and binary resolution, and all use the same engine protocol of one JSON
-request on stdin and one JSON response on stdout. The CLI reference is the
-behavioral specification.
+and Python SDKs provide language-specific APIs and binary resolution, but all
+use the same protocol: one JSON request on stdin and one JSON response on
+stdout. The CLI reference is the behavioral specification.
 
 ## Status
 
 | Language | Status | Notes |
 | --- | --- | --- |
-| Node.js / TypeScript | Stable (V1) | `npm install rizzbase`, see Node.js SDK page |
-| Python | Stable (V1) | Install from `python/`; Python 3.10+; no auto-download |
-| Go | Official (V1) | Process SDK, `go get github.com/pazti/Rizz-Base/sdk/go`; see [Go SDK](../sdk/go/README.md) |
+| Node.js / TypeScript | Stable V1; V2 preview | `npm install rizzbase`, see Node.js SDK page |
+| Python | Stable V1; V2 preview | Install from `python/`; Python 3.10+; no auto-download |
+| Go | Official V1; V2 preview | Process SDK, `go get github.com/pazti/Rizz-Base/sdk/go`; see [Go SDK](../sdk/go/README.md) |
 
 The Python package is under [`python/`](../python/README.md). The Node.js,
 Python, and Go SDKs share the same engine protocol and offline fixtures in
-[`conformance/`](../conformance/README.md).
+[`conformance/`](../conformance/README.md). The V1 `.rizz` container is specified in
+[`docs/format-v1.md`](./format-v1.md); V2 paged storage is described in
+[`docs/format-v2.md`](./format-v2.md).
+
+## Release versions
+
+The engine release is `1.3.0`; Node.js and Python package metadata is aligned
+to `1.3.0` in this source tree, but those packages have not been published.
+The Go module does not put a version in `go.mod`; Go versions are assigned by
+repository tags using the module subdirectory prefix (for example,
+`sdk/go/v1.3.0`). Version alignment does not replace the shared conformance
+gate, and it does not mean these source changes have been released.
 
 ## Engine and project-format compatibility
 
@@ -25,16 +35,16 @@ every future engine release will retain every behavior:
 
 | SDK | Supported engine versions | Project formats |
 | --- | --- | --- |
-| Node.js / TypeScript | `>=1.1.0 <2.0.0` | V1 (`projectFormatVersion: 1`) |
-| Python | `>=1.1.0 <2.0.0` | V1 (`projectFormatVersion: 1`) |
-| Go | `>=1.1.0 <2.0.0` | V1 (`projectFormatVersion: 1`) |
+| Node.js / TypeScript | `>=1.1.0 <2.0.0` | V1 and V2 (`projectFormatVersion: 1–2`) |
+| Python | `>=1.1.0 <2.0.0` | V1 and V2 (`projectFormatVersion: 1–2`) |
+| Go | `>=1.1.0 <2.0.0` | V1 and V2 (`projectFormatVersion: 1–2`) |
 
 All SDKs reject engines below `1.1.0`, engine major version `2` or later, and
-any engine that does not report format `1` through `--version`. The V1 engine
-reads and writes only V1 project envelopes. There is no automatic file-format
-migration; back up a project before changing engine versions. A new format
-requires an explicit compatibility decision and tests before its engine or SDK
-support is published.
+formats outside 1–2. V1 files remain supported. V2 projects are directories;
+use `createPaged` / `create_paged` / `CreatePaged` for new projects or the
+matching `migrateToPaged` API to copy a V1 Project into a new destination.
+Migration verifies the copy and never alters the V1 source. V2 is not a
+drop-in format for older engines or SDKs.
 
 The Go, Node.js, and Python SDKs share the same append-only
 [Events API](./events.md), including exact kind/source filters and cursor
@@ -79,6 +89,7 @@ Python SDK behavior:
 - Read/write coordination and its limits are specified in [`concurrency.md`](./concurrency.md).
 - Queries validate locally (`field` dot-paths, six operators, non-negative integer limit) before spawning the engine.
 - `create_yaps` batches 1–1000 Yap creations atomically in one engine request.
+- `applyBatch` / `apply_batch` / `ApplyBatch` apply 1–100 ordered Lobby and Yap create/update/delete mutations in one engine request and storage commit (subject to the 64 KiB request limit). Lobby creation uses a supplied ID; updates change only the name. Other Project/Events/sync-management operations are not included.
 - Cursor pagination is available with `query_yap_page` / `execute_page`; existing list query methods remain array-returning.
 
 ## Build your own SDK in 20 minutes

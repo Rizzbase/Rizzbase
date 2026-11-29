@@ -4,6 +4,7 @@ export interface StudioProject {
   path: string
   name: string
   createdAt: string
+  formatVersion: 1 | 2
 }
 
 export interface StudioLobby {
@@ -22,12 +23,19 @@ export interface StudioBackupInfo {
 
 interface StudioBackend {
   ChooseProjectToOpen(): Promise<string>
+  ChoosePagedProjectToOpen(): Promise<string>
   ChooseProjectToCreate(): Promise<string>
+  ChooseMigrationDestination(): Promise<string>
   ChooseBackupToImport(): Promise<string>
   ChooseRestoreDestination(): Promise<string>
   ChooseBackupDestination(name: string): Promise<string>
   InspectBackup(path: string): Promise<StudioBackupInfo>
   CreateProject(
+    path: string,
+    name: string,
+    passphrase: string,
+  ): Promise<StudioProject>
+  CreatePagedProject(
     path: string,
     name: string,
     passphrase: string,
@@ -38,6 +46,12 @@ interface StudioBackend {
     backupPath: string,
     passphrase: string,
   ): Promise<StudioProject>
+  RestorePagedProject(
+    path: string,
+    backupPath: string,
+    passphrase: string,
+  ): Promise<StudioProject>
+  MigrateProjectToPaged(destinationPath: string): Promise<StudioProject>
   CurrentProject(): Promise<StudioProject | null>
   CloseProject(): Promise<void>
   ListLobbies(): Promise<StudioLobby[]>

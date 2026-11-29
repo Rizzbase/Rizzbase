@@ -7,7 +7,8 @@ import type { RizzbaseOptions } from "./types.js";
 
 const MIN_ENGINE_VERSION = [1, 1, 0] as const;
 const MAX_ENGINE_MAJOR = 2;
-const PROJECT_FORMAT_VERSION = 1;
+const MIN_PROJECT_FORMAT_VERSION = 1;
+const MAX_PROJECT_FORMAT_VERSION = 2;
 const INSTALL_GUIDANCE = "Install the Rizzbase engine and set RIZZBASE_BINARY or add it to PATH.";
 const checkedBinaries = new Map<string, Promise<void>>();
 
@@ -60,9 +61,12 @@ export function validateEngineVersion(version: unknown, projectFormatVersion: un
         && (parts[1]! > MIN_ENGINE_VERSION[1]
           || (parts[1] === MIN_ENGINE_VERSION[1] && parts[2]! >= MIN_ENGINE_VERSION[2]))))
     && parts[0]! < MAX_ENGINE_MAJOR;
-  if (!isSupported || projectFormatVersion !== PROJECT_FORMAT_VERSION) {
+  if (!isSupported || typeof projectFormatVersion !== "number"
+    || !Number.isSafeInteger(projectFormatVersion)
+    || projectFormatVersion < MIN_PROJECT_FORMAT_VERSION
+    || projectFormatVersion > MAX_PROJECT_FORMAT_VERSION) {
     throw new RizzbaseError(
-      `Engine version or project format is incompatible. This SDK supports engine >=${MIN_ENGINE_VERSION.join(".")} <${MAX_ENGINE_MAJOR}.0.0 and project format ${PROJECT_FORMAT_VERSION}.`,
+      `Engine version or project format is incompatible. This SDK supports engine >=${MIN_ENGINE_VERSION.join(".")} <${MAX_ENGINE_MAJOR}.0.0 and project formats ${MIN_PROJECT_FORMAT_VERSION}-${MAX_PROJECT_FORMAT_VERSION}.`,
       "ENGINE_INCOMPATIBLE",
     );
   }

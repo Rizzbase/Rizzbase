@@ -3,14 +3,14 @@ import { dirname, join, resolve } from "node:path";
 import { ensureCompatibleEngine, resolveBinary } from "./binary.js";
 import { RizzbaseError } from "./errors.js";
 import { callEngine } from "./transport.js";
-import type { DoctorReport, Event, EventPage, EventQueryOptions, Filter, JsonValue, Lobby, Operator, OrderDirection, Project, QueryOptions, QueryPage, RetryOptions, RizzbaseOptions, SyncIdentityInfo, Yap, YapInput } from "./types.js";
+import type { BatchMutation, DoctorReport, Event, EventPage, EventQueryOptions, Filter, JsonValue, Lobby, Operator, OrderDirection, Project, QueryOptions, QueryPage, RetryOptions, RizzbaseOptions, SyncIdentityInfo, Yap, YapInput } from "./types.js";
 export { RizzbaseError } from "./errors.js";
 export type { ErrorCode } from "./errors.js";
-export type { DoctorReport, Event, EventPage, EventQueryOptions, Filter, JsonValue, JsonPrimitive, LockDiagnostics, LockMetadata, Lobby, Operator, OrderBy, OrderDirection, Project, ProjectSync, QueryOptions, QueryPage, RetryOptions, RizzbaseOptions, SyncConflict, SyncIdentityInfo, SyncOperation, Yap, YapInput } from "./types.js";
+export type { BatchMutation, DoctorReport, Event, EventPage, EventQueryOptions, Filter, JsonValue, JsonPrimitive, LockDiagnostics, LockMetadata, Lobby, Operator, OrderBy, OrderDirection, Project, ProjectSync, QueryOptions, QueryPage, RetryOptions, RizzbaseOptions, SyncConflict, SyncIdentityInfo, SyncOperation, Yap, YapInput } from "./types.js";
 
 const MAX_BACKUP_SIZE = 64 << 20;
 const READ_OPERATIONS = new Set(["open", "lobby.list", "yap.get", "yap.list", "yap.query", "event.list", "event.query"]);
-const WRITE_OPERATIONS = new Set(["lobby.create", "lobby.delete", "yap.create", "yap.bulkCreate", "yap.update", "yap.delete", "sync.initialize", "event.append"]);
+const WRITE_OPERATIONS = new Set(["create.paged", "project.migrate", "project.batch", "lobby.create", "lobby.delete", "yap.create", "yap.bulkCreate", "yap.update", "yap.delete", "sync.initialize", "event.append"]);
 const sleep = (delayMs: number) => new Promise(resolve => setTimeout(resolve, delayMs));
 
 function normalizeRetryOptions(options: RetryOptions | undefined, timeoutMs: number) {
@@ -85,6 +85,50 @@ function exportError(error: unknown): RizzbaseError {
   return new RizzbaseError("Could not export the Project to a JSON backup.", "EXPORT_FAILED", { cause: error });
 }
 
+function validateBatchMutations(mutations: readonly BatchMutation[]): void {
+  if (!Array.isArray(mutations) || mutations.length === 0 || mutations.length > 100) {
+    invalid("mutations must be a non-empty array of at most 100 items.");
+  }
+  for (const mutation of mutations) {
+    if (!mutation || typeof mutation !== "object" || Array.isArray(mutation) ||
+      (Object.getPrototypeOf(mutation) !== Object.prototype && Object.getPrototypeOf(mutation) !== null)) {
+      invalid("Each batch mutation must be a plain object.");
+    }
+    const item = mutation as unknown as Record<string, unknown>;
+    const allowedByOperation: Record<string, string[]> = {
+      "lobby.create": ["operation", "lobbyId", "name"],
+      "lobby.update": ["operation", "lobbyId", "name"],
+      "lobby.delete": ["operation", "lobbyId"],
+      "yap.create": ["operation", "lobbyId", "yapId", "data"],
+      "yap.update": ["operation", "lobbyId", "yapId", "data"],
+      "yap.delete": ["operation", "lobbyId", "yapId"],
+    };
+    const operation = item.operation;
+    const allowed = typeof operation === "string" ? allowedByOperation[operation] : undefined;
+    if (!allowed) invalid("Unsupported batch mutation operation.");
+    for (const key of Object.keys(mutation)) {
+      if (!allowed.includes(key)) invalid(`Unexpected field in ${String(operation)}: ${key}.`);
+    }
+    for (const key of allowed) {
+      if (!(key in mutation)) invalid(`${String(operation)} requires ${key}.`);
+    }
+    if (typeof item.lobbyId !== "string" || !item.lobbyId.trim() || Buffer.byteLength(item.lobbyId) > 128) {
+      invalid("Lobby IDs must be between 1 and 128 bytes.");
+    }
+    if (String(operation).startsWith("lobby.")) {
+      if (operation !== "lobby.delete" &&
+        (typeof item.name !== "string" || !item.name.trim() || Buffer.byteLength(item.name) > 256)) {
+        invalid("Lobby names must be between 1 and 256 bytes.");
+      }
+    } else {
+      if (typeof item.yapId !== "string" || !item.yapId.trim() || Buffer.byteLength(item.yapId) > 128) {
+        invalid("Yap IDs must be between 1 and 128 bytes.");
+      }
+      if (operation !== "yap.delete") validateJson(item.data);
+    }
+  }
+}
+
 export class Rizzbase {
   readonly path: string;
   #passphrase: string;
@@ -142,6 +186,13 @@ export class Rizzbase {
   }
 
   async create(name: string): Promise<Project> { return (await this.request("create", { name })).project as Project; }
+  async createPaged(name: string): Promise<Project> { return (await this.request("create.paged", { name })).project as Project; }
+  async migrateToPaged(destinationPath: string): Promise<Project> {
+    if (typeof destinationPath !== "string" || !destinationPath.endsWith(".rizz")) invalid("Invalid destination path: expected a .rizz file.");
+    const destination = resolve(destinationPath);
+    if (destination === this.path) invalid("Migration destination must differ from the source Project path.");
+    return (await this.request("project.migrate", { destinationPath: destination })).project as Project;
+  }
   async open(): Promise<Project> { return (await this.request("open")).project as Project; }
   async initializeSync(): Promise<SyncIdentityInfo> {
     return (await this.request("sync.initialize")).syncIdentity as SyncIdentityInfo;
@@ -181,6 +232,10 @@ export class Rizzbase {
   async createLobby(name: string): Promise<Lobby> { return (await this.request("lobby.create", { name })).lobby as Lobby; }
   async listLobbies(): Promise<Lobby[]> { return (await this.request("lobby.list")).lobbies as Lobby[] ?? []; }
   async deleteLobby(lobbyId: string): Promise<void> { await this.request("lobby.delete", { lobbyId }); }
+  async applyBatch(mutations: readonly BatchMutation[]): Promise<void> {
+    validateBatchMutations(mutations);
+    await this.request("project.batch", { mutations });
+  }
   async createYap<T extends JsonValue>(lobbyId: string, yapId: string, data: T): Promise<Yap<T>> {
     validateJson(data);
     return (await this.request("yap.create", { lobbyId, yapId, data })).yap as Yap<T>;

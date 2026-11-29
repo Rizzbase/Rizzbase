@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"os"
 	"path/filepath"
+	"rizzbase/engine/storage"
 	"sort"
 	"strings"
 )
@@ -94,6 +96,63 @@ func QueryYapPage(path, passphrase, lobbyID string, options QueryOptions) (Query
 			return QueryPage{}, err
 		}
 	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return QueryPage{}, err
+	}
+	runQuery := func(lookup *scalarIndexLookup) (QueryPage, error) {
+		if info.IsDir() {
+			return queryPagedYapPage(path, passphrase, lobbyID, options, values, cursor, lookup)
+		}
+		return queryV1YapPage(path, passphrase, lobbyID, options, values, cursor, lookup)
+	}
+	catalog, fingerprint, foundCatalog, err := loadCurrentIndexCatalog(path, passphrase)
+	if err != nil {
+		return QueryPage{}, err
+	}
+	if !foundCatalog || catalog == nil || !catalog.Ready {
+		return runQuery(nil)
+	}
+	lookup := makeScalarIndexLookup(catalog)
+	for attempt := 0; attempt < 3; attempt++ {
+		page, err := runQuery(lookup)
+		if err != nil {
+			return QueryPage{}, err
+		}
+		current, err := storage.SnapshotFingerprint(path)
+		if err != nil {
+			clearQueryPage(page)
+			return QueryPage{}, err
+		}
+		if current == fingerprint {
+			return page, nil
+		}
+		clearQueryPage(page)
+		catalog, fingerprint, foundCatalog, err = loadCurrentIndexCatalog(path, passphrase)
+		if err != nil {
+			return QueryPage{}, err
+		}
+		if !foundCatalog || catalog == nil || !catalog.Ready {
+			return runQuery(nil)
+		}
+		lookup = makeScalarIndexLookup(catalog)
+	}
+	return QueryPage{}, errors.New("Project changed repeatedly during indexed query")
+}
+
+func clearQueryPage(page QueryPage) {
+	for i := range page.Yaps {
+		clear(page.Yaps[i].Data)
+	}
+}
+
+func queryV1YapPage(
+	path, passphrase, lobbyID string,
+	options QueryOptions,
+	values []any,
+	cursor queryCursor,
+	lookup *scalarIndexLookup,
+) (QueryPage, error) {
 	yaps, err := ListYaps(path, passphrase, lobbyID)
 	if err != nil {
 		return QueryPage{}, err
@@ -110,7 +169,10 @@ func QueryYapPage(path, passphrase, lobbyID string, options QueryOptions) (Query
 		}
 		matches := true
 		for i, filter := range options.Where {
-			value, exists := fieldValue(document, filter.Field)
+			value, exists, indexed := lookup.get(filter.Field, lobbyID, yap.ID)
+			if !indexed {
+				value, exists = fieldValue(document, filter.Field)
+			}
 			if !exists || !compare(value, filter.Operator, values[i]) {
 				matches = false
 				break
@@ -119,7 +181,10 @@ func QueryYapPage(path, passphrase, lobbyID string, options QueryOptions) (Query
 		if matches {
 			result = append(result, yap)
 			if options.OrderBy != nil {
-				value, exists := fieldValue(document, options.OrderBy.Field)
+				value, exists, indexed := lookup.get(options.OrderBy.Field, lobbyID, yap.ID)
+				if !indexed {
+					value, exists = fieldValue(document, options.OrderBy.Field)
+				}
 				class, comparable := orderValue(value, exists)
 				orderValues[yap.ID] = orderedValue{class: class, value: comparable}
 			}

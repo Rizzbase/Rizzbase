@@ -52,9 +52,10 @@ before running the installer to choose another version or destination. Set
 `RIZZBASE_RELEASE_BASE_URL` and `RIZZBASE_RELEASE_API_URL` only when using a
 compatible release mirror or a custom API endpoint.
 
-All SDKs support engine versions `>=1.1.0 <2.0.0` and project format `1`.
-Engine and SDK release versions do not need to match. `rizzbase --version`
-prints machine-readable JSON containing both values.
+All official SDKs support engine versions `>=1.1.0 <2.0.0` and project
+formats 1–2. Engine and SDK release versions do not need to match.
+`rizzbase --version` prints machine-readable JSON; `projectFormatVersion`
+reports the highest format supported by the engine.
 
 ## Manual installation
 

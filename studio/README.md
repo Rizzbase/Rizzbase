@@ -4,14 +4,21 @@ Rizzbase Studio is a local desktop workspace for encrypted `.rizz` Projects.
 It uses Wails v2 with the existing Go engine directly; it does not start a
 hosted service or make database requests over the network.
 
-The first Studio release supports creating and opening Projects, restoring a
-decrypted JSON backup as a new encrypted Project, creating and deleting
-Lobbies, browsing and editing Yaps as JSON, and exporting a decrypted JSON
-backup. Restores never overwrite an existing Project and require a new
-passphrase. Before restoring, Studio validates the backup and previews its
-Project name, creation date, Lobby count, and Yap count. The passphrase is kept
-in app memory while a Project is open and is discarded when the Project is
-closed or Studio exits. JSON backups are plaintext and must be protected.
+Studio supports creating V1 Projects or V2 paged Projects, opening a V1 file or
+V2 directory, restoring a JSON backup into either format, and copying a V1
+Project to a new V2 destination. Migration verifies the copy and leaves the V1
+source unchanged. Restore and migration never overwrite an existing
+destination. Before restoring, Studio validates the backup and previews its
+Project name, creation date, Lobby count, and Yap count. It also supports
+creating and deleting Lobbies, browsing and editing Yaps as JSON, and exporting
+a decrypted JSON backup.
+
+V2 remains a preview. Studio's full-project open and edits still materialize
+the complete Project; the 4 GiB format boundary is not a tested practical
+capacity. JSON backup export is plaintext and capped at 64 MiB. Close other
+apps writing to a V1 source before migrating it. The passphrase stays in app
+memory while a Project is open and is discarded when the Project is closed or
+Studio exits.
 
 ## Development
 
@@ -50,7 +57,8 @@ The static website build remains separate: `pnpm run build`.
 The web preview displays sample data, with file and mutation actions disabled.
 Launch the Wails app to use real local Projects. Studio dialogs support
 keyboard navigation: Tab stays within an open dialog, Escape closes it, and
-focus returns to the control that opened it.
+focus returns to the control that opened it. User-facing format and workflow
+details are in the [Studio guide](../docs/studio.md).
 
 ## Microsoft Store
 

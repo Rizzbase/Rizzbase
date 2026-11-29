@@ -7,12 +7,13 @@ import {
 } from "./studio-api"
 import type { Yap } from "./studio-types"
 
-type ProjectAction = "open" | "create" | "restore"
+type ProjectAction = "open" | "create" | "restore" | "migrate"
 
 const previewProject: StudioProject = {
   path: "~/Documents/rizzbase-demo.rizz",
   name: "Rizzbase Demo",
   createdAt: "2026-11-14T00:00:00Z",
+  formatVersion: 2,
 }
 
 const previewLobbies: StudioLobby[] = [
@@ -103,6 +104,7 @@ export default function Studio({ preview = false }: { preview?: boolean }) {
     null,
   )
   const [projectName, setProjectName] = useState("")
+  const [projectFormatVersion, setProjectFormatVersion] = useState<1 | 2>(1)
   const [passphrase, setPassphrase] = useState("")
   const [editingYap, setEditingYap] = useState<Yap | null>(null)
   const [isNewYap, setIsNewYap] = useState(false)
@@ -251,7 +253,7 @@ export default function Studio({ preview = false }: { preview?: boolean }) {
     }
   }
 
-  async function chooseProject(action: ProjectAction) {
+  async function chooseProject(action: Exclude<ProjectAction, "migrate">) {
     rememberDialogOpener()
     await run(async () => {
       const backend = studioBackend()
@@ -274,6 +276,32 @@ export default function Studio({ preview = false }: { preview?: boolean }) {
       setBackupSummary(selectedBackupSummary)
       setProjectAction(action)
       setProjectName(action === "create" ? "My Rizzbase Project" : "")
+      setProjectFormatVersion(1)
+      setPassphrase("")
+      setError("")
+    })
+  }
+
+  async function choosePagedProject() {
+    rememberDialogOpener()
+    await run(async () => {
+      const path = await studioBackend().ChoosePagedProjectToOpen()
+      if (!path) return
+      setProjectPath(path)
+      setProjectAction("open")
+      setProjectFormatVersion(2)
+      setPassphrase("")
+      setError("")
+    })
+  }
+
+  async function chooseMigration() {
+    rememberDialogOpener()
+    await run(async () => {
+      const path = await studioBackend().ChooseMigrationDestination()
+      if (!path) return
+      setProjectPath(path)
+      setProjectAction("migrate")
       setPassphrase("")
       setError("")
     })
@@ -286,21 +314,38 @@ export default function Studio({ preview = false }: { preview?: boolean }) {
       let next: StudioProject
       switch (projectAction) {
         case "create":
-          next = await backend.CreateProject(
-            projectPath,
-            projectName,
-            passphrase,
-          )
+          next =
+            projectFormatVersion === 2
+              ? await backend.CreatePagedProject(
+                  projectPath,
+                  projectName,
+                  passphrase,
+                )
+              : await backend.CreateProject(
+                  projectPath,
+                  projectName,
+                  passphrase,
+                )
           break
         case "restore":
-          next = await backend.RestoreProject(
-            projectPath,
-            backupPath,
-            passphrase,
-          )
+          next =
+            projectFormatVersion === 2
+              ? await backend.RestorePagedProject(
+                  projectPath,
+                  backupPath,
+                  passphrase,
+                )
+              : await backend.RestoreProject(
+                  projectPath,
+                  backupPath,
+                  passphrase,
+                )
           break
         case "open":
           next = await backend.OpenProject(projectPath, passphrase)
+          break
+        case "migrate":
+          next = await backend.MigrateProjectToPaged(projectPath)
           break
         default:
           throw new Error("No Project action is selected.")
@@ -312,6 +357,9 @@ export default function Studio({ preview = false }: { preview?: boolean }) {
       const rows = await backend.ListLobbies()
       setLobbies(rows)
       setActiveLobbyID(rows[0]?.id ?? "")
+      if (projectAction === "migrate") {
+        setNotice("V2 copy created and opened. The original V1 Project was preserved.")
+      }
     })
   }
 
@@ -441,7 +489,7 @@ export default function Studio({ preview = false }: { preview?: boolean }) {
           </h1>
           <p>
             Create or open a Project, or restore a JSON backup into a new
-            encrypted file. Nothing is uploaded.
+            encrypted Project. Nothing is uploaded.
           </p>
           <div className="studio-start-actions">
             <button
@@ -459,6 +507,14 @@ export default function Studio({ preview = false }: { preview?: boolean }) {
               onClick={() => void chooseProject("open")}
             >
               OPEN PROJECT
+            </button>
+            <button
+              type="button"
+              className="studio-button"
+              disabled={busy}
+              onClick={() => void choosePagedProject()}
+            >
+              OPEN V2 FOLDER
             </button>
             <button
               type="button"
@@ -487,7 +543,7 @@ export default function Studio({ preview = false }: { preview?: boolean }) {
             {error}
           </div>
         )}
-        {projectAction && (
+        {projectAction && projectAction !== "migrate" && (
           <div className="studio-modal-backdrop" role="presentation">
             <form
               ref={dialogRef}
@@ -592,6 +648,29 @@ export default function Studio({ preview = false }: { preview?: boolean }) {
                   />
                 </label>
               )}
+              {(projectAction === "create" || projectAction === "restore") && (
+                <>
+                  <label>
+                    STORAGE FORMAT
+                    <select
+                      value={projectFormatVersion}
+                      onChange={(event) =>
+                        setProjectFormatVersion(
+                          event.target.value === "2" ? 2 : 1,
+                        )
+                      }
+                    >
+                      <option value={1}>V1 · single file · 64 MiB limit</option>
+                      <option value={2}>V2 preview · paged directory</option>
+                    </select>
+                  </label>
+                  <p className="studio-form-hint">
+                    {projectFormatVersion === 2
+                      ? "V2 stores encrypted 64 KiB pages. Full-project open, edits, and JSON backup export still use whole-project memory."
+                      : "V1 is the stable single-file format with a 64 MiB encoded-file limit."}
+                  </p>
+                </>
+              )}
               <label>
                 {projectAction === "open" ? "PASSPHRASE" : "NEW PASSPHRASE"}
                 <input
@@ -624,9 +703,9 @@ export default function Studio({ preview = false }: { preview?: boolean }) {
                 {busy
                   ? "WORKING..."
                   : projectAction === "create"
-                    ? "CREATE & OPEN"
+                    ? `CREATE V${projectFormatVersion} & OPEN`
                     : projectAction === "restore"
-                      ? "RESTORE & OPEN"
+                      ? `RESTORE AS V${projectFormatVersion} & OPEN`
                       : "OPEN PROJECT"}
               </button>
             </form>
@@ -655,7 +734,7 @@ export default function Studio({ preview = false }: { preview?: boolean }) {
           <span className="studio-product-label">STUDIO</span>
         </header>
         <div className="studio-project-chip">
-          <span>OPEN PROJECT</span>
+          <span>OPEN PROJECT · V{project.formatVersion}</span>
           <strong>{project.name}</strong>
           <small title={project.path}>{project.path}</small>
         </div>
@@ -715,6 +794,15 @@ export default function Studio({ preview = false }: { preview?: boolean }) {
           )}
         </nav>
         <footer className="studio-sidebar-footer">
+          {project.formatVersion === 1 && (
+            <button
+              type="button"
+              onClick={() => void chooseMigration()}
+              disabled={busy || preview}
+            >
+              MIGRATE COPY TO V2
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void exportBackup()}
@@ -729,6 +817,9 @@ export default function Studio({ preview = false }: { preview?: boolean }) {
           >
             CLOSE PROJECT
           </button>
+          <small className="studio-backup-note">
+            JSON backups are plaintext and limited to 64 MiB.
+          </small>
           <div className="studio-contact">
             <a href="mailto:hello@rizzbase.tech">hello@rizzbase.tech</a>
             <a href="mailto:paul@rizzbase.tech">paul@rizzbase.tech</a>
@@ -753,6 +844,15 @@ export default function Studio({ preview = false }: { preview?: boolean }) {
           >
             Sample data preview only. File operations are available in the Wails
             desktop app.
+          </div>
+        )}
+        {!preview && project.formatVersion === 2 && (
+          <div
+            className="studio-inline-message studio-preview-message"
+            role="status"
+          >
+            V2 preview: full-project open and edits use whole-project memory.
+            JSON backups are plaintext and limited to 64 MiB.
           </div>
         )}
         {error && (
@@ -868,7 +968,54 @@ export default function Studio({ preview = false }: { preview?: boolean }) {
 
       {(projectAction || showLobbyForm || isNewYap || editingYap) && (
         <div className="studio-modal-backdrop" role="presentation">
-          {showLobbyForm ? (
+          {projectAction === "migrate" ? (
+            <form
+              ref={dialogRef}
+              className="studio-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="studio-migration-dialog-title"
+              tabIndex={-1}
+              onSubmit={(event) => void submitProject(event)}
+            >
+              <button
+                className="studio-modal-close"
+                type="button"
+                aria-label="Close"
+                disabled={busy}
+                onClick={() => setProjectAction(null)}
+              >
+                ×
+              </button>
+              <span className="studio-eyebrow">COPY V1 PROJECT TO V2</span>
+              <h2 id="studio-migration-dialog-title">Create a V2 copy.</h2>
+              {error && (
+                <div
+                  className="studio-inline-message studio-error"
+                  role="alert"
+                >
+                  {error}
+                </div>
+              )}
+              <p className="studio-path">V1 source: {project.path}</p>
+              <p className="studio-path">
+                New V2 destination: {projectPath}
+              </p>
+              <p className="studio-form-hint">
+                The source remains unchanged. Close other apps writing to the
+                source before migration. Open and mutation still load the
+                complete Project into memory.
+              </p>
+              <button
+                type="submit"
+                className="studio-button studio-primary"
+                disabled={busy}
+                autoFocus
+              >
+                {busy ? "WORKING..." : "CREATE V2 COPY & OPEN"}
+              </button>
+            </form>
+          ) : showLobbyForm ? (
             <form
               ref={dialogRef}
               className="studio-modal"

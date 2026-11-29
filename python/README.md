@@ -49,11 +49,12 @@ and [Node.js SDK guide](https://github.com/pazti/Rizz-Base/blob/main/docs/node-s
 The [official Go SDK](https://github.com/pazti/Rizz-Base/blob/main/docs/go-sdk.md)
 is also available.
 
-The synchronous API includes project creation/open, backup export/import,
+The synchronous API includes project creation/open, paged-project creation
+(`create_paged`) and explicit V1-to-V2 migration (`migrate_to_paged`), backup export/import,
 lobby and Yap CRUD, and query filtering/ordering. Failures raise
 `RizzbaseError` with a stable `code` and safe message. The SDK supports engine
-versions `>=1.1.0 <2.0.0` and project format `1`; it checks compatibility once
-per resolved binary path.
+versions `>=1.1.0 <2.0.0` and project formats 1–2; it checks compatibility
+once per resolved binary path.
 
 `Rizzbase(..., retry={...})` optionally configures `max_attempts` (default 3),
 `base_delay_ms` (75), `max_delay_ms` (1000), `total_budget_ms` (2000), and
@@ -100,6 +101,16 @@ returns `{"yaps": [...], "nextCursor": "..."}`. Pass `cursor` in the next
 options or use `.after(cursor).execute_page()` on the query builder. Cursors
 are bound to the project, Lobby, and filter/order options, not page size. Pagination is not a snapshot:
 restart after project writes.
+
+`db.apply_batch(mutations)` applies 1–100 ordered mutations (subject to the
+engine's 64 KiB request limit) using `lobby.create`,
+`lobby.update`, `lobby.delete`, `yap.create`, `yap.update`, and `yap.delete`
+mutations in one engine request and one project commit. Lobby creation
+requires a caller-chosen ID; updates change only the name. Yap updates replace
+the whole JSON value. Mutations are evaluated in order, and any validation,
+not-found, duplicate, or sync-journal error rolls back the entire batch.
+Synced projects journal each mutation in order. Events, project metadata,
+membership, and sync exchange are not supported in this batch API.
 
 See the [SDK overview](https://github.com/pazti/Rizz-Base/blob/main/docs/sdks.md),
 [conformance fixtures](https://github.com/pazti/Rizz-Base/blob/main/conformance/README.md),
