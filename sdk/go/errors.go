@@ -43,6 +43,17 @@ const (
 	CodeSyncInvalidTransition   ErrorCode = "SYNC_INVALID_TRANSITION"
 	CodeSyncInvalidCheckpoint   ErrorCode = "SYNC_INVALID_CHECKPOINT"
 	CodeSyncInvalidValue        ErrorCode = "SYNC_INVALID_VALUE"
+	// Mini Cloud codes. The first seven mirror the API error codes exactly,
+	// so a caller can branch on the same strings the server sends.
+	CodeMissingAPIKey       ErrorCode = "MISSING_API_KEY"
+	CodeInvalidAPIKey       ErrorCode = "INVALID_API_KEY"
+	CodeNotFound            ErrorCode = "NOT_FOUND"
+	CodeVersionConflict     ErrorCode = "VERSION_CONFLICT"
+	CodeProjectLimitReached ErrorCode = "PROJECT_LIMIT_REACHED"
+	CodeStorageLimitReached ErrorCode = "STORAGE_LIMIT_REACHED"
+	CodeValidationFailed    ErrorCode = "VALIDATION_FAILED"
+	CodeCloudUnreachable    ErrorCode = "CLOUD_UNREACHABLE"
+	CodeCloudHTTPError      ErrorCode = "CLOUD_HTTP_ERROR"
 )
 
 type Error struct {

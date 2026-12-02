@@ -141,6 +141,34 @@ anchor, so restoring an older project file can roll back its local sync state.
 
 ## Conformance and tests
 
+## Mini Cloud
+
+Cloud mode moves the encrypted Project file between this machine and the
+Rizzbase Mini Cloud. The work itself never changes: pull the file, open it
+with the local engine as usual, push it back. The server only ever holds
+ciphertext, and every push carries the version the work started from, so a
+stale copy can never overwrite fresh work.
+
+```go
+ctx := context.Background()
+cloud, err := rizzbase.NewCloud("") // reads RIZZBASE_CLOUD_API_KEY
+if err != nil { /* handle */ }
+
+project, err := cloud.CreateProject(ctx, "Field Notes")
+version, err := cloud.Push(ctx, project.ID, "field-notes.rizz", 1)
+
+version, err = cloud.Pull(ctx, project.ID, "field-notes.rizz") // later, or elsewhere
+// ... work locally with the engine as usual ...
+version, err = cloud.Push(ctx, project.ID, "field-notes.rizz", version)
+```
+
+A push that starts from an old version fails with `CodeVersionConflict` and
+writes nothing; pull again and push from the fresh version. Server errors
+surface with the API code itself, such as `CodeProjectLimitReached` or
+`CodeInvalidAPIKey`. Keys are managed with `cloud.CreateKey(ctx, name)` and
+`cloud.RevokeKey(ctx, keyID)`; a created key shows its plain value once, on
+the returned value, and never again.
+
 From the repository root, build the test engines and run the shared fixture
 adapters as described in [`conformance/README.md`](../../conformance/README.md).
 The Go adapter is `go run ./cmd/conformance` from this module; it accepts
