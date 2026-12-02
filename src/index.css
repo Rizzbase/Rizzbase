@@ -93,7 +93,7 @@ code, pre, kbd { font-family: "IBM Plex Mono", ui-monospace, monospace; }
 .star-button svg { fill: currentColor; stroke: none; }
 
 .theme-toggle {
-  width: 79px; height: 39px; padding: 3px; position: relative; display: flex; justify-content: space-between;
+  width: 79px; height: 39px; padding: 3px; position: relative; display: flex; justify-content: space-between; align-items: center;
   border: var(--border); border-radius: 22px; background: linear-gradient(135deg, var(--panel), var(--subtle));
   overflow: hidden;
 }
@@ -101,11 +101,12 @@ code, pre, kbd { font-family: "IBM Plex Mono", ui-monospace, monospace; }
 .theme-toggle span.active { color: #0B0F0E; }
 .theme-toggle svg { width: 14px; }
 .theme-toggle > i {
-  width: 29px; height: 29px; position: absolute; z-index: 1; left: 3px; top: 2px; border-radius: 50%;
+  width: 28px; height: 28px; position: absolute; z-index: 1; left: 3px; top: 50%; border-radius: 50%;
   background: var(--yellow); border: 1px solid #22957E;
+  transform: translateY(-50%);
   transition: transform 200ms cubic-bezier(.2,.8,.2,1);
 }
-.theme-toggle > i.right { transform: translateX(39px); background: var(--pink); }
+.theme-toggle > i.right { transform: translateX(43px) translateY(-50%); background: var(--pink); }
 
 .landing { overflow: hidden; }
 .hero {
