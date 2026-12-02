@@ -10,7 +10,12 @@ export type ErrorCode =
   | "SYNC_NOT_MEMBER" | "SYNC_PERMISSION_DENIED" | "SYNC_INVALID_MEMBERSHIP"
   | "SYNC_INVALID_SIGNATURE" | "SYNC_INVALID_OPERATION" | "SYNC_OPERATION_COLLISION"
   | "SYNC_MERGE_LIMIT" | "SYNC_INVALID_TRANSITION" | "SYNC_INVALID_CHECKPOINT"
-  | "SYNC_INVALID_VALUE";
+  | "SYNC_INVALID_VALUE"
+  // Mini Cloud codes. The first seven mirror the API error codes exactly,
+  // so a caller can branch on the same strings the server sends.
+  | "MISSING_API_KEY" | "INVALID_API_KEY" | "NOT_FOUND" | "VERSION_CONFLICT"
+  | "PROJECT_LIMIT_REACHED" | "STORAGE_LIMIT_REACHED" | "VALIDATION_FAILED"
+  | "CLOUD_UNREACHABLE" | "CLOUD_HTTP_ERROR";
 
 export class RizzbaseError extends Error {
   constructor(

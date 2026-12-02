@@ -116,6 +116,30 @@ export interface RetryOptions {
   /** Maximum engine-side wait to acquire a write lock. Default: 1000 ms and less than timeoutMs. */
   lockWaitMs?: number;
 }
+export interface CloudProject {
+  id: string;
+  name: string;
+  sizeBytes: number;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface CloudKey {
+  id: string;
+  name: string;
+  createdAt: string;
+  /** The plain key. Present only on the object createKey returns, in the
+   * moment it is created, and never again. */
+  apiKey?: string;
+}
+export interface RizzbaseCloudOptions {
+  /** API key for the cloud account. Takes precedence over RIZZBASE_CLOUD_API_KEY. */
+  apiKey?: string;
+  /** API base URL. Takes precedence over RIZZBASE_CLOUD_URL. Default: https://api.rizzbase.tech */
+  baseUrl?: string;
+  /** Per-request timeout in milliseconds. Default: 60000. */
+  timeoutMs?: number;
+}
 export interface RizzbaseOptions {
   /** Explicit trusted executable; takes precedence over RIZZBASE_BINARY and PATH. */
   binaryPath?: string;

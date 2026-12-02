@@ -4,9 +4,10 @@ import { ensureCompatibleEngine, resolveBinary } from "./binary.js";
 import { RizzbaseError } from "./errors.js";
 import { callEngine } from "./transport.js";
 import type { BatchMutation, DoctorReport, Event, EventPage, EventQueryOptions, Filter, JsonValue, Lobby, Operator, OrderDirection, Project, QueryOptions, QueryPage, RetryOptions, RizzbaseOptions, SyncIdentityInfo, Yap, YapInput } from "./types.js";
+export { RizzbaseCloud } from "./cloud.js";
 export { RizzbaseError } from "./errors.js";
 export type { ErrorCode } from "./errors.js";
-export type { BatchMutation, DoctorReport, Event, EventPage, EventQueryOptions, Filter, JsonValue, JsonPrimitive, LockDiagnostics, LockMetadata, Lobby, Operator, OrderBy, OrderDirection, Project, ProjectSync, QueryOptions, QueryPage, RetryOptions, RizzbaseOptions, SyncConflict, SyncIdentityInfo, SyncOperation, Yap, YapInput } from "./types.js";
+export type { BatchMutation, CloudKey, CloudProject, DoctorReport, Event, EventPage, EventQueryOptions, Filter, JsonValue, JsonPrimitive, LockDiagnostics, LockMetadata, Lobby, Operator, OrderBy, OrderDirection, Project, ProjectSync, QueryOptions, QueryPage, RetryOptions, RizzbaseCloudOptions, RizzbaseOptions, SyncConflict, SyncIdentityInfo, SyncOperation, Yap, YapInput } from "./types.js";
 
 const MAX_BACKUP_SIZE = 64 << 20;
 const READ_OPERATIONS = new Set(["open", "lobby.list", "yap.get", "yap.list", "yap.query", "event.list", "event.query"]);
