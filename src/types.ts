@@ -10,3 +10,4 @@ export interface PageProps {
 }
 
 export const repositoryUrl = "https://github.com/pazti/Rizz-Base"
+export const microsoftStoreUrl = "https://apps.microsoft.com/detail/9NQ8QR91VZ52"

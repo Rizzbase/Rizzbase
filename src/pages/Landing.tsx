@@ -1,5 +1,5 @@
 import type { Go, PageProps } from "../types"
-import { repositoryUrl } from "../types"
+import { microsoftStoreUrl, repositoryUrl } from "../types"
 import { Footer, Header } from "../components/layout"
 import {
   BigBanner,
@@ -99,6 +99,14 @@ export default function Landing({ theme, toggle, go }: PageProps) {
                 rel="noreferrer"
               >
                 <Icon name="github" /> VIEW ON GITHUB
+              </a>
+              <a
+                className="btn dark"
+                href={microsoftStoreUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <Icon name="microsoft" /> GET STUDIO ON MICROSOFT STORE
               </a>
               <button className="btn secondary" onClick={() => go("docs")}>READ THE DOCS <Icon name="arrow" /></button>
             </div>

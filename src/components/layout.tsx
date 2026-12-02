@@ -1,6 +1,6 @@
 import type { ReactNode } from "react"
 import type { Go, PageProps, Theme } from "../types"
-import { repositoryUrl } from "../types"
+import { microsoftStoreUrl, repositoryUrl } from "../types"
 import { ComingSoonNotice, Icon, Logo, StarButton, ThemeToggle } from "./ui"
 
 export function Header({ theme, toggle, go }: PageProps) {
@@ -32,6 +32,9 @@ export function Footer({ go }: { go: Go }) {
         <a href="mailto:hello@rizzbase.tech">Contact</a>
         <a href={repositoryUrl} target="_blank" rel="noreferrer">
           GitHub
+        </a>
+        <a href={microsoftStoreUrl} target="_blank" rel="noreferrer">
+          Microsoft Store
         </a>
         <span>LOCAL-FIRST V1</span>
       </div>
