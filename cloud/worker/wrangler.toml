@@ -13,7 +13,7 @@ bucket_name = "rizzbase-projects"
 [[d1_databases]]
 binding = "DB"
 database_name = "rizzbase-cloud"
-database_id = "REPLACE_WITH_YOUR_DATABASE_ID"
+database_id = "3679dc0b-0c10-4eae-9236-438cd983f0db"
 
 # Nothing secret goes in vars. Secrets belong in: wrangler secret put <NAME>
 [vars]

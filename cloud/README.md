@@ -15,7 +15,9 @@ The account steps can only be done by Paul, in his own Cloudflare account:
 
 1. Create the Cloudflare account and sign in.
 2. Install the Worker tooling: run `npm install` inside `worker/`.
-3. Sign in with Wrangler: run `npx wrangler login` and approve it in the browser.
+3. Authenticate Wrangler:
+   - In a local terminal, run `npx wrangler login` and approve it in the browser.
+   - In GitHub Codespaces, use a Cloudflare API token instead. Wrangler's OAuth callback uses `localhost` inside the Codespace, which the browser cannot reach. Create a token scoped to this Cloudflare account with Workers Scripts Edit, D1 Edit, Workers R2 Storage Edit, and Account Settings Read. Add it as a GitHub Codespaces secret named `CLOUDFLARE_API_TOKEN`, restart the Codespace, and verify it with `npx wrangler whoami`. Do not put the token in `wrangler.toml` or commit it.
 4. Create the R2 bucket: run `npx wrangler r2 bucket create rizzbase-projects`.
 5. Create the D1 database: run `npx wrangler d1 create rizzbase-cloud`, then paste the database id it prints into `worker/wrangler.toml` where the placeholder sits.
 6. Apply the schema: run `npx wrangler d1 execute rizzbase-cloud --remote --file=../schema.sql` from inside `worker/`.
