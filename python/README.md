@@ -112,6 +112,36 @@ not-found, duplicate, or sync-journal error rolls back the entire batch.
 Synced projects journal each mutation in order. Events, project metadata,
 membership, and sync exchange are not supported in this batch API.
 
+## Mini Cloud
+
+Cloud mode moves the encrypted Project file between this machine and the
+Rizzbase Mini Cloud. The work itself never changes: pull the file, open it
+with the local engine as usual, push it back. The server only ever holds
+ciphertext, and every push carries the version the work started from, so a
+stale copy can never overwrite fresh work.
+
+```python
+import os
+from rizzbase import RizzbaseCloud
+
+os.environ["RIZZBASE_CLOUD_API_KEY"] = "rzb_..."  # or pass api_key=
+cloud = RizzbaseCloud()
+
+project = cloud.create_project("Field Notes")
+version = cloud.push(project.id, "field-notes.rizz", expected_version=1)
+
+version = cloud.pull(project.id, "field-notes.rizz")  # later, or elsewhere
+# ... work locally with Rizzbase("field-notes.rizz", passphrase) ...
+version = cloud.push(project.id, "field-notes.rizz", expected_version=version)
+```
+
+A push that starts from an old version raises `RizzbaseError` with code
+`VERSION_CONFLICT` and writes nothing; pull again and push from the fresh
+version. Server errors surface with the API code itself, such as
+`PROJECT_LIMIT_REACHED` or `INVALID_API_KEY`. Keys are managed with
+`cloud.create_key(name)` and `cloud.revoke_key(key_id)`; a created key shows
+its plain value once, on the returned object, and never again.
+
 See the [SDK overview](https://github.com/pazti/Rizz-Base/blob/main/docs/sdks.md),
 [conformance fixtures](https://github.com/pazti/Rizz-Base/blob/main/conformance/README.md),
 and [runnable Node examples](https://github.com/pazti/Rizz-Base/blob/main/examples/README.md).
