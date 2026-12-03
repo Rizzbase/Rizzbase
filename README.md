@@ -46,6 +46,10 @@ JSON backups remain plaintext with a 64 MiB limit. See [V2 storage](docs/format-
 The React web preview uses sample data. The separate Wails Studio app works
 with real local Projects.
 
+The separate Mini Cloud is planned and is not currently part of the available
+SDKs or a hosted service. See the [cloud overview](cloud/README.md) and
+[cloud specification](cloud/SPEC.md) for its scope and setup details.
+
 ## Technology stack
 
 <p>
