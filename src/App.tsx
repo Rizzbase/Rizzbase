@@ -3,7 +3,10 @@ import type { Page, Theme } from "./types"
 import { docs as docEntries } from "./docs"
 import Landing from "./pages/Landing"
 import { Dashboard, Editor, Events, Lobby } from "./pages/Preview"
-import Auth from "./pages/Auth"
+import Login from "./pages/Login"
+import Signup from "./pages/Signup"
+import Cloud from "./pages/Cloud"
+import CloudKeys from "./pages/CloudKeys"
 import Pricing from "./pages/Pricing"
 import DocsPage from "./pages/DocsPage"
 import Studio from "./Studio"
@@ -20,7 +23,9 @@ export default function App() {
       "lobby",
       "editor",
       "events",
-      "auth",
+      "login",
+      "signup",
+      "cloud",
       "pricing",
       "docs",
       "studio",
@@ -33,8 +38,13 @@ export default function App() {
     const slug = parts[1] ?? ""
     return docEntries.some((d) => d.slug === slug) ? slug : "overview"
   }
+  const getCloudView = (): string => {
+    const parts = window.location.hash.replace("#/", "").split("/")
+    return parts[0] === "cloud" && parts[1] === "keys" ? "keys" : "main"
+  }
   const [page, setPage] = useState<Page>(getPage)
   const [docSlug, setDocSlug] = useState<string>(getDocSlug)
+  const [cloudView, setCloudView] = useState<string>(getCloudView)
   const [theme, setTheme] = useState<Theme>(
     () => localStorage.getItem("rizz-theme") as Theme || "light",
   )
@@ -43,6 +53,7 @@ export default function App() {
     const sync = () => {
       setPage(getPage())
       setDocSlug(getDocSlug())
+      setCloudView(getCloudView())
     }
     window.addEventListener("hashchange", sync)
     return () => window.removeEventListener("hashchange", sync)
@@ -57,6 +68,7 @@ export default function App() {
     window.location.hash = next === "docs" ? "/docs/overview" : `/${next}`
     setPage(next)
     if (next === "docs") setDocSlug("overview")
+    if (next === "cloud") setCloudView("main")
     window.scrollTo({ top: 0, behavior: "smooth" })
   }
   const toggle = () => setTheme(theme === "light" ? "dark" : "light")
@@ -66,7 +78,14 @@ export default function App() {
   if (page === "lobby") return <Lobby theme={theme} toggle={toggle} go={go} />
   if (page === "editor") return <Editor theme={theme} toggle={toggle} go={go} />
   if (page === "events") return <Events theme={theme} toggle={toggle} go={go} />
-  if (page === "auth") return <Auth theme={theme} toggle={toggle} go={go} />
+  if (page === "login") return <Login theme={theme} toggle={toggle} go={go} />
+  if (page === "signup") return <Signup theme={theme} toggle={toggle} go={go} />
+  if (page === "cloud")
+    return cloudView === "keys" ? (
+      <CloudKeys theme={theme} toggle={toggle} go={go} />
+    ) : (
+      <Cloud theme={theme} toggle={toggle} go={go} />
+    )
   if (page === "pricing")
     return <Pricing theme={theme} toggle={toggle} go={go} />
   if (page === "docs")
