@@ -9,7 +9,7 @@ import { CloudApiError, signup, storeCloudSession } from "../cloud-api"
 // empty the form renders no widget and submits without a token, and the
 // Worker skips verification until its TURNSTILE_SECRET is set. Once both
 // sides are set, sign up is gated by Turnstile.
-const TURNSTILE_SITE_KEY = ""
+const TURNSTILE_SITE_KEY = "0x4AAAAAAGe1Q5qe0hkYZoNO"
 
 declare global {
   interface Window {
