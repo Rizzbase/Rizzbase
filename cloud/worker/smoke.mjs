@@ -58,7 +58,10 @@ const password = "smoke-test-password-1";
 // so its wall clock time is the timing check for the KDF on this runtime.
 const signupStart = performance.now();
 const signup = await call("POST", "/auth/signup", {
-  body: { email, password },
+  // The dummy token only passes when the Worker holds Cloudflare official
+  // test secret, which always accepts. Against a real secret this sign up
+  // is refused at the Turnstile check, by design.
+  body: { email, password, turnstileToken: "XXXX.DUMMY.TOKEN.XXXX" },
 });
 const signupMs = performance.now() - signupStart;
 console.log(
@@ -95,7 +98,7 @@ check("key creates a project", created.status === 201, `got ${created.status}`);
 
 // --- Duplicate sign up -------------------------------------------------------
 const duplicate = await call("POST", "/auth/signup", {
-  body: { email, password },
+  body: { email, password, turnstileToken: "XXXX.DUMMY.TOKEN.XXXX" },
 });
 check(
   "duplicate sign up answers 409 EMAIL_ALREADY_REGISTERED",
