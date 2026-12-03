@@ -7,6 +7,12 @@ export interface Env {
   PROJECTS: R2Bucket;
   DB: D1Database;
   ENVIRONMENT: string;
+  // Optional. When set, POST /auth/signup requires a Turnstile token in the
+  // request body and verifies it with Cloudflare before creating the
+  // account. When unset, sign up skips the check, so local development and
+  // the current deploy keep working. Set it with: wrangler secret put
+  // TURNSTILE_SECRET
+  TURNSTILE_SECRET?: string;
 }
 
 interface AuthContext {
@@ -33,6 +39,30 @@ interface Route {
 // numbers become a lookup instead of a constant.
 const FREE_PROJECT_LIMIT = 3;
 const FREE_STORAGE_LIMIT_BYTES = 100 * 1024 * 1024;
+
+// Password hashing for account sign up and log in: PBKDF2 with HMAC SHA 256
+// through WebCrypto, the same KDF and cost the Rizzbase engine uses for
+// project files. The iteration count is a named constant so it can be
+// lowered toward the plan floor of 100,000 if the Worker CPU budget on the
+// free tier ever demands it. The count travels inside each stored string,
+// so rows written at different costs all keep verifying.
+const PASSWORD_PBKDF2_ITERATIONS = 600000;
+const PASSWORD_SALT_BYTES = 16;
+const PASSWORD_HASH_BYTES = 32;
+const PASSWORD_MIN_LENGTH = 10;
+const PASSWORD_MAX_LENGTH = 128;
+
+// Browser pages on rizzbase.tech call this API cross origin, so the Worker
+// answers CORS preflights and stamps CORS headers on every response. Only
+// these origins are allowed: the production site and the local dev servers.
+const ALLOWED_ORIGINS = [
+  "https://rizzbase.tech",
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+];
+const CORS_ALLOW_METHODS = "GET, POST, PUT, DELETE, OPTIONS";
+const CORS_ALLOW_HEADERS = "Content-Type, X-Api-Key, X-Expected-Version";
+const CORS_EXPOSE_HEADERS = "X-Project-Version";
 
 interface ProjectRow {
   id: string;
@@ -147,6 +177,89 @@ async function authenticate(
 
   return { userId: row.user_id, keyId: row.id };
 }
+
+// --- Passwords ------------------------------------------------------------
+// Sign up stores one self describing string in the existing
+// users.password_hash column: pbkdf2-sha256$<iterations>$<salt hex>$<hash
+// hex>. Because the iteration count travels with the row, the cost can be
+// raised later and older rows still verify (and can be rehashed at the
+// current cost on the next successful log in).
+
+function bytesToHex(bytes: Uint8Array): string {
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function hexToBytes(hex: string): Uint8Array | null {
+  if (hex.length % 2 !== 0 || /[^0-9a-f]/i.test(hex)) return null;
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
+}
+
+async function derivePasswordBits(
+  password: string,
+  salt: Uint8Array,
+  iterations: number
+): Promise<Uint8Array> {
+  const keyMaterial = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations },
+    keyMaterial,
+    PASSWORD_HASH_BYTES * 8
+  );
+  return new Uint8Array(bits);
+}
+
+async function hashPassword(password: string): Promise<string> {
+  const salt = new Uint8Array(PASSWORD_SALT_BYTES);
+  crypto.getRandomValues(salt);
+  const hash = await derivePasswordBits(
+    password,
+    salt,
+    PASSWORD_PBKDF2_ITERATIONS
+  );
+  return `pbkdf2-sha256$${PASSWORD_PBKDF2_ITERATIONS}$${bytesToHex(salt)}$${bytesToHex(hash)}`;
+}
+
+async function verifyPassword(
+  password: string,
+  stored: string
+): Promise<boolean> {
+  const parts = stored.split("$");
+  if (parts.length !== 4 || parts[0] !== "pbkdf2-sha256") return false;
+  const iterations = Number.parseInt(parts[1], 10);
+  const salt = hexToBytes(parts[2]);
+  const expected = hexToBytes(parts[3]);
+  if (!Number.isInteger(iterations) || iterations <= 0 || !salt || !expected) {
+    return false;
+  }
+  const actual = await derivePasswordBits(password, salt, iterations);
+  return constantTimeEqual(actual, expected);
+}
+
+// Fixed dummy material so the unknown email path in log in pays the same
+// PBKDF2 cost as a real verification, and response timing does not reveal
+// which emails hold accounts.
+const DUMMY_PASSWORD_HASH = `pbkdf2-sha256$${PASSWORD_PBKDF2_ITERATIONS}$${"00".repeat(
+  PASSWORD_SALT_BYTES
+)}$${"00".repeat(PASSWORD_HASH_BYTES)}`;
 
 // --- Routes ---------------------------------------------------------------
 
@@ -343,6 +456,42 @@ async function uploadProjectFile(
   });
 }
 
+interface IssuedKey {
+  id: string;
+  name: string;
+  apiKey: string;
+  createdAt: string | undefined;
+}
+
+// Creates one API key row for the user and returns the plain key. The plain
+// key exists only in this return value and in the response built from it;
+// D1 stores only its SHA 256 hash. Shared by POST /keys, sign up and log in.
+async function issueApiKey(
+  env: Env,
+  userId: string,
+  name: string
+): Promise<IssuedKey> {
+  const rawBytes = new Uint8Array(32);
+  crypto.getRandomValues(rawBytes);
+  const plainKey = "rzb_" + bytesToHex(rawBytes);
+  const keyHash = await hashApiKey(plainKey);
+  const id = crypto.randomUUID();
+
+  await env.DB.prepare(
+    "INSERT INTO api_keys (id, user_id, key_hash, name) VALUES (?, ?, ?, ?)"
+  )
+    .bind(id, userId, keyHash, name)
+    .run();
+
+  const row = await env.DB.prepare(
+    "SELECT created_at FROM api_keys WHERE id = ?"
+  )
+    .bind(id)
+    .first<{ created_at: string }>();
+
+  return { id, name, apiKey: plainKey, createdAt: row?.created_at };
+}
+
 async function createApiKey(
   request: Request,
   env: Env,
@@ -364,32 +513,68 @@ async function createApiKey(
     name = cleaned;
   }
 
-  const rawBytes = new Uint8Array(32);
-  crypto.getRandomValues(rawBytes);
-  const plainKey =
-    "rzb_" +
-    [...rawBytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  const keyHash = await hashApiKey(plainKey);
-  const id = crypto.randomUUID();
-
-  await env.DB.prepare(
-    "INSERT INTO api_keys (id, user_id, key_hash, name) VALUES (?, ?, ?, ?)"
-  )
-    .bind(id, userId, keyHash, name)
-    .run();
-
-  const row = await env.DB.prepare(
-    "SELECT created_at FROM api_keys WHERE id = ?"
-  )
-    .bind(id)
-    .first<{ created_at: string }>();
+  const issued = await issueApiKey(env, userId, name);
 
   // The plain key is shown in this response only. It is never stored and can
   // never be shown again.
-  return json(
-    { key: { id, name, apiKey: plainKey, createdAt: row?.created_at } },
-    201
-  );
+  return json({ key: issued }, 201);
+}
+
+async function listApiKeys(
+  _request: Request,
+  env: Env,
+  _params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const { userId } = auth!;
+  const result = await env.DB.prepare(
+    "SELECT id, name, created_at, last_used_at, revoked_at FROM api_keys WHERE user_id = ? ORDER BY created_at DESC"
+  )
+    .bind(userId)
+    .all<{
+      id: string;
+      name: string;
+      created_at: string;
+      last_used_at: string | null;
+      revoked_at: string | null;
+    }>();
+  // Hash material is never returned; the plain key exists only at creation.
+  return json({
+    keys: result.results.map((row) => ({
+      id: row.id,
+      name: row.name,
+      createdAt: row.created_at,
+      lastUsedAt: row.last_used_at,
+      revokedAt: row.revoked_at,
+    })),
+  });
+}
+
+async function getUsage(
+  _request: Request,
+  env: Env,
+  _params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const { userId } = auth!;
+  const countRow = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM projects WHERE user_id = ?"
+  )
+    .bind(userId)
+    .first<{ n: number }>();
+  const totalRow = await env.DB.prepare(
+    "SELECT COALESCE(SUM(size_bytes), 0) AS total FROM projects WHERE user_id = ?"
+  )
+    .bind(userId)
+    .first<{ total: number }>();
+  // Same Free constants the create and upload routes enforce. When plans
+  // land, this route reads the plan instead and callers do not change.
+  return json({
+    projectCount: countRow?.n ?? 0,
+    projectLimit: FREE_PROJECT_LIMIT,
+    storageBytes: totalRow?.total ?? 0,
+    storageLimitBytes: FREE_STORAGE_LIMIT_BYTES,
+  });
 }
 
 async function revokeApiKey(
@@ -417,6 +602,202 @@ async function revokeApiKey(
   return json({ key: { id: params.id, revoked: true } });
 }
 
+// --- Account sign up and log in -------------------------------------------
+// The Worker keeps no session machinery in version one. The dashboard is
+// one more API client: sign up and log in each answer with a fresh API key,
+// and every later call goes through the key auth above.
+
+interface UserRow {
+  id: string;
+  email: string;
+  password_hash: string;
+  created_at: string;
+}
+
+function userJson(row: {
+  id: string;
+  email: string;
+  created_at: string;
+}): Record<string, unknown> {
+  return { id: row.id, email: row.email, createdAt: row.created_at };
+}
+
+function cleanEmail(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const email = value.trim().toLowerCase();
+  if (email.length === 0 || email.length > 254) return null;
+  // Plausible shape only: one @, no spaces, a dot in the domain part. Proof
+  // of ownership arrives with email verification, which is out of version
+  // one by decision.
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
+  return email;
+}
+
+function cleanPassword(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  // Length only, no composition rules.
+  if (value.length < PASSWORD_MIN_LENGTH || value.length > PASSWORD_MAX_LENGTH) {
+    return null;
+  }
+  return value;
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return error instanceof Error && /UNIQUE constraint failed/i.test(error.message);
+}
+
+async function verifyTurnstile(
+  env: Env,
+  token: unknown,
+  request: Request
+): Promise<boolean> {
+  if (typeof token !== "string" || token.length === 0) return false;
+  const form = new FormData();
+  form.append("secret", env.TURNSTILE_SECRET!);
+  form.append("response", token);
+  const remoteIp = request.headers.get("CF-Connecting-IP");
+  if (remoteIp) form.append("remoteip", remoteIp);
+  try {
+    const response = await fetch(
+      "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+      { method: "POST", body: form }
+    );
+    if (!response.ok) return false;
+    const result = (await response.json()) as { success?: boolean };
+    return result.success === true;
+  } catch {
+    return false;
+  }
+}
+
+async function signup(
+  request: Request,
+  env: Env,
+  _params: Record<string, string>,
+  _auth: AuthContext | null
+): Promise<Response> {
+  const body = await readJsonBody(request);
+  const email = body ? cleanEmail(body.email) : null;
+  const password = body ? cleanPassword(body.password) : null;
+  if (!email || !password) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "Send an email address and a password of 10 to 128 characters."
+    );
+  }
+
+  // Turnstile gates sign up only when the secret is configured. Without it
+  // the check is skipped, so local development and the current deploy keep
+  // working; see the deploy steps in cloud/API.md.
+  if (env.TURNSTILE_SECRET) {
+    const passed = await verifyTurnstile(env, body?.turnstileToken, request);
+    if (!passed) {
+      return jsonError(
+        400,
+        "VALIDATION_FAILED",
+        "The Turnstile check did not pass. Reload the form and try again."
+      );
+    }
+  }
+
+  const existing = await env.DB.prepare(
+    "SELECT id FROM users WHERE email = ?"
+  )
+    .bind(email)
+    .first<{ id: string }>();
+  if (existing) {
+    return jsonError(
+      409,
+      "EMAIL_ALREADY_REGISTERED",
+      "An account with that email address already exists."
+    );
+  }
+
+  const id = crypto.randomUUID();
+  const passwordHash = await hashPassword(password);
+  try {
+    await env.DB.prepare(
+      "INSERT INTO users (id, email, password_hash) VALUES (?, ?, ?)"
+    )
+      .bind(id, email, passwordHash)
+      .run();
+  } catch (error) {
+    // The pre check above covers the friendly path; this catch covers the
+    // race where two sign ups for one address land together. Uniqueness
+    // rests on the UNIQUE constraint either way.
+    if (isUniqueViolation(error)) {
+      return jsonError(
+        409,
+        "EMAIL_ALREADY_REGISTERED",
+        "An account with that email address already exists."
+      );
+    }
+    throw error;
+  }
+
+  const row = await env.DB.prepare(
+    "SELECT id, email, created_at FROM users WHERE id = ?"
+  )
+    .bind(id)
+    .first<{ id: string; email: string; created_at: string }>();
+
+  const key = await issueApiKey(env, id, "Default");
+  return json({ user: userJson(row!), key }, 201);
+}
+
+async function login(
+  request: Request,
+  env: Env,
+  _params: Record<string, string>,
+  _auth: AuthContext | null
+): Promise<Response> {
+  const body = await readJsonBody(request);
+  const email = body ? cleanEmail(body.email) : null;
+  const password =
+    body && typeof body.password === "string" ? body.password : null;
+  // Every failure on this route answers the same way, so a response never
+  // reveals whether the email holds an account.
+  const invalid = () =>
+    jsonError(
+      401,
+      "INVALID_CREDENTIALS",
+      "That email and password do not match an account."
+    );
+  if (!email || password === null) {
+    return invalid();
+  }
+
+  const row = await env.DB.prepare(
+    "SELECT id, email, password_hash, created_at FROM users WHERE email = ?"
+  )
+    .bind(email)
+    .first<UserRow>();
+
+  if (!row) {
+    // Pay the same PBKDF2 cost as a real verification, against fixed dummy
+    // material, so timing stays flat.
+    await verifyPassword(password, DUMMY_PASSWORD_HASH);
+    return invalid();
+  }
+  const matches = await verifyPassword(password, row.password_hash);
+  if (!matches) {
+    return invalid();
+  }
+
+  // One live dashboard credential per account: earlier keys named Dashboard
+  // stop working the moment a new log in succeeds. Keys with other names
+  // (SDK keys, the Default key from sign up) are untouched.
+  await env.DB.prepare(
+    "UPDATE api_keys SET revoked_at = datetime('now') WHERE user_id = ? AND name = 'Dashboard' AND revoked_at IS NULL"
+  )
+    .bind(row.id)
+    .run();
+
+  const key = await issueApiKey(env, row.id, "Dashboard");
+  return json({ user: userJson(row), key });
+}
+
 const routes: Route[] = [
   { method: "GET", segments: ["health"], requiresAuth: false, handler: health },
   { method: "POST", segments: ["projects"], requiresAuth: true, handler: createProject },
@@ -424,7 +805,11 @@ const routes: Route[] = [
   { method: "GET", segments: ["projects", ":id", "file"], requiresAuth: true, handler: downloadProjectFile },
   { method: "PUT", segments: ["projects", ":id", "file"], requiresAuth: true, handler: uploadProjectFile },
   { method: "POST", segments: ["keys"], requiresAuth: true, handler: createApiKey },
+  { method: "GET", segments: ["keys"], requiresAuth: true, handler: listApiKeys },
   { method: "DELETE", segments: ["keys", ":id"], requiresAuth: true, handler: revokeApiKey },
+  { method: "POST", segments: ["auth", "signup"], requiresAuth: false, handler: signup },
+  { method: "POST", segments: ["auth", "login"], requiresAuth: false, handler: login },
+  { method: "GET", segments: ["usage"], requiresAuth: true, handler: getUsage },
 ];
 
 function matchSegments(
@@ -444,8 +829,46 @@ function matchSegments(
   return params;
 }
 
+// --- CORS -----------------------------------------------------------------
+// Headers are stamped centrally here, after the handler runs, so every
+// response carries them, errors included, and no route can forget. Requests
+// from origins outside the allowlist get no CORS headers at all, which is
+// what makes the browser block them.
+
+function corsHeaders(request: Request): Record<string, string> {
+  const origin = request.headers.get("Origin");
+  if (!origin || !ALLOWED_ORIGINS.includes(origin)) return {};
+  return {
+    "Access-Control-Allow-Origin": origin,
+    "Access-Control-Allow-Methods": CORS_ALLOW_METHODS,
+    "Access-Control-Allow-Headers": CORS_ALLOW_HEADERS,
+    "Access-Control-Expose-Headers": CORS_EXPOSE_HEADERS,
+    Vary: "Origin",
+  };
+}
+
+function withCors(
+  response: Response,
+  headers: Record<string, string>
+): Response {
+  if (Object.keys(headers).length === 0) return response;
+  const stamped = new Response(response.body, response);
+  for (const [name, value] of Object.entries(headers)) {
+    stamped.headers.set(name, value);
+  }
+  return stamped;
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    const cors = corsHeaders(request);
+
+    // Preflight requests are answered before route matching and never reach
+    // auth or a handler.
+    if (request.method === "OPTIONS") {
+      return withCors(new Response(null, { status: 204 }), cors);
+    }
+
     const url = new URL(request.url);
     const segments = url.pathname.split("/").filter(Boolean);
 
@@ -457,12 +880,15 @@ export default {
       let auth: AuthContext | null = null;
       if (route.requiresAuth) {
         const result = await authenticate(request, env);
-        if (result instanceof Response) return result;
+        if (result instanceof Response) return withCors(result, cors);
         auth = result;
       }
-      return route.handler(request, env, params, auth);
+      return withCors(await route.handler(request, env, params, auth), cors);
     }
 
-    return jsonError(404, "NOT_FOUND", "No route matches that path.");
+    return withCors(
+      jsonError(404, "NOT_FOUND", "No route matches that path."),
+      cors
+    );
   },
 };
