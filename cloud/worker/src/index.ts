@@ -46,7 +46,12 @@ const FREE_STORAGE_LIMIT_BYTES = 100 * 1024 * 1024;
 // lowered toward the plan floor of 100,000 if the Worker CPU budget on the
 // free tier ever demands it. The count travels inside each stored string,
 // so rows written at different costs all keep verifying.
-const PASSWORD_PBKDF2_ITERATIONS = 600000;
+// 100,000 is the ceiling of the production Workers runtime: WebCrypto
+// there refuses PBKDF2 iteration counts above 100,000 outright
+// (NotSupportedError), while local runtimes accept more. Stored hashes
+// carry their own iteration count, so this can be raised for new hashes
+// if the platform ceiling ever moves, and older hashes keep verifying.
+const PASSWORD_PBKDF2_ITERATIONS = 100000;
 const PASSWORD_SALT_BYTES = 16;
 const PASSWORD_HASH_BYTES = 32;
 const PASSWORD_MIN_LENGTH = 10;
