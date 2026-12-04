@@ -52,7 +52,7 @@ jobs:
         working-directory: sdk
       - run: npm test
         working-directory: sdk
-      - run: npm exec -- tsc --noEmit --strict --target ES2022 --module Node16 --moduleResolution Node16 --types node test/typecheck.ts
+      - run: npm exec -- tsc --noEmit --strict --target ES2022 --module Node16 --moduleResolution Node16 --types node --ignoreConfig test/typecheck.ts
         working-directory: sdk
       - run: python -m pip install ./python
       - run: python -m unittest discover -s python/tests
