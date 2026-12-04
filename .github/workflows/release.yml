@@ -208,7 +208,7 @@ jobs:
       - name: Create SHA-256 manifest
         run: cd generated-artifacts && sha256sum rizzbase-* conformance-*.json > SHA256SUMS
       - name: Install Cosign
-        uses: sigstore/cosign-installer@ba7bc0a3fef59531c69a25acd34668d6d3fe6f22 # v4.1.0
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign SHA-256 manifest
         run: cosign sign-blob --yes --bundle generated-artifacts/SHA256SUMS.sigstore.json generated-artifacts/SHA256SUMS
       - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
