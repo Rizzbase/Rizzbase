@@ -62,6 +62,10 @@ const PASSWORD_MAX_LENGTH = 128;
 // these origins are allowed: the production site and the local dev servers.
 const ALLOWED_ORIGINS = [
   "https://rizzbase.tech",
+  // The apex domain redirects every visitor to www, so real browsers
+  // call the API from the www origin; both must be allowed or the
+  // browser blocks the call before it reaches the Worker.
+  "https://www.rizzbase.tech",
   "http://localhost:5173",
   "http://127.0.0.1:5173",
 ];
