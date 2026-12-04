@@ -278,7 +278,7 @@ jobs:
 
       - name: Upload Windows App Certification Kit report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: rizzbase-studio-wack-report
           path: ${{ runner.temp }}/RizzbaseStudio-WACK*
@@ -347,7 +347,7 @@ jobs:
             throw "The test MSIX package did not uninstall."
           }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: rizzbase-studio-windows
           path: |
