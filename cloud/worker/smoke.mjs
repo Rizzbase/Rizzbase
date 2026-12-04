@@ -21,23 +21,26 @@ const BASE = (process.env.SMOKE_BASE_URL ?? "http://127.0.0.1:8787").replace(
 
 let failures = 0;
 
-// Failure details must stay useful without ever printing a credential:
-// the test password, the test account email and any issued API key are
-// masked wherever they would otherwise land in the log.
-function maskSecrets(text) {
-  return String(text)
-    .replaceAll(password, "[password]")
-    .replaceAll(email, "[email]")
-    .replace(/rzb_[A-Za-z0-9_-]+/g, (match) => `${match.slice(0, 8)}…[masked]`);
-}
-
+// Failure details are built only from safe fields: HTTP status codes,
+// server error codes, key names and static labels. Response bodies, the
+// test email, the test password and issued API keys never enter a detail
+// string, so nothing this script prints can carry a credential. There is
+// deliberately no masking helper: a value that must not be printed is
+// kept out of the output path entirely instead of being rewritten on
+// its way to the log.
 function check(label, condition, detail = "") {
   if (condition) {
     console.log(`PASS  ${label}`);
   } else {
     failures += 1;
-    console.log(`FAIL  ${label}${detail ? ` — ${maskSecrets(detail)}` : ""}`);
+    console.log(`FAIL  ${label}${detail ? ` — ${detail}` : ""}`);
   }
+}
+
+// The one detail shape for a failed call: status plus the server error
+// code, both safe to print.
+function errDetail(result) {
+  return `status ${result.status}, error code ${result.body?.error?.code ?? "none"}`;
 }
 
 async function call(method, path, { key, body, headers } = {}) {
@@ -81,7 +84,7 @@ check("sign up answers 201", signup.status === 201, `got ${signup.status}`);
 check(
   "sign up returns the user",
   signup.body?.user?.email === email,
-  JSON.stringify(signup.body)
+  errDetail(signup)
 );
 const defaultKey = signup.body?.key?.apiKey;
 check(
@@ -114,7 +117,7 @@ check(
   "duplicate sign up answers 409 EMAIL_ALREADY_REGISTERED",
   duplicate.status === 409 &&
     duplicate.body?.error?.code === "EMAIL_ALREADY_REGISTERED",
-  `got ${duplicate.status} ${duplicate.text}`
+  `got ${errDetail(duplicate)}`
 );
 
 // --- Bad input ----------------------------------------------------------------
@@ -124,7 +127,7 @@ const badSignup = await call("POST", "/auth/signup", {
 check(
   "bad sign up input answers 400 VALIDATION_FAILED",
   badSignup.status === 400 && badSignup.body?.error?.code === "VALIDATION_FAILED",
-  `got ${badSignup.status} ${badSignup.text}`
+  `got ${errDetail(badSignup)}`
 );
 
 // --- Log in rotates the Dashboard key -----------------------------------------
@@ -171,13 +174,13 @@ check(
   "wrong password answers 401 INVALID_CREDENTIALS",
   wrongPassword.status === 401 &&
     wrongPassword.body?.error?.code === "INVALID_CREDENTIALS",
-  `got ${wrongPassword.status} ${wrongPassword.text}`
+  `got ${errDetail(wrongPassword)}`
 );
 check(
   "unknown email answers the identical 401 body",
   unknownEmail.status === 401 &&
     JSON.stringify(unknownEmail.body) === JSON.stringify(wrongPassword.body),
-  `got ${unknownEmail.status} ${unknownEmail.text}`
+  `got ${errDetail(unknownEmail)}`
 );
 
 // --- Key list carries no hash material ------------------------------------------
@@ -188,7 +191,7 @@ check(
   keyList.status === 200 &&
     keyNames.includes("Default") &&
     keyNames.includes("Dashboard"),
-  `got ${keyList.status} ${keyList.text}`
+  `got ${keyList.status}, keys listed: ${keyNames.join(", ") || "none"}`
 );
 check(
   "GET /keys returns no hash or plain key material",
@@ -196,7 +199,7 @@ check(
     !keyList.text.includes("key_hash") &&
     !keyList.text.includes("keyHash") &&
     !keyList.text.includes("rzb_"),
-  keyList.text
+  `got ${keyList.status}`
 );
 
 // --- Usage matches the projects ---------------------------------------------------
@@ -208,7 +211,7 @@ check(
     usage.body?.projectLimit === 3 &&
     usage.body?.storageBytes === 0 &&
     usage.body?.storageLimitBytes === 100 * 1024 * 1024,
-  `got ${usage.status} ${usage.text}`
+  `got ${usage.status}, projects ${usage.body?.projectCount ?? "unknown"}, storage bytes ${usage.body?.storageBytes ?? "unknown"}`
 );
 
 // --- CORS ----------------------------------------------------------------------------
