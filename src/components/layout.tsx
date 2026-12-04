@@ -4,11 +4,25 @@ import { microsoftStoreUrl, repositoryUrl } from "../types"
 import { ComingSoonNotice, Icon, Logo, StarButton, ThemeToggle } from "./ui"
 
 export function Header({ theme, toggle, go }: PageProps) {
+  const goFeatures = () => {
+    go("home")
+    let attempts = 0
+    const tryScroll = () => {
+      const target = document.querySelector("#features")
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth" })
+        return
+      }
+      attempts += 1
+      if (attempts <= 6) window.setTimeout(tryScroll, 100)
+    }
+    tryScroll()
+  }
   return (
     <header className="site-header">
       <Logo onClick={() => go("home")} onDark={theme === "dark"} />
       <nav>
-        <button onClick={() => go("home")}>FEATURES</button>
+        <button onClick={goFeatures}>FEATURES</button>
         <button onClick={() => go("studio")}>STUDIO PREVIEW</button>
         <button onClick={() => go("docs")}>DOCS</button>
         <button onClick={() => go("pricing")}>PRICING</button>

@@ -128,7 +128,7 @@ export default function Landing({ theme, toggle, go }: PageProps) {
           </h2>
         </section>
 
-        <section className="feature-section">
+        <section className="feature-section" id="features">
           <div className="section-title">
             <span>[ THE SAUCE ]</span>
             <h2>
