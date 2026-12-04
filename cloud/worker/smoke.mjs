@@ -21,12 +21,22 @@ const BASE = (process.env.SMOKE_BASE_URL ?? "http://127.0.0.1:8787").replace(
 
 let failures = 0;
 
+// Failure details must stay useful without ever printing a credential:
+// the test password, the test account email and any issued API key are
+// masked wherever they would otherwise land in the log.
+function maskSecrets(text) {
+  return String(text)
+    .replaceAll(password, "[password]")
+    .replaceAll(email, "[email]")
+    .replace(/rzb_[A-Za-z0-9_-]+/g, (match) => `${match.slice(0, 8)}…[masked]`);
+}
+
 function check(label, condition, detail = "") {
   if (condition) {
     console.log(`PASS  ${label}`);
   } else {
     failures += 1;
-    console.log(`FAIL  ${label}${detail ? ` — ${detail}` : ""}`);
+    console.log(`FAIL  ${label}${detail ? ` — ${maskSecrets(detail)}` : ""}`);
   }
 }
 
@@ -79,7 +89,7 @@ check(
   signup.body?.key?.name === "Default" &&
     typeof defaultKey === "string" &&
     defaultKey.startsWith("rzb_"),
-  JSON.stringify(signup.body?.key)
+  `key name: ${signup.body?.key?.name}, key issued: ${typeof defaultKey === "string"}`
 );
 
 // --- The returned key works -------------------------------------------------
@@ -124,7 +134,7 @@ const dashKey1 = login1.body?.key?.apiKey;
 check(
   "log in returns a key named Dashboard",
   login1.body?.key?.name === "Dashboard" && typeof dashKey1 === "string",
-  JSON.stringify(login1.body?.key)
+  `key name: ${login1.body?.key?.name}, key issued: ${typeof dashKey1 === "string"}`
 );
 
 const login2 = await call("POST", "/auth/login", { body: { email, password } });

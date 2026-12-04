@@ -68,7 +68,13 @@ export class RizzbaseCloud {
     const timeoutMs = options.timeoutMs ?? 60_000;
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) invalid("timeoutMs must be a positive integer.");
     this.#apiKey = apiKey;
-    this.#baseUrl = baseUrl.replace(/\/+$/, "");
+    // Strip trailing slashes with a scan rather than a regular expression:
+    // the base URL is caller supplied, and a slash run pattern against a
+    // long crafted string backtracks. The scan is linear and matches the
+    // old behaviour exactly, including a value of only slashes.
+    let baseUrlEnd = baseUrl.length;
+    while (baseUrlEnd > 0 && baseUrl[baseUrlEnd - 1] === "/") baseUrlEnd -= 1;
+    this.#baseUrl = baseUrl.slice(0, baseUrlEnd);
     this.#timeoutMs = timeoutMs;
   }
 
