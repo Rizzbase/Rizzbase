@@ -51,7 +51,7 @@ jobs:
           go-version: "1.27.1"
           cache-dependency-path: studio/go.sum
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: "10.34.3"
 
