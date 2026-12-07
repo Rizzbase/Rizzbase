@@ -25,6 +25,7 @@ const maxLockMetadataSize = 16 << 10
 
 var (
 	ErrBusy       = errors.New("project is busy")
+	errLockTamper = errors.New("lock state cannot be recovered safely")
 	EngineVersion = "dev"
 )
 
@@ -71,7 +72,7 @@ func (e *BusyError) Error() string {
 	case e.Lock.Metadata != nil && e.Lock.State == "active":
 		return fmt.Sprintf("project is locked by PID %d on host %q (started %s); wait for that writer to finish, or inspect with doctor", e.Lock.Metadata.PID, e.Lock.Metadata.Hostname, e.Lock.Metadata.StartedAt.Format(time.RFC3339))
 	case e.Lock.Metadata != nil && e.Lock.State == "stale":
-		return fmt.Sprintf("project lock belongs to PID %d on host %q, which is not running; inspect with doctor before manual recovery", e.Lock.Metadata.PID, e.Lock.Metadata.Hostname)
+		return fmt.Sprintf("project lock belongs to PID %d on host %q, which is not running; the next write will attempt safe automatic recovery", e.Lock.Metadata.PID, e.Lock.Metadata.Hostname)
 	default:
 		return "project lock owner is unknown; inspect with doctor before removing the .lock directory"
 	}
@@ -186,6 +187,9 @@ func ModifyWithCommitHook(
 	if err != nil {
 		return err
 	}
+	if err := cleanupProjectTempFiles(path, info.IsDir()); err != nil {
+		return err
+	}
 	var manifest pagedManifest
 	if info.IsDir() {
 		manifest, err = readPagedManifest(path, passphrase)
@@ -235,8 +239,38 @@ func AcquireProjectLock(path string, wait time.Duration) (func() error, error) {
 	if err != nil {
 		return nil, err
 	}
-	return func() error {
+	release := func() error {
 		return removeOwnedLock(path+".lock", metadata.Token)
+	}
+	info, err := os.Stat(path)
+	if err == nil {
+		err = cleanupProjectTempFiles(path, info.IsDir())
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, errors.Join(err, release())
+	}
+	return release, nil
+}
+
+// AcquireDirectoryLock takes the same recoverable directory lock used for
+// projects at an explicit lock path. A lock whose owner is verified dead on
+// this host, or whose initialization was interrupted, is recovered under the
+// coordination guard. Malformed, foreign host, unexpected entry and symlink
+// locks fail closed. It exists for auxiliary engine files, such as the
+// membership checkpoint, that need identical crash recovery behaviour.
+func AcquireDirectoryLock(lockPath string) (func() error, error) {
+	if strings.TrimSpace(lockPath) == "" {
+		return nil, errors.New("lock path must not be empty")
+	}
+	metadata, err := newLockMetadata()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := acquireLock(lockPath, metadata, 0); err != nil {
+		return nil, err
+	}
+	return func() error {
+		return removeOwnedLock(lockPath, metadata.Token)
 	}, nil
 }
 
@@ -501,6 +535,11 @@ func acquireLock(lockPath string, metadata LockMetadata, wait time.Duration) (Lo
 			cleanupErr := removeRecoverableLock(lockPath)
 			guardErr := guard.Close()
 			if err := errors.Join(cleanupErr, guardErr); err != nil {
+				if errors.Is(cleanupErr, errLockTamper) {
+					current.State = "unknown"
+					current.Problem = cleanupErr.Error()
+					return current, &BusyError{Lock: current}
+				}
 				return current, fmt.Errorf("recover project lock: %w", err)
 			}
 			continue
@@ -535,7 +574,7 @@ func removeRecoverableLock(lockPath string) error {
 		return fmt.Errorf("inspect lock before recovery: %w", err)
 	}
 	if !info.IsDir() {
-		return errors.New("lock path is not a real directory")
+		return fmt.Errorf("%w: lock path is not a real directory", errLockTamper)
 	}
 	entries, err := os.ReadDir(lockPath)
 	if err != nil {
@@ -543,7 +582,7 @@ func removeRecoverableLock(lockPath string) error {
 	}
 	for _, entry := range entries {
 		if (entry.Name() != "lock.json" && !strings.HasPrefix(entry.Name(), ".lock-")) || entry.IsDir() {
-			return fmt.Errorf("lock contains unexpected entry %q", entry.Name())
+			return fmt.Errorf("%w: lock contains unexpected entry %q", errLockTamper, entry.Name())
 		}
 	}
 	return removeIncompleteLock(lockPath)
@@ -719,6 +758,74 @@ func listTempFiles(dir, lockPath string) ([]string, error) {
 	return files, nil
 }
 
+// tempFilePrefix names temporary files for one destination. The destination
+// base name hash lets the next writer, holding that destination lock, tell
+// its own orphaned temporary files apart from an active writer temporary
+// file for another project in the same directory. Temporary files written by
+// older versions carry no destination hash, so ownership cannot be proven
+// and they are left for diagnosis rather than deleted on a guess.
+func tempFilePrefix(path string) string {
+	sum := sha256.Sum256([]byte(filepath.Base(path)))
+	return ".rizzbase-" + hex.EncodeToString(sum[:8]) + "-"
+}
+
+// cleanupProjectTempFiles removes orphaned temporary files for one project.
+// The caller must hold the project lock, which excludes every other writer
+// for the same destinations. Only regular files with the destination
+// specific prefix are removed. User files, symlinks and temporary files for
+// other destinations are never touched.
+func cleanupProjectTempFiles(path string, paged bool) error {
+	targets := []string{path, path + ".indexes"}
+	if paged {
+		targets = []string{
+			filepath.Join(path, pagedManifestName),
+			filepath.Join(path, "indexes.rizz"),
+		}
+	}
+	for _, target := range targets {
+		if err := cleanupTempFiles(filepath.Dir(target), tempFilePrefix(target)); err != nil {
+			return err
+		}
+	}
+	if paged {
+		if err := cleanupTempFiles(filepath.Join(path, pagedPagesDirectory), ".rizzbase-page-"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func cleanupTempFiles(dir, prefix string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("inspect temporary files: %w", err)
+	}
+	var result error
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), prefix) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			result = errors.Join(result, fmt.Errorf("inspect temporary file %q: %w", entry.Name(), err))
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			result = errors.Join(result, fmt.Errorf("remove orphaned temporary file %q: %w", entry.Name(), err))
+		}
+	}
+	return result
+}
+
 // writeAtomically publishes a complete, synced file in the destination
 // directory. create=false uses an atomic hard-link so existing files are safe.
 func writeAtomically(path string, data []byte, replace bool) error {
@@ -737,7 +844,7 @@ func writeAtomicallyWithCallbacks(
 	afterPublish func() error,
 ) error {
 	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, ".rizzbase-*")
+	f, err := os.CreateTemp(dir, tempFilePrefix(path)+"*")
 	if err != nil {
 		return err
 	}
