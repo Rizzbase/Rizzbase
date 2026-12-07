@@ -598,7 +598,8 @@ func cleanupPagedPages(path string, keepIDs []string) error {
 		if _, exists := keep[entry.Name()]; exists {
 			continue
 		}
-		if filepath.Ext(entry.Name()) != ".page" {
+		if filepath.Ext(entry.Name()) != ".page" &&
+			!strings.HasPrefix(entry.Name(), ".rizzbase-page-") {
 			continue
 		}
 		if err := os.Remove(filepath.Join(path, pagedPagesDirectory, entry.Name())); err != nil {

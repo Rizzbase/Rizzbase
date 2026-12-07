@@ -23,8 +23,13 @@ multi-host coordination are not supported.
   requested bounded interval. A stale lock with a verified dead PID on this
   host is automatically removed under the guard before the new write proceeds.
   Empty or interrupted initialization locks containing only temporary metadata
-  are also recovered under the guard. Malformed locks and unexpected entries
-  fail closed as `PROJECT_BUSY` for manual inspection.
+  are also recovered under the guard. Orphaned temporary files for the project
+  are removed under the same lock on the next write. Temporary names carry a
+  hash of the destination name, so cleanup can never remove an active
+  temporary file for another project in the same directory. Malformed locks,
+  locks from another host, unexpected entries and symlink lock paths fail
+  closed as `PROJECT_BUSY` for manual inspection. A normal crash needs no
+  manual cleanup. A strange lock state stops the write and protects the data.
 - If a write times out, the SDK does not replay it: the operation may already
   have committed. The caller must inspect state before deciding whether to
   repeat an application-level action.
@@ -41,8 +46,19 @@ multi-host coordination are not supported.
 `doctor` is diagnostic and never removes locks. Writes recover locks whose
 valid metadata identifies a dead PID on this host, or incomplete initialization
 containing only temporary metadata, while holding the guard that serializes
-cooperating lock creators. Malformed metadata, unknown entries, and locks
-belonging to another host remain untouched; never treat `unknown` as stale.
+cooperating lock creators. The next write also removes orphaned temporary
+files that carry the project destination hash, including paged manifest, page
+and index sidecar temporary files. Temporary files written by older versions
+carry no destination hash, so ownership cannot be proven and they remain
+listed for diagnosis instead of being deleted on a guess. Malformed metadata,
+unknown entries, symlink lock paths, and locks belonging to another host
+remain untouched; never treat `unknown` as stale.
+
+The membership checkpoint lock follows the same rule. A checkpoint lock left
+by a writer verified dead on this host, or by interrupted lock initialization,
+is recovered automatically on the next checkpoint write, together with
+orphaned temporary files for that checkpoint. Malformed, foreign host,
+unexpected entry and symlink checkpoint locks fail closed.
 
 ## Scope
 

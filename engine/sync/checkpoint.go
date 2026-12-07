@@ -3,6 +3,8 @@ package sync
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +13,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"rizzbase/engine/storage"
 )
 
 const (
@@ -74,7 +78,9 @@ func ReadMembershipCheckpoint(path string, trustedOwner ed25519.PublicKey) (Memb
 
 // AdvanceMembershipCheckpoint accepts exactly the next signed roster and
 // persists it before returning. A directory lock serializes cooperating
-// writers; an abandoned lock fails closed and must be inspected before removal.
+// writers. A lock left by a writer verified dead on this host, or by an
+// interrupted lock initialization, is recovered automatically. Malformed,
+// foreign host, unexpected entry and symlink locks fail closed.
 func AdvanceMembershipCheckpoint(path string, next MembershipManifest, trustedOwner ed25519.PublicKey) (result error) {
 	unlock, err := lockMembershipCheckpoint(path)
 	if err != nil {
@@ -160,7 +166,7 @@ func writeMembershipCheckpoint(path string, checkpoint MembershipCheckpoint, rep
 		return ErrInvalidMembershipCheckpoint
 	}
 	dir := filepath.Dir(path)
-	file, err := os.CreateTemp(dir, ".membership-checkpoint-*")
+	file, err := os.CreateTemp(dir, checkpointTempPrefix(path)+"*")
 	if err != nil {
 		return fmt.Errorf("create membership checkpoint temporary file: %w", err)
 	}
@@ -204,23 +210,66 @@ func writeMembershipCheckpoint(path string, checkpoint MembershipCheckpoint, rep
 	return nil
 }
 
+// lockMembershipCheckpoint takes the recoverable directory lock shared with
+// project writes, then removes orphaned temporary files for this checkpoint.
+// Temporary names carry a hash of the checkpoint base name, so cleanup under
+// this lock can never remove an active temporary file for another checkpoint
+// in the same directory. Temporary files from older versions carry no hash,
+// so ownership cannot be proven and they are left in place.
 func lockMembershipCheckpoint(path string) (func() error, error) {
 	if err := validateCheckpointPath(path); err != nil {
 		return nil, err
 	}
 	lockPath := path + ".lock"
-	if err := os.Mkdir(lockPath, 0700); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return nil, fmt.Errorf("%w: inspect %q and remove it only after confirming no writer is active", ErrMembershipCheckpointLocked, lockPath)
+	unlock, err := storage.AcquireDirectoryLock(lockPath)
+	if err != nil {
+		if errors.Is(err, storage.ErrBusy) {
+			return nil, fmt.Errorf("%w: %v", ErrMembershipCheckpointLocked, err)
 		}
 		return nil, fmt.Errorf("lock membership checkpoint: %w", err)
 	}
-	return func() error {
-		if err := os.Remove(lockPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("remove membership checkpoint lock: %w", err)
+	if err := cleanupCheckpointTempFiles(path); err != nil {
+		return nil, errors.Join(err, unlock())
+	}
+	return unlock, nil
+}
+
+func checkpointTempPrefix(path string) string {
+	sum := sha256.Sum256([]byte(filepath.Base(path)))
+	return ".membership-checkpoint-" + hex.EncodeToString(sum[:8]) + "-"
+}
+
+func cleanupCheckpointTempFiles(path string) error {
+	dir := filepath.Dir(path)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
 		}
-		return nil
-	}, nil
+		return fmt.Errorf("inspect membership checkpoint temporary files: %w", err)
+	}
+	prefix := checkpointTempPrefix(path)
+	var result error
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), prefix) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			result = errors.Join(result, fmt.Errorf("inspect membership checkpoint temporary file %q: %w", entry.Name(), err))
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			result = errors.Join(result, fmt.Errorf("remove orphaned membership checkpoint temporary file %q: %w", entry.Name(), err))
+		}
+	}
+	return result
 }
 
 func validateCheckpointPath(path string) error {
