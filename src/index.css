@@ -519,3 +519,22 @@ input, select, textarea, .tag-input, .score-input { width: 100%; min-height: 45p
   .cloud-project, .cloud-key-row { flex-wrap: wrap; }
   .cloud-email { display: none; }
 }
+
+.hero h1.hero-title { max-width: 760px; font-size: clamp(54px, 6.2vw, 92px); line-height: .98; }
+.hero h1.hero-title span { display: inline; width: auto; padding: 0; color: var(--pink); }
+.hero-copy > p { max-width: 620px; line-height: 1.18; }
+.proof-strip { max-width: 1264px; margin: 0 auto; padding: 0 28px 10px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+.proof-strip > div { padding: 18px; background: var(--panel); border: var(--border); border-top: 3px solid var(--pink); font-size: 13px; font-weight: 700; }
+.proof-strip span { display: block; margin-top: 7px; color: var(--muted); font-size: 11px; font-weight: 600; line-height: 1.45; }
+.answer-grid .feature-card { min-height: 350px; }
+.answer-grid .feature-card h3 { margin-top: 30px; }
+.closing-copy p { max-width: 680px; color: var(--muted); line-height: 1.6; }
+.closing-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+@media (max-width: 900px) {
+  .proof-strip { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 640px) {
+  .hero h1.hero-title { font-size: clamp(46px, 14vw, 68px); }
+  .proof-strip { grid-template-columns: 1fr; padding-inline: 20px; }
+  .closing-actions .btn { width: 100%; }
+}

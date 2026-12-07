@@ -1,14 +1,7 @@
 import type { Go, PageProps } from "../types"
 import { microsoftStoreUrl, repositoryUrl } from "../types"
 import { Footer, Header } from "../components/layout"
-import {
-  BigBanner,
-  Button,
-  ComingSoonNotice,
-  Icon,
-  Logo,
-  Ticker,
-} from "../components/ui"
+import { Button, ComingSoonNotice, Icon, Logo } from "../components/ui"
 import { lobbies } from "../sample-data"
 
 function MiniDashboard({ go }: { go: Go }) {
@@ -63,25 +56,69 @@ function MiniDashboard({ go }: { go: Go }) {
   )
 }
 
+const proofPoints = [
+  ["AES 256 GCM encryption", "The project file stays unreadable without the passphrase."],
+  ["Go, Python and Node SDKs", "Build local apps without running a database server."],
+  ["Rizzbase Studio", "Live in the Microsoft Store for opening and managing projects."],
+  ["Published benchmarks", "The method and results are open in the repository."],
+]
+
+const developerAnswers = [
+  [
+    "data",
+    "What type of database is it?",
+    "NoSQL and document oriented. A project holds records, with no tables and no SQL query language to learn.",
+  ],
+  [
+    "realtime",
+    "What workload fits it?",
+    "Transaction work inside apps. Rizzbase is built for fast single record writes and reads, private local data, and software that must keep working without a connection. It is not built for heavy analytics or a shared live database with many users changing the same records at once.",
+  ],
+  [
+    "rules",
+    "How do indexes work with encryption?",
+    "The engine supports optional scalar field indexes. It builds them from decrypted records, then stores the index catalog in an encrypted sidecar protected by the same passphrase. Indexed values are not left readable on disk. Queries still scan rather than seek directly, and that limit stays visible until the engine changes.",
+  ],
+  [
+    "clock",
+    "How fast is it?",
+    "On the recorded Linux reference host with 2 virtual CPUs, 1,000 small records opened in 135 ms, answered a filtered and ordered query page in 137 ms, and updated one record in 282 ms at the engine core level. At 20,000 small records, the encrypted project was about 44 MB, opening took 446 ms, the query page took 570 ms, and one update took 1,175 ms. V1 still reads or rewrites the complete encrypted project, so cost grows with project size.",
+  ],
+  [
+    "rules",
+    "What happens if the passphrase is lost?",
+    "The data cannot be recovered without the passphrase. There is no backdoor, master key or reset button. Keep the passphrase in a password manager or on paper kept somewhere private, and keep a copy of the encrypted file beyond the working device.",
+  ],
+  [
+    "check",
+    "How private is user data?",
+    "In local use, Rizzbase needs no account and no server, so project data stays on the user device. The file is encrypted with AES 256 GCM, using a key derived from the passphrase through 600,000 rounds of PBKDF2. Encryption cannot protect against a weak passphrase, malware, or someone using the device while the project is unlocked.",
+  ],
+  [
+    "users",
+    "Where does it fit?",
+    "Personal finance records, health notes, school and business records, field data collection, point of sale and inventory tools in places with weak internet, desktop software, game saves, and developer tools holding sensitive project data.",
+  ],
+]
+
 export default function Landing({ theme, toggle, go }: PageProps) {
   return (
     <>
-      <Ticker />
       <ComingSoonNotice message="Web preview only: these dashboard screens use sample data. Use Rizzbase Studio (the Wails desktop app) or an official SDK to work with local .rizz Projects. See Docs → Studio and Installation." />
       <Header theme={theme} toggle={toggle} go={go} />
       <main className="landing">
         <section className="hero">
           <div className="hero-copy">
             <div className="label">
-              <i /> FIRESTORE’S UNHINGED COUSIN
+              <i /> LOCAL FIRST ENCRYPTED DATABASE
             </div>
-            <h1>
-              RIZZ <span>BASE</span>
+            <h1 className="hero-title">
+              The database that <span>never phones home.</span>
             </h1>
             <p>
-              The database that
-              <br />
-              actually has <mark>aura.</mark>
+              One encrypted file per project on the owner’s device. No server
+              or account is required for local use. Build with Go, Python or
+              Node.
             </p>
             <div className="button-row">
               <a
@@ -90,25 +127,18 @@ export default function Landing({ theme, toggle, go }: PageProps) {
                 target="_blank"
                 rel="noreferrer"
               >
-                INSTALL SDK <Icon name="arrow" />
+                GET THE SDK <Icon name="arrow" />
               </a>
-              <a
-                className="btn plain"
-                href={repositoryUrl}
-                target="_blank"
-                rel="noreferrer"
+              <button
+                className="btn secondary"
+                onClick={() =>
+                  document
+                    .getElementById("developer-answers")
+                    ?.scrollIntoView({ behavior: "smooth" })
+                }
               >
-                <Icon name="github" /> VIEW ON GITHUB
-              </a>
-              <a
-                className="btn dark"
-                href={microsoftStoreUrl}
-                target="_blank"
-                rel="noreferrer"
-              >
-                <Icon name="microsoft" /> GET STUDIO ON MICROSOFT STORE
-              </a>
-              <button className="btn secondary" onClick={() => go("docs")}>READ THE DOCS <Icon name="arrow" /></button>
+                READ THE DEVELOPER ANSWERS <Icon name="arrow" />
+              </button>
             </div>
           </div>
           <div className="hero-product">
@@ -121,44 +151,27 @@ export default function Landing({ theme, toggle, go }: PageProps) {
           </div>
         </section>
 
-        <section className="loud-strip">
-          <small>BUILT FOR DEVELOPERS WHO ARE</small>
-          <h2>
-            TIRED OF BORING <span>DATABASES.</span>
-          </h2>
+        <section className="proof-strip" aria-label="Rizzbase proof points">
+          {proofPoints.map(([title, detail]) => (
+            <div key={title}>
+              {title}
+              <span>{detail}</span>
+            </div>
+          ))}
         </section>
 
-        <section className="feature-section" id="features">
+        <section className="feature-section" id="developer-answers">
           <div className="section-title">
-            <span>[ THE SAUCE ]</span>
+            <span>[ DEVELOPER ANSWERS ]</span>
             <h2>
-              ALL GAS.
+              The technical
               <br />
-              NO BOILERPLATE.
+              answers.
             </h2>
           </div>
-          <div className="feature-grid">
-            {[
-              [
-                "data",
-                "LOCAL FIRST",
-                "V1 uses one encrypted .rizz file; V2 preview uses encrypted pages in a local directory. No hosted database or network service.",
-                "yellow",
-              ],
-              [
-                "realtime",
-                "APPEND-ONLY EVENTS",
-                "Capture analytics, logs, and activity in an ordered local stream with project metadata attached.",
-                "pink",
-              ],
-              [
-                "rules",
-                "ENCRYPTED BY DEFAULT",
-                "AES-256-GCM protects your local Project. Keep your passphrase private and keep a backup.",
-                "cream",
-              ],
-            ].map(([icon, title, copy, tone]) => (
-              <article className={`feature-card ${tone}`} key={title}>
+          <div className="feature-grid answer-grid">
+            {developerAnswers.map(([icon, title, copy]) => (
+              <article className="feature-card" key={title}>
                 <div>
                   <span>
                     <Icon name={icon} />
@@ -166,14 +179,49 @@ export default function Landing({ theme, toggle, go }: PageProps) {
                 </div>
                 <h3>{title}</h3>
                 <p>{copy}</p>
-                <button onClick={() => go("dashboard")}>
-                  SEE THE RECEIPTS <Icon name="arrow" />
-                </button>
               </article>
             ))}
           </div>
         </section>
-        <BigBanner />
+
+        <section className="big-banner">
+          <div className="closing-copy">
+            <small>LOCAL FIRST ENCRYPTED DATABASE</small>
+            <h2>
+              Your project. Your device. <span>Your keys.</span>
+            </h2>
+            <p>
+              Start with the SDK, inspect a project in Studio, and read the
+              limits before you trust the database with real data.
+            </p>
+          </div>
+          <div className="closing-actions">
+            <a
+              className="btn primary"
+              href="https://www.npmjs.com/package/rizzbase"
+              target="_blank"
+              rel="noreferrer"
+            >
+              GET THE SDK <Icon name="arrow" />
+            </a>
+            <a
+              className="btn plain"
+              href={repositoryUrl}
+              target="_blank"
+              rel="noreferrer"
+            >
+              <Icon name="github" /> VIEW ON GITHUB
+            </a>
+            <a
+              className="btn dark"
+              href={microsoftStoreUrl}
+              target="_blank"
+              rel="noreferrer"
+            >
+              <Icon name="microsoft" /> GET STUDIO
+            </a>
+          </div>
+        </section>
       </main>
       <Footer go={go} />
     </>
