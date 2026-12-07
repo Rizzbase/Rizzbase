@@ -483,8 +483,20 @@ func loadCurrentIndexCatalog(
 		} else if buildErr != nil {
 			return nil, "", false, buildErr
 		}
-		if err := writeIndexCatalog(path, passphrase, rebuilt); err != nil {
-			return nil, "", false, err
+		// Persist the rebuilt sidecar only under the project lock. Cleanup
+		// under that lock removes orphaned sidecar temporary files, so an
+		// unlocked rebuild could lose its temporary file to a writer that
+		// starts while it is writing. When the lock is busy, serve the
+		// rebuilt catalog from memory and leave persistence to a later call.
+		release, lockErr := storage.AcquireProjectLock(path, 0)
+		if lockErr == nil {
+			writeErr := writeIndexCatalog(path, passphrase, rebuilt)
+			releaseErr := release()
+			if err := errors.Join(writeErr, releaseErr); err != nil {
+				return nil, "", false, err
+			}
+		} else if !errors.Is(lockErr, storage.ErrBusy) {
+			return nil, "", false, lockErr
 		}
 		current, err := storage.SnapshotFingerprint(path)
 		if err != nil {

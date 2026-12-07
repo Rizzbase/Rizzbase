@@ -23,7 +23,7 @@ func TestProjectIndexesPersistUpdateAndQuery(t *testing.T) {
 			}
 
 			page, err := QueryYapPage(path, passphrase, lobbyID, QueryOptions{
-				Where: []Filter{{Field: "meta.status", Operator: "==", Value: json.RawMessage(`"open"`)}},
+				Where:   []Filter{{Field: "meta.status", Operator: "==", Value: json.RawMessage(`"open"`)}},
 				OrderBy: &OrderBy{Field: "meta.rank", Direction: "asc"},
 			})
 			if err != nil || len(page.Yaps) != 3 ||
@@ -109,6 +109,64 @@ func TestIndexCatalogRebuildsAfterLegacyWriterAndRejectsCorruption(t *testing.T)
 	}
 	if err := CreateYap(path, passphrase, lobbyID, "new", map[string]any{"meta": map[string]any{"status": "open"}}); err == nil {
 		t.Fatal("write silently ignored a corrupt index sidecar")
+	}
+}
+
+// A stale sidecar rebuild on the read path must not write its temporary
+// file outside the project lock, where cleanup under the lock could remove
+// it mid write. While the lock is held it serves the rebuilt catalog from
+// memory and leaves the stale sidecar untouched.
+func TestIndexRebuildDoesNotWriteSidecarWhileProjectLocked(t *testing.T) {
+	path, passphrase, lobbyID := createIndexedTestProject(t, false)
+	if err := CreateProjectIndex(path, passphrase, "status", "meta.status"); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Modify(path, passphrase, func(data []byte) ([]byte, error) {
+		project, err := decodeProject(data)
+		if err != nil {
+			return nil, err
+		}
+		lobby := project.Lobbies[lobbyID]
+		lobby.Yaps["first"] = json.RawMessage(`{"meta":{"status":"legacy","rank":1}}`)
+		project.Lobbies[lobbyID] = lobby
+		return marshalProject(project)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := os.ReadFile(indexSidecarPath(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := storage.AcquireProjectLock(path, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := QueryYapPage(path, passphrase, lobbyID, QueryOptions{
+		Where: []Filter{{Field: "meta.status", Operator: "==", Value: json.RawMessage(`"legacy"`)}},
+	})
+	if err != nil || len(page.Yaps) != 1 || page.Yaps[0].ID != "first" {
+		t.Fatalf("query while locked = %+v, %v", page, err)
+	}
+	current, err := os.ReadFile(indexSidecarPath(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(current) != string(stale) {
+		t.Fatal("sidecar was rewritten while the project lock was held")
+	}
+	if err := release(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ListProjectIndexes(path, passphrase); err != nil {
+		t.Fatal(err)
+	}
+	fingerprint, err := storage.SnapshotFingerprint(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, found, err := readIndexCatalog(path, passphrase)
+	if err != nil || !found || catalog.Snapshot != fingerprint {
+		t.Fatalf("sidecar was not persisted after lock release: found=%v catalog=%+v err=%v", found, catalog, err)
 	}
 }
 
