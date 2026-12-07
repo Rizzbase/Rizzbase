@@ -84,6 +84,7 @@ func createPaged(
 	if err := os.Mkdir(markerPath, 0700); err != nil {
 		return fmt.Errorf("reserve paged project creation: %w", err)
 	}
+	crashPoint("paged-create-marker-created")
 	markerOwned := true
 	projectDirectoryCreated := false
 	committed := false
@@ -100,20 +101,26 @@ func createPaged(
 		}
 		result = errors.Join(result, cleanupErr)
 	}()
+	crashPoint("paged-create-marker-sync-before")
 	if err := syncParent(filepath.Dir(markerPath)); err != nil {
 		return fmt.Errorf("sync paged project creation reservation: %w", err)
 	}
+	crashPoint("paged-create-marker-sync-after")
 	if err := os.Mkdir(path, 0700); err != nil {
 		return fmt.Errorf("create paged project directory: %w", err)
 	}
 	projectDirectoryCreated = true
+	crashPoint("paged-create-project-directory-created")
+	crashPoint("paged-create-project-sync-before")
 	if err := syncParent(filepath.Dir(path)); err != nil {
 		return fmt.Errorf("sync paged project directory: %w", err)
 	}
+	crashPoint("paged-create-project-sync-after")
 	pagesPath := filepath.Join(path, pagedPagesDirectory)
 	if err := os.Mkdir(pagesPath, 0700); err != nil {
 		return fmt.Errorf("create paged project pages: %w", err)
 	}
+	crashPoint("paged-create-pages-directory-created")
 
 	manifest, err := newPagedManifest(len(plaintext))
 	if err != nil {
@@ -131,13 +138,17 @@ func createPaged(
 		return err
 	}
 	clear(manifest.Key)
+	crashPoint("paged-create-manifest-published-before-marker-remove")
 	if err := os.Remove(markerPath); err != nil {
 		return fmt.Errorf("remove paged project creation reservation: %w", err)
 	}
 	markerOwned = false
+	crashPoint("paged-create-marker-removed")
+	crashPoint("paged-create-final-sync-before")
 	if err := syncParent(filepath.Dir(markerPath)); err != nil {
 		return fmt.Errorf("sync paged project parent directory: %w", err)
 	}
+	crashPoint("paged-create-final-sync-after")
 	return nil
 }
 
@@ -420,10 +431,15 @@ func writePagedPages(path string, manifest *pagedManifest, plaintext []byte) err
 		if err != nil {
 			return fmt.Errorf("write page %d: %w", index, err)
 		}
+		if index < len(manifest.Pages)-1 {
+			crashPoint("paged-between-pages")
+		}
 	}
+	crashPoint("paged-pages-directory-sync-before")
 	if err := syncDirectory(filepath.Join(path, pagedPagesDirectory)); err != nil {
 		return fmt.Errorf("sync pages directory: %w", err)
 	}
+	crashPoint("paged-pages-directory-sync-after")
 	return nil
 }
 
@@ -438,28 +454,30 @@ func writePagedPageUsing(path string, data []byte, writeAndSync func(*os.File, [
 		return err
 	}
 	temporary := file.Name()
+	crashPoint("page-temp-created")
 	if err := writeAndSync(file, data); err != nil {
 		closeErr := file.Close()
 		removeErr := os.Remove(temporary)
 		return errors.Join(err, closeErr, removeErr)
 	}
+	crashPoint("page-synced-before-close")
 	if err := file.Close(); err != nil {
 		removeErr := os.Remove(temporary)
 		return errors.Join(err, removeErr)
 	}
+	crashPoint("page-closed-before-link")
 	linkErr := os.Link(temporary, path)
+	crashPoint("page-linked-before-temp-remove")
 	removeErr := os.Remove(temporary)
+	crashPoint("page-temp-removed")
 	return errors.Join(linkErr, removeErr)
 }
 
 func writeAndSyncPagedPage(file *os.File, data []byte) error {
-	written, err := file.Write(data)
-	if err != nil {
+	if err := writeInChunks(file, data, "page"); err != nil {
 		return err
 	}
-	if written != len(data) {
-		return io.ErrShortWrite
-	}
+	crashPoint("page-written-before-sync")
 	return file.Sync()
 }
 
@@ -489,7 +507,11 @@ func publishPagedManifestWithCommit(
 		clear(text)
 		return errors.New("paged project manifest exceeds the V1 file-size limit")
 	}
-	err = writeAtomicallyWithCallbacks(filepath.Join(path, pagedManifestName), text, replace, nil, onCommit)
+	stage := "paged-manifest"
+	if !replace {
+		stage = "paged-create-manifest"
+	}
+	err = writeAtomicallyWithCallbacksStage(filepath.Join(path, pagedManifestName), text, replace, nil, onCommit, stage)
 	clear(text)
 	return err
 }
@@ -565,7 +587,9 @@ func replacePagedWithCommitHookAndHooks(
 		guardErr := guard.Close()
 		return errors.Join(publishErr, guardErr)
 	}
+	crashPoint("paged-cleanup-before")
 	cleanupErr := cleanupPagedPages(path, next.Pages)
+	crashPoint("paged-guard-before-close")
 	guardErr := guard.Close()
 	return errors.Join(cleanupErr, guardErr)
 }
@@ -591,6 +615,7 @@ func cleanupPagedPages(path string, keepIDs []string) error {
 		return err
 	}
 	var result error
+	removed := 0
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
@@ -604,10 +629,17 @@ func cleanupPagedPages(path string, keepIDs []string) error {
 		}
 		if err := os.Remove(filepath.Join(path, pagedPagesDirectory, entry.Name())); err != nil {
 			result = errors.Join(result, fmt.Errorf("remove obsolete page %q: %w", entry.Name(), err))
+		} else {
+			removed++
+			if removed == 1 {
+				crashPoint("paged-cleanup-after-first-removal")
+			}
 		}
 	}
 	if result == nil {
+		crashPoint("paged-cleanup-directory-sync-before")
 		result = syncDirectory(filepath.Join(path, pagedPagesDirectory))
+		crashPoint("paged-cleanup-directory-sync-after")
 	}
 	return result
 }
