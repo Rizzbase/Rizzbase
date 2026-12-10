@@ -36,9 +36,9 @@ export async function openExampleProject(fileName, projectName, lobbyName) {
     await db.create(projectName);
   }
 
-  const existing = (await db.listLobbies()).find(lobby => lobby.name === lobbyName);
-  const lobby = existing ?? await db.createLobby(lobbyName);
-  return { db, lobby };
+  const existing = (await db.listCollections()).find(collection => collection.name === lobbyName);
+  const collection = existing ?? await db.createCollection(lobbyName);
+  return { db, lobby: collection, collection };
 }
 
 export function recordError(error) {

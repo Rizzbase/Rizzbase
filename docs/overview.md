@@ -81,6 +81,11 @@ field without a usable index falls back to scanning, with identical results. A s
 rebuilt automatically before it is used. See
 [Indexes](#/docs/cli) in the CLI reference for the operations and limits.
 
+For positioning against relational tools, read the
+[comparison with SQLite and SQLCipher](comparison.md). In short: SQL belongs
+to SQLite, encrypted SQL belongs to SQLCipher, and Rizzbase is for encrypted
+personal and offline JSON data.
+
 For installation, start with the [engine installation guide](#/docs/installation)
 and then choose a [Go](#/docs/go-sdk), [Node.js](#/docs/node-sdk), or
 [Python](#/docs/python-sdk) SDK. For the desktop application, see

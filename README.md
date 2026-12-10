@@ -39,6 +39,12 @@
   multi-request transactions are not available. A bounded atomic Lobby/Yap
   batch API is available.
 
+**Positioning:** if you need SQL, joins, or relational constraints, use
+SQLite. If you need SQL with transparent encryption, use SQLCipher. Choose
+Rizzbase for encrypted personal and offline JSON data in one local Project,
+with no account and no server. See the honest
+[comparison with SQLite and SQLCipher](docs/comparison.md).
+
 The Go engine and CLI, official TypeScript/Node.js, Python, and Go SDKs support
 V1 Projects and V2 paged-storage preview, including migration and streaming
 query paths. V2 open and mutations still materialize the complete Project;
@@ -204,9 +210,11 @@ Run `node quick-start.mjs`. The example opens an existing Project if present;
 
 ## Examples
 
-The repository includes interactive [Notes](examples/notes.mjs) and
-[Todo list](examples/todos.mjs) apps. They demonstrate persistent data,
-filtered/ordered queries, and updates. See [how to run the examples](examples/README.md).
+The repository includes interactive [Notes](examples/notes.mjs),
+[Todo list](examples/todos.mjs), [Journal](examples/journal.mjs), and
+[Expenses](examples/expenses.mjs) apps. They demonstrate persistent encrypted
+personal data, filtered/ordered queries, and updates. See
+[how to run the examples](examples/README.md).
 The example scripts import the SDK from this repository, so build the local
 SDK and engine before running them.
 

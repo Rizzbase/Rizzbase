@@ -5,6 +5,14 @@ encrypted Project files:
 
 - [`notes.mjs`](./notes.mjs): add notes, list them, or search for an exact title.
 - [`todos.mjs`](./todos.mjs): add, list, and complete todos.
+- [`journal.mjs`](./journal.mjs): encrypted personal journal entries.
+- [`expenses.mjs`](./expenses.mjs): offline expense tracker using integer
+  minor units for exact totals.
+
+The journal and expense apps use the neutral Collection and Document API.
+They are examples of the Rizzbase niche: private personal data that stays on
+the device, with no account and no server. They are not a password manager
+and do not replace a dedicated finance or health product.
 
 ## Run from this repository
 
@@ -34,6 +42,16 @@ export RIZZBASE_BINARY=/tmp/rizzbase-engine
 node examples/notes.mjs
 # or
 node examples/todos.mjs
+# or
+node examples/journal.mjs
+# or
+node examples/expenses.mjs
+```
+
+Run the example smoke tests after building the SDK and engine:
+
+```sh
+RIZZBASE_BINARY=/tmp/rizzbase-engine node examples/test-examples.mjs
 ```
 
 By default, encrypted `.rizz` files are stored in
