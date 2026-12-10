@@ -1,6 +1,7 @@
 # SDKs in other languages
 
-Install the engine separately; no SDK downloads it. The official Go, Node.js,
+Install the engine separately, or explicitly call the SDK install helper;
+no SDK downloads it automatically. The official Go, Node.js,
 and Python SDKs provide language-specific APIs and binary resolution, but all
 use the same protocol: one JSON request on stdin and one JSON response on
 stdout. The CLI reference is the behavioral specification.
@@ -10,7 +11,7 @@ stdout. The CLI reference is the behavioral specification.
 | Language | Status | Notes |
 | --- | --- | --- |
 | Node.js / TypeScript | Stable V1; V2 preview | `npm install rizzbase`, see Node.js SDK page |
-| Python | Stable V1; V2 preview | Install from `python/`; Python 3.10+; no auto-download |
+| Python | Stable V1; V2 preview | Install from `python/`; Python 3.10+; explicit install helper only |
 | Go | Official V1; V2 preview | Process SDK, `go get github.com/pazti/Rizz-Base/sdk/go`; see [Go SDK](../sdk/go/README.md) |
 
 The Python package is under [`python/`](../python/README.md). The Node.js,
@@ -55,7 +56,9 @@ pagination.
 The Go client is a process-based SDK under [`sdk/go/`](../sdk/go/README.md).
 Create a client with `rizzbase.New(path, passphrase, options...)`; methods use
 `context.Context` and return typed `*rizzbase.Error` values. It includes
-Project, Lobby, Yap, query/cursor, diagnostics, and JSON backup operations.
+Project, Collection/Lobby, Document/Yap, query/cursor, diagnostics, and JSON
+backup operations. Collection and Document are first class neutral aliases;
+Lobby and Yap keep working with identical behaviour.
 The Go integration tests use `RIZZBASE_BINARY` to test against the production
 engine.
 
@@ -71,17 +74,17 @@ db = Rizzbase("./my-project.rizz", get_passphrase_privately())
 # db.create("My project")   # first run only
 # db.open()                  # later runs
 
-lobby = db.create_lobby("general")
-db.create_yap(lobby["id"], "welcome", {"message": "hello"})
-welcome = db.get_yap(lobby["id"], "welcome")
-yaps = db.query(lobby["id"]).where("message", "==", "hello").order_by("score", "desc").limit(10).execute()
+collection = db.create_collection("general")
+db.create_document(collection["id"], "welcome", {"message": "hello"})
+welcome = db.get_document(collection["id"], "welcome")
+documents = db.query_collection(collection["id"]).where("message", "==", "hello").order_by("score", "desc").limit(10).execute()
 db.export("./backup.json")
 ```
 
 Python SDK behavior:
 
 - Constructor takes `(path, passphrase, binary_path=None, timeout_s=30, retry=None)`.
-- Binary resolution order: explicit `binary_path` → `RIZZBASE_BINARY` env → `PATH` → error with install instructions. No silent download.
+- Binary resolution order: explicit `binary_path` → `RIZZBASE_BINARY` env → `PATH` → error with install instructions. No silent download. `installEngine` (Node), `install_engine` (Python), and `InstallEngine` (Go) download only when called, verify the exact SHA256SUMS entry, and return the installed path without executing it or editing PATH.
 - Check `rizzbase --version` before the first request and reject unsupported engine or project-format versions with a typed compatibility error.
 - Shared offline behavior fixtures live in [`conformance/`](../conformance/README.md); add a runner for each SDK so implementations use the same expected results.
 - Errors raise `RizzbaseError` with stable `code` strings matching the CLI `errorCode` set.

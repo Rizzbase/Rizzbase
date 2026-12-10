@@ -10,7 +10,7 @@ Requires **Node.js 20+** and an installed Rizzbase engine. The SDK supports engi
 npm install rizzbase
 ```
 
-Install the engine yourself (see the [Install page](./installation.md)). The SDK never downloads, caches, or executes a remote binary. It checks a resolved engine's version and project format once per binary path before its first request.
+Install the engine yourself, or explicitly call `installEngine()` (see the [Install page](./installation.md)). The SDK never downloads, caches, or executes a remote binary automatically; the helper runs only when called, verifies the exact release checksum before installing, and returns the path without executing it. It checks a resolved engine's version and project format once per binary path before its first request.
 
 ## Quickstart
 
@@ -25,16 +25,16 @@ await db.create("My project");
 // Later runs, open instead:
 // const project = await db.open();
 
-const lobby = await db.createLobby("general");
-await db.createYap(lobby.id, "welcome", { message: "hello" });
+const collection = await db.createCollection("general");
+await db.createDocument(collection.id, "welcome", { message: "hello" });
 
-const welcome = await db.getYap<{ message: string }>(lobby.id, "welcome");
-const yaps = await db.query(lobby.id)
+const welcome = await db.getDocument<{ message: string }>(collection.id, "welcome");
+const documents = await db.queryCollection(collection.id)
   .where("message", "==", "hello")
   .limit(10)
   .exec();
 
-console.log(welcome.message, yaps.length);
+console.log(welcome.message, documents.length);
 ```
 
 `getPassphrasePrivately()` is your code — a prompt or secrets manager. Never hardcode, log, or commit it.
@@ -118,23 +118,30 @@ decrypted sensitive data; protect and remove it when no longer needed. See the
 
 For complete runnable apps, see the `examples/` folder in the repository (Notes and Todo).
 
-### Lobby
+### Collection and Lobby
 
-- `createLobby(name): Promise<Lobby>` — generated `id` plus `name`, `createdAt`, `yaps`.
-- `listLobbies(): Promise<Lobby[]>` — ID order.
-- `deleteLobby(lobbyId): Promise<void>` — deletes Yaps too.
-- `applyBatch(mutations): Promise<void>` — atomically apply 1–100 ordered Lobby/Yap mutations in one engine request and one project commit.
+Collection is the neutral name for a Lobby. Both are first class and identical:
+`createCollection`, `listCollections`, and `deleteCollection` beside
+`createLobby`, `listLobbies`, and `deleteLobby`. Types `Collection` and
+`Lobby` are aliases.
 
-### Yap
+- `createCollection(name): Promise<Collection>` — generated `id` plus `name`, `createdAt`, `yaps`.
+- `listCollections(): Promise<Collection[]>` — ID order.
+- `deleteCollection(collectionId): Promise<void>` — deletes Documents too.
+- `applyBatch(mutations): Promise<void>` — atomically apply 1–100 ordered Collection/Document mutations in one engine request and one project commit. Neutral `collection.*` and `document.*` batch operations map to the same engine operations as `lobby.*` and `yap.*`.
 
-- `createYap<T>(lobbyId, yapId, data): Promise<Yap<T>>`
-- `createYaps<T>(lobbyId, yaps): Promise<Yap<T>[]>` — create 1–1000 Yaps atomically with one engine process and one project write. IDs must be unique in the batch and absent from the Lobby; conflicts reject the whole batch.
-- `getYap<T>(lobbyId, yapId): Promise<T>` — returns `data` only.
-- `listYaps<T>(lobbyId): Promise<Yap<T>[]>` — Yap-ID order.
-- `updateYap<T>(lobbyId, yapId, data): Promise<Yap<T>>` — full replace.
-- `deleteYap(lobbyId, yapId): Promise<void>`
+### Document and Yap
 
-`Yap<T>` is `{ id, data }`. Pass plain JSON only — no cycles, no class instances, no symbol keys. Numbers must be finite.
+Document is the neutral name for a Yap, with `Document<T>` aliasing `Yap<T>`:
+
+- `createDocument<T>(collectionId, documentId, data): Promise<Document<T>>`
+- `createDocuments<T>(collectionId, documents): Promise<Document<T>[]>` — create 1–1000 Documents atomically with one engine process and one project write. IDs must be unique in the batch and absent from the Collection; conflicts reject the whole batch.
+- `getDocument<T>(collectionId, documentId): Promise<T>` — returns `data` only.
+- `listDocuments<T>(collectionId): Promise<Document<T>[]>` — Document ID order.
+- `updateDocument<T>(collectionId, documentId, data): Promise<Document<T>>` — full replace.
+- `deleteDocument(collectionId, documentId): Promise<void>`
+
+`Document<T>` is `{ id, data }`. Pass plain JSON only — no cycles, no class instances, no symbol keys. Numbers must be finite.
 
 `applyBatch` accepts 1–100 mutations (subject to the engine's 64 KiB request
 limit) using `lobby.create`, `lobby.update`, `lobby.delete`,
@@ -232,7 +239,7 @@ metadata, and owner age when the engine can provide them.
 ## Typing
 
 ```ts
-import type { Project, Lobby, Yap, Filter, OrderBy, OrderDirection, QueryOptions, JsonValue } from "rizzbase";
+import type { Project, Collection, Document, Lobby, Yap, Filter, OrderBy, OrderDirection, QueryOptions, JsonValue } from "rizzbase";
 ```
 
 `JsonValue` is the standard JSON union. Generics like `getYap<{ message: string }>` only affect TypeScript — the engine stores raw JSON.

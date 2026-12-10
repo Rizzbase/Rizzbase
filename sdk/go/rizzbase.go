@@ -240,7 +240,12 @@ type YapInput struct {
 }
 
 // BatchMutation is one ordered Lobby or Yap create, update, or delete.
-// Data is required (and may be nil/JSON null) for Yap create and update.
+// Operation accepts the canonical lobby.create, lobby.update, lobby.delete,
+// yap.create, yap.update, and yap.delete, plus the neutral collection.* and
+// document.* spellings of the same operations; neutral spellings are sent
+// to the engine in canonical form. LobbyID carries the Collection ID and
+// YapID the Document ID under either spelling. Data is required (and may be
+// nil/JSON null) for Yap create and update.
 type BatchMutation struct {
 	Operation string
 	LobbyID   string
@@ -249,9 +254,38 @@ type BatchMutation struct {
 	Data      any
 }
 
+// canonicalBatchOperation maps a neutral collection/document batch
+// operation to its canonical lobby/yap spelling. Canonical operations map
+// to themselves.
+func canonicalBatchOperation(operation string) (string, bool) {
+	switch operation {
+	case "lobby.create", "lobby.update", "lobby.delete",
+		"yap.create", "yap.update", "yap.delete":
+		return operation, true
+	case "collection.create":
+		return "lobby.create", true
+	case "collection.update":
+		return "lobby.update", true
+	case "collection.delete":
+		return "lobby.delete", true
+	case "document.create":
+		return "yap.create", true
+	case "document.update":
+		return "yap.update", true
+	case "document.delete":
+		return "yap.delete", true
+	default:
+		return "", false
+	}
+}
+
 func (mutation BatchMutation) MarshalJSON() ([]byte, error) {
-	fields := map[string]any{"operation": mutation.Operation}
-	switch mutation.Operation {
+	operation, ok := canonicalBatchOperation(mutation.Operation)
+	if !ok {
+		return nil, fmt.Errorf("unsupported batch mutation operation")
+	}
+	fields := map[string]any{"operation": operation}
+	switch operation {
 	case "lobby.create", "lobby.update":
 		fields["lobbyId"] = mutation.LobbyID
 		fields["name"] = mutation.Name
@@ -826,7 +860,11 @@ func validateBatchMutation(mutation BatchMutation) error {
 	if !validID(mutation.LobbyID) {
 		return invalid("Lobby IDs must be between 1 and 128 bytes.")
 	}
-	switch mutation.Operation {
+	operation, ok := canonicalBatchOperation(mutation.Operation)
+	if !ok {
+		return invalid("Unsupported batch mutation operation.")
+	}
+	switch operation {
 	case "lobby.create", "lobby.update":
 		if mutation.YapID != "" || mutation.Data != nil {
 			return invalid(mutation.Operation + " accepts only lobbyId and name.")
@@ -836,7 +874,7 @@ func validateBatchMutation(mutation BatchMutation) error {
 		}
 	case "lobby.delete":
 		if mutation.YapID != "" || mutation.Name != "" || mutation.Data != nil {
-			return invalid("lobby.delete accepts only lobbyId.")
+			return invalid(mutation.Operation + " accepts only lobbyId.")
 		}
 	case "yap.create", "yap.update":
 		if mutation.Name != "" {
@@ -850,7 +888,7 @@ func validateBatchMutation(mutation BatchMutation) error {
 		}
 	case "yap.delete":
 		if mutation.Name != "" || mutation.Data != nil {
-			return invalid("yap.delete accepts only lobbyId and yapId.")
+			return invalid(mutation.Operation + " accepts only lobbyId and yapId.")
 		}
 		if !validID(mutation.YapID) {
 			return invalid("Yap IDs must be between 1 and 128 bytes.")

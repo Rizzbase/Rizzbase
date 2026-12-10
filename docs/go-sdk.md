@@ -32,3 +32,12 @@ page, err := db.QueryEvents(ctx, rizzbase.EventQueryOptions{
 
 Projects created by the engine also include a generated `projectId`. Older V1
 projects without that optional metadata remain readable.
+
+## Neutral aliases and install helper
+
+Collection and Document are first class neutral names beside Lobby and Yap:
+`CreateCollection`, `CreateDocument`, `QueryDocuments`, and
+`QueryCollection` behave identically to their Lobby and Yap counterparts.
+`InstallEngine` downloads the engine only when explicitly called, verifies
+the exact SHA256SUMS entry before atomic installation, and returns the path
+without executing it or editing PATH.
