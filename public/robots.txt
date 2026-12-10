@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://rizzbase.tech/sitemap.xml
+Sitemap: https://www.rizzbase.tech/sitemap.xml
