@@ -18,7 +18,7 @@ class _FakeCloud:
     in cloud/API.md: key auth, version guarded uploads, one time keys."""
 
     def __init__(self):
-        self.keys = {"key-seed": {"user": "user-1", "hash": SEED_KEY, "revoked": False}}
+        self.keys = {"key-seed": {"user": "user-1", "hash": SEED_KEY, "revoked": False, "name": "Seed"}}
         self.projects = {}
         self.files = {}
         self.counter = 0
@@ -81,6 +81,21 @@ def _make_handler(cloud):
                     return
                 mine = [p for p in cloud.projects.values() if p["user"] == user]
                 return self._send(200, {"projects": [self._project_json(p) for p in mine]})
+            if self.path == "/keys":
+                user = self._auth()
+                if user is None:
+                    return
+                keys = [
+                    {"id": key_id, "name": record["name"], "createdAt": "2026-12-02 00:00:00", "lastUsedAt": None, "revokedAt": "2026-12-02 01:00:00" if record["revoked"] else None}
+                    for key_id, record in cloud.keys.items() if record["user"] == user
+                ]
+                return self._send(200, {"keys": keys})
+            if self.path == "/usage":
+                user = self._auth()
+                if user is None:
+                    return
+                mine = [p for p in cloud.projects.values() if p["user"] == user]
+                return self._send(200, {"projectCount": len(mine), "projectLimit": 3, "storageBytes": sum(len(cloud.files.get(p["id"], b"")) for p in mine), "storageLimitBytes": 100 * 1024 * 1024})
             parts = self.path.strip("/").split("/")
             if len(parts) == 3 and parts[0] == "projects" and parts[2] == "file":
                 user = self._auth()
@@ -109,7 +124,7 @@ def _make_handler(cloud):
             if self.path == "/keys":
                 plain = "rzb_" + cloud.next_id("plain")
                 key_id = cloud.next_id("key")
-                cloud.keys[key_id] = {"user": user, "hash": plain, "revoked": False}
+                cloud.keys[key_id] = {"user": user, "hash": plain, "revoked": False, "name": body.get("name", "Untitled key")}
                 return self._send(201, {"key": {"id": key_id, "name": body.get("name", "Untitled key"), "apiKey": plain, "createdAt": "2026-12-02 00:00:00"}})
             return self._error(404, "NOT_FOUND", "No route matches that path.")
 
@@ -238,6 +253,42 @@ class CloudClientTests(unittest.TestCase):
         with self.assertRaises(RizzbaseError) as caught:
             other.list_projects()
         self.assertEqual(caught.exception.code, ErrorCode.INVALID_API_KEY)
+
+    def test_key_listing_usage_and_sync(self):
+        project = self.client.create_project("Sync Notes")
+        def first_work(state):
+            self.assertFalse(state["pulled"])
+            self.assertEqual(state["version"], 1)
+            self.local.write_bytes(b"sync-one")
+        first = self.client.sync(project.id, self.local, first_work)
+        self.assertEqual((first.starting_version, first.pulled, first.version), (1, False, 2))
+        def second_work(state):
+            self.assertTrue(state["pulled"])
+            self.assertEqual(self.local.read_bytes(), b"sync-one")
+            self.local.write_bytes(b"sync-two")
+        self.assertEqual(self.client.sync(project.id, self.local, second_work).version, 3)
+        keys = self.client.list_keys()
+        self.assertTrue(any(key.name == "Seed" and key.api_key is None for key in keys))
+        usage = self.client.usage()
+        self.assertEqual(usage.project_count, 1)
+        self.assertEqual(usage.project_limit, 3)
+        self.assertEqual(usage.storage_bytes, len(b"sync-two"))
+
+    def test_sync_conflict_saves_local_copy_and_pulls_fresh(self):
+        project = self.client.create_project("Conflict Notes")
+        self.local.write_bytes(b"base")
+        self.client.push(project.id, self.local, expected_version=1)
+        other = pathlib.Path(self.directory.name) / "other.rizz"
+        def work(state):
+            self.local.write_bytes(b"my-change")
+            other.write_bytes(b"fresh-change")
+            self.client.push(project.id, other, expected_version=2)
+        with self.assertRaises(RizzbaseError) as caught:
+            self.client.sync(project.id, self.local, work)
+        self.assertEqual(caught.exception.code, ErrorCode.VERSION_CONFLICT)
+        self.assertEqual(caught.exception.context["fresh_version"], 3)
+        self.assertEqual(pathlib.Path(caught.exception.context["conflict_path"]).read_bytes(), b"my-change")
+        self.assertEqual(self.local.read_bytes(), b"fresh-change")
 
 
 if __name__ == "__main__":

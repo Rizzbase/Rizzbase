@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { RizzbaseError } from "./errors.js";
 import type { ErrorCode } from "./errors.js";
-import type { CloudKey, CloudProject, RizzbaseCloudOptions } from "./types.js";
+import type { CloudKey, CloudProject, CloudSyncResult, CloudSyncWork, CloudUsage, RizzbaseCloudOptions } from "./types.js";
 
 const DEFAULT_CLOUD_URL = "https://api.rizzbase.tech";
 // Cloudflare refuses unsigned script signatures at the edge, so the SDK
@@ -180,6 +180,71 @@ export class RizzbaseCloud {
       headers: { "X-Expected-Version": String(expectedVersion) },
     });
     return payload.project.version;
+  }
+
+  /**
+   * Pull, run local work, then push with the pulled version. If another
+   * writer wins during the work, the changed local file is copied aside,
+   * the fresh cloud copy is pulled back to localPath, and VERSION_CONFLICT
+   * is thrown with conflictPath and freshVersion in error.context. Nothing
+   * is overwritten on the server. Reapply the saved changes to the fresh
+   * copy, then sync again.
+   */
+  async sync(
+    projectId: string,
+    localPath: string,
+    work: (state: CloudSyncWork) => Promise<void> | void,
+  ): Promise<CloudSyncResult> {
+    if (typeof projectId !== "string" || !projectId.trim()) invalid("projectId must be a non empty string.");
+    if (typeof localPath !== "string" || !localPath.trim()) invalid("localPath must be a non empty string.");
+    if (typeof work !== "function") invalid("work must be a function.");
+    const project = (await this.listProjects()).find((item) => item.id === projectId);
+    if (!project) throw new RizzbaseError("That project does not exist.", "NOT_FOUND");
+    const target = resolve(localPath);
+    let startingVersion = project.version;
+    let pulled = false;
+    try {
+      startingVersion = await this.pull(projectId, target);
+      pulled = true;
+    } catch (error) {
+      if (!(error instanceof RizzbaseError) || error.code !== "NOT_FOUND" || project.sizeBytes !== 0) throw error;
+    }
+    await work({ path: target, version: startingVersion, pulled });
+    try {
+      const version = await this.push(projectId, target, startingVersion);
+      return { startingVersion, pulled, version };
+    } catch (error) {
+      if (!(error instanceof RizzbaseError) || error.code !== "VERSION_CONFLICT") throw error;
+      const conflictPath = `${target}.conflict-${Date.now()}-${randomBytes(4).toString("hex")}`;
+      await copyFile(target, conflictPath);
+      let freshVersion: number | undefined;
+      try {
+        freshVersion = await this.pull(projectId, target);
+      } catch {
+        // Keep the conflict as the reported failure. The saved copy is safe.
+      }
+      throw new RizzbaseError(
+        "The project changed while you worked. Your copy was saved aside and the fresh copy was pulled. Reapply your changes, then sync again.",
+        "VERSION_CONFLICT",
+        { cause: error },
+        { conflictPath, freshVersion, localPath: target, startingVersion },
+      );
+    }
+  }
+
+  async listKeys(): Promise<CloudKey[]> {
+    const payload = await this.#json<{ keys: Array<{ id: string; name: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null }> }>("GET", "/keys");
+    return payload.keys.map((key) => ({
+      id: key.id,
+      name: key.name,
+      createdAt: key.createdAt,
+      lastUsedAt: key.lastUsedAt,
+      revokedAt: key.revokedAt,
+    }));
+  }
+
+  async usage(): Promise<CloudUsage> {
+    return this.#json<CloudUsage>("GET", "/usage");
   }
 
   async createKey(name?: string): Promise<CloudKey> {

@@ -10,6 +10,11 @@ Requests and responses speak JSON, with one exception: the two file routes move 
 
 Every route except the health check and the two account routes (sign up and log in) needs an API key. The caller sends the key in the `X-Api-Key` header. The Worker hashes the key with SHA 256 and looks the hash up in D1. The plain key is never stored. A key that is missing, unknown, or revoked gets a 401 response.
 
+Keys are account keys, not project scoped keys. One key can reach every
+project on the account, so app servers must hold keys in server secrets and
+never ship them to browsers or mobile clients. For Supabase Auth apps, use
+the server side bridge in `docs/supabase-auth-bridge.md`.
+
 Accounts sign up and log in with an email and a password. The Worker keeps no sessions: sign up and log in each answer with a fresh API key, and every later call uses that key. Passwords are hashed with PBKDF2 (HMAC SHA 256, 100,000 iterations, the production Workers WebCrypto ceiling, 16 byte salt, 32 byte output) through WebCrypto and stored as one self describing string, `pbkdf2-sha256$<iterations>$<salt hex>$<hash hex>`, in the `users.password_hash` column. Passwords must be 10 to 128 characters; length is the only rule.
 
 ## CORS

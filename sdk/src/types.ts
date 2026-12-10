@@ -145,9 +145,28 @@ export interface CloudKey {
   id: string;
   name: string;
   createdAt: string;
+  lastUsedAt?: string | null;
+  revokedAt?: string | null;
   /** The plain key. Present only on the object createKey returns, in the
-   * moment it is created, and never again. */
+   * moment it is created, and never again. Keys are account keys, not
+   * project scoped keys, so keep them on a server. */
   apiKey?: string;
+}
+export interface CloudUsage {
+  projectCount: number;
+  projectLimit: number;
+  storageBytes: number;
+  storageLimitBytes: number;
+}
+export interface CloudSyncWork {
+  path: string;
+  version: number;
+  pulled: boolean;
+}
+export interface CloudSyncResult {
+  startingVersion: number;
+  pulled: boolean;
+  version: number;
 }
 export interface RizzbaseCloudOptions {
   /** API key for the cloud account. Takes precedence over RIZZBASE_CLOUD_API_KEY. */

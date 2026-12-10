@@ -105,3 +105,7 @@ Python SDK behavior:
 5. Validate JSON values client-side (plain data, finite numbers) so engine errors stay rare.
 
 Any language that can spawn a process and speak JSON can be a first-class SDK.
+
+## Mini Cloud and Supabase Auth
+
+All three SDKs expose key listing, usage, and a sync helper that pulls, runs local work, and pushes with the pulled version. On conflict the helper saves the changed local copy aside, pulls the fresh copy, and reports the saved path. Cloud keys are account keys, not project scoped keys, so keep them server side. See [Supabase Auth bridge](./supabase-auth-bridge.md).

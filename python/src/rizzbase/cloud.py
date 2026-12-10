@@ -17,6 +17,8 @@ writer started from, so a stale copy can never overwrite fresh work.
 import json
 import os
 import pathlib
+import shutil
+import time
 import tempfile
 import urllib.error
 import urllib.request
@@ -84,14 +86,44 @@ class CloudKey:
     """One API key record. The plain key exists only on the object returned
     by create_key, in the moment it is created, and never again."""
 
-    def __init__(self, id, name, created_at, api_key=None):
+    def __init__(self, id, name, created_at, api_key=None, last_used_at=None, revoked_at=None):
         self.id = id
         self.name = name
         self.created_at = created_at
         self.api_key = api_key
+        self.last_used_at = last_used_at
+        self.revoked_at = revoked_at
 
     def __repr__(self):
         return f"CloudKey(id={self.id!r}, name={self.name!r})"
+
+
+class CloudUsage:
+    """Account usage against the current allowance."""
+
+    def __init__(self, project_count, project_limit, storage_bytes, storage_limit_bytes):
+        self.project_count = project_count
+        self.project_limit = project_limit
+        self.storage_bytes = storage_bytes
+        self.storage_limit_bytes = storage_limit_bytes
+
+    @classmethod
+    def from_api(cls, payload):
+        return cls(
+            project_count=payload["projectCount"],
+            project_limit=payload["projectLimit"],
+            storage_bytes=payload["storageBytes"],
+            storage_limit_bytes=payload["storageLimitBytes"],
+        )
+
+
+class CloudSyncResult:
+    """Versions involved in one completed sync."""
+
+    def __init__(self, starting_version, pulled, version):
+        self.starting_version = starting_version
+        self.pulled = pulled
+        self.version = version
 
 
 class RizzbaseCloud:
@@ -222,6 +254,73 @@ class RizzbaseCloud:
             headers={"X-Expected-Version": str(expected_version)},
         )
         return int(payload["project"]["version"])
+
+    def sync(self, project_id, local_path, work):
+        """Pull, run local work, then push with the pulled version.
+
+        work receives a dict with path, version and pulled. If another
+        writer wins during the work, the changed local file is copied
+        aside, the fresh cloud copy is pulled back to local_path, and
+        VERSION_CONFLICT is raised with conflict_path and fresh_version
+        in error.context. Nothing is overwritten on the server.
+        """
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise RizzbaseError("project_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
+        if not callable(work):
+            raise RizzbaseError("work must be callable.", ErrorCode.INVALID_ARGUMENT)
+        project = next((item for item in self.list_projects() if item.id == project_id), None)
+        if project is None:
+            raise RizzbaseError("That project does not exist.", ErrorCode.NOT_FOUND)
+        target = pathlib.Path(local_path).expanduser()
+        starting_version = project.version
+        pulled = False
+        try:
+            starting_version = self.pull(project_id, target)
+            pulled = True
+        except RizzbaseError as error:
+            if error.code != ErrorCode.NOT_FOUND or project.size_bytes != 0:
+                raise
+        work({"path": str(target), "version": starting_version, "pulled": pulled})
+        try:
+            version = self.push(project_id, target, expected_version=starting_version)
+            return CloudSyncResult(starting_version, pulled, version)
+        except RizzbaseError as error:
+            if error.code != ErrorCode.VERSION_CONFLICT:
+                raise
+            conflict_path = target.with_name(f"{target.name}.conflict-{int(time.time() * 1000)}")
+            shutil.copyfile(target, conflict_path)
+            fresh_version = None
+            try:
+                fresh_version = self.pull(project_id, target)
+            except RizzbaseError:
+                pass
+            raise RizzbaseError(
+                "The project changed while you worked. Your copy was saved aside and the fresh copy was pulled. Reapply your changes, then sync again.",
+                ErrorCode.VERSION_CONFLICT,
+                context={
+                    "conflict_path": str(conflict_path),
+                    "fresh_version": fresh_version,
+                    "local_path": str(target),
+                    "starting_version": starting_version,
+                },
+            ) from error
+
+    def list_keys(self):
+        payload, _ = self._request("GET", "/keys")
+        return [
+            CloudKey(
+                id=key["id"],
+                name=key["name"],
+                created_at=key.get("createdAt"),
+                last_used_at=key.get("lastUsedAt"),
+                revoked_at=key.get("revokedAt"),
+            )
+            for key in payload["keys"]
+        ]
+
+    def usage(self):
+        payload, _ = self._request("GET", "/usage")
+        return CloudUsage.from_api(payload)
 
     # -- keys ----------------------------------------------------------------
 
