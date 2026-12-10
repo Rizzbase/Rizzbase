@@ -41,7 +41,7 @@ func queryPagedYapPage(
 	options QueryOptions,
 	filterValues []any,
 	cursor queryCursor,
-	lookup *scalarIndexLookup,
+	plan *indexCandidatePlan,
 ) (result QueryPage, resultErr error) {
 	reader, err := storage.OpenPagedReader(path, passphrase)
 	if err != nil {
@@ -59,116 +59,166 @@ func queryPagedYapPage(
 			capacity = *options.Limit + 1
 		}
 	}
-	candidates := candidateHeap{orderBy: options.OrderBy}
-	heap.Init(&candidates)
-	queryPaths, queryValues := makeQueryPathTree(options, lookup)
+	queryPaths, queryValues := makeQueryPathTree(options)
 
-	var cursorCandidate *queryCandidate
-	if options.Cursor != "" {
+	// run executes the query once. With a plan, non-candidate documents are
+	// skipped without evaluation, but the paged scan still streams and
+	// structurally validates the whole project. Any contradiction between
+	// the index and the documents returns errIndexCandidateMismatch and the
+	// caller reruns the same query as a full scan.
+	run := func(plan *indexCandidatePlan) (QueryPage, error) {
+		candidates := candidateHeap{orderBy: options.OrderBy}
+		heap.Init(&candidates)
+		clearCandidates := func() {
+			for i := range candidates.items {
+				clear(candidates.items[i].yap.Data)
+			}
+		}
+
+		var cursorCandidate *queryCandidate
+		if options.Cursor != "" {
+			_, foundLobby, conflicted, err := scanPagedProject(reader, lobbyID, func(yap Yap) error {
+				if yap.ID != cursor.ID {
+					return nil
+				}
+				candidate, matched, err := makeQueryCandidate(yap, options, filterValues, queryPaths, queryValues, plan)
+				if err != nil {
+					return err
+				}
+				if matched && !plan.allows(yap.ID) {
+					clear(candidate.yap.Data)
+					return errIndexCandidateMismatch
+				}
+				if matched {
+					plan.markSeen(yap.ID)
+					cursorCandidate = &candidate
+				} else {
+					clear(candidate.yap.Data)
+				}
+				return nil
+			})
+			if err != nil {
+				return QueryPage{}, err
+			}
+			if conflicted {
+				return QueryPage{}, ErrProjectSyncConflict
+			}
+			if !foundLobby {
+				return QueryPage{}, ErrLobbyNotFound
+			}
+			if cursorCandidate == nil {
+				return QueryPage{}, ErrInvalidCursor
+			}
+			if options.Limit != nil && *options.Limit == 0 {
+				clear(cursorCandidate.yap.Data)
+				return QueryPage{Yaps: []Yap{}}, nil
+			}
+			if err := reader.Reset(); err != nil {
+				clear(cursorCandidate.yap.Data)
+				return QueryPage{}, err
+			}
+		}
+
+		if capacity == 0 {
+			_, foundLobby, conflicted, err := scanPagedProject(reader, lobbyID, nil)
+			if err != nil {
+				return QueryPage{}, err
+			}
+			if conflicted {
+				return QueryPage{}, ErrProjectSyncConflict
+			}
+			if !foundLobby {
+				return QueryPage{}, ErrLobbyNotFound
+			}
+			return QueryPage{Yaps: []Yap{}}, nil
+		}
+
 		_, foundLobby, conflicted, err := scanPagedProject(reader, lobbyID, func(yap Yap) error {
-			candidate, matched, err := makeQueryCandidate(yap, options, filterValues, queryPaths, queryValues, lobbyID, lookup)
+			if !plan.allows(yap.ID) {
+				return nil
+			}
+			plan.markSeen(yap.ID)
+			candidate, matched, err := makeQueryCandidate(yap, options, filterValues, queryPaths, queryValues, plan)
 			if err != nil {
 				return err
 			}
-			if matched && yap.ID == cursor.ID {
-				cursorCandidate = &candidate
+			if !matched {
+				clear(candidate.yap.Data)
+				return nil
+			}
+			if cursorCandidate != nil && !candidateComesAfter(*cursorCandidate, candidate, options.OrderBy) {
+				clear(candidate.yap.Data)
+				return nil
+			}
+			if capacity < 0 || candidates.Len() < capacity {
+				heap.Push(&candidates, candidate)
+				return nil
+			}
+			if candidateComesBefore(candidate, candidates.items[0], options.OrderBy) {
+				discarded := heap.Pop(&candidates).(queryCandidate)
+				clear(discarded.yap.Data)
+				heap.Push(&candidates, candidate)
 			} else {
 				clear(candidate.yap.Data)
 			}
 			return nil
 		})
+		if cursorCandidate != nil {
+			clear(cursorCandidate.yap.Data)
+		}
 		if err != nil {
+			clearCandidates()
 			return QueryPage{}, err
 		}
 		if conflicted {
+			clearCandidates()
 			return QueryPage{}, ErrProjectSyncConflict
 		}
 		if !foundLobby {
+			clearCandidates()
 			return QueryPage{}, ErrLobbyNotFound
 		}
-		if cursorCandidate == nil {
-			return QueryPage{}, ErrInvalidCursor
+		if !plan.complete() {
+			// A candidate ID never appeared in the Lobby, so the index
+			// does not describe this snapshot.
+			clearCandidates()
+			return QueryPage{}, errIndexCandidateMismatch
 		}
-		if options.Limit != nil && *options.Limit == 0 {
-			return QueryPage{Yaps: []Yap{}}, nil
-		}
-		if err := reader.Reset(); err != nil {
-			return QueryPage{}, err
-		}
-	}
 
-	if capacity == 0 {
-		_, foundLobby, conflicted, err := scanPagedProject(reader, lobbyID, nil)
-		if err != nil {
-			return QueryPage{}, err
+		sort.Slice(candidates.items, func(i, j int) bool {
+			return candidateComesBefore(candidates.items[i], candidates.items[j], options.OrderBy)
+		})
+		yaps := make([]Yap, len(candidates.items))
+		for i, candidate := range candidates.items {
+			yaps[i] = candidate.yap
 		}
-		if conflicted {
-			return QueryPage{}, ErrProjectSyncConflict
-		}
-		if !foundLobby {
-			return QueryPage{}, ErrLobbyNotFound
-		}
-		return QueryPage{Yaps: []Yap{}}, nil
-	}
-
-	var after *queryCandidate
-	if cursorCandidate != nil {
-		after = cursorCandidate
-	}
-	_, foundLobby, conflicted, err := scanPagedProject(reader, lobbyID, func(yap Yap) error {
-		candidate, matched, err := makeQueryCandidate(yap, options, filterValues, queryPaths, queryValues, lobbyID, lookup)
-		if err != nil {
-			return err
-		}
-		if !matched {
-			clear(candidate.yap.Data)
-			return nil
-		}
-		if after != nil && !candidateComesAfter(*after, candidate, options.OrderBy) {
-			clear(candidate.yap.Data)
-			return nil
-		}
-		if capacity < 0 || candidates.Len() < capacity {
-			heap.Push(&candidates, candidate)
-			return nil
-		}
-		if candidateComesBefore(candidate, candidates.items[0], options.OrderBy) {
-			discarded := heap.Pop(&candidates).(queryCandidate)
-			clear(discarded.yap.Data)
-			heap.Push(&candidates, candidate)
-		} else {
-			clear(candidate.yap.Data)
-		}
-		return nil
-	})
-	if err != nil {
-		return QueryPage{}, err
-	}
-	if conflicted {
-		return QueryPage{}, ErrProjectSyncConflict
-	}
-	if !foundLobby {
-		return QueryPage{}, ErrLobbyNotFound
-	}
-
-	sort.Slice(candidates.items, func(i, j int) bool {
-		return candidateComesBefore(candidates.items[i], candidates.items[j], options.OrderBy)
-	})
-	yaps := make([]Yap, len(candidates.items))
-	for i, candidate := range candidates.items {
-		yaps[i] = candidate.yap
-	}
-	page := QueryPage{Yaps: yaps}
-	if options.Limit != nil && len(yaps) > *options.Limit {
-		page.Yaps = yaps[:*options.Limit]
-		if *options.Limit > 0 {
-			page.NextCursor, err = encodeCursor(page.Yaps[len(page.Yaps)-1].ID, path, lobbyID, options)
-			if err != nil {
-				return QueryPage{}, err
+		page := QueryPage{Yaps: yaps}
+		if options.Limit != nil && len(yaps) > *options.Limit {
+			page.Yaps = yaps[:*options.Limit]
+			// The extra candidate only proves a next page exists; its
+			// copy is not returned.
+			for _, extra := range yaps[*options.Limit:] {
+				clear(extra.Data)
+			}
+			if *options.Limit > 0 {
+				page.NextCursor, err = encodeCursor(page.Yaps[len(page.Yaps)-1].ID, path, lobbyID, options)
+				if err != nil {
+					clearCandidates()
+					return QueryPage{}, err
+				}
 			}
 		}
+		return page, nil
 	}
-	return page, nil
+
+	page, err := run(plan)
+	if errors.Is(err, errIndexCandidateMismatch) {
+		if resetErr := reader.Reset(); resetErr != nil {
+			return QueryPage{}, resetErr
+		}
+		page, err = run(nil)
+	}
+	return page, err
 }
 
 func makeQueryCandidate(
@@ -177,8 +227,7 @@ func makeQueryCandidate(
 	filterValues []any,
 	queryPaths *queryPathNode,
 	queryValues []queryFieldValue,
-	lobbyID string,
-	lookup *scalarIndexLookup,
+	plan *indexCandidatePlan,
 ) (queryCandidate, bool, error) {
 	candidate := queryCandidate{yap: Yap{ID: yap.ID}}
 	if len(options.Where) == 0 && options.OrderBy == nil {
@@ -191,11 +240,14 @@ func makeQueryCandidate(
 	if err := extractQueryPaths(yap.Data, queryPaths, queryValues); err != nil {
 		return queryCandidate{}, false, err
 	}
+	if plan != nil && plan.allows(yap.ID) {
+		value := queryValues[plan.filterIndex]
+		if !plan.verify(yap.ID, value.value, value.present) {
+			return queryCandidate{}, false, errIndexCandidateMismatch
+		}
+	}
 	for i, filter := range options.Where {
 		value := queryValues[i]
-		if indexed, present, ok := lookup.get(filter.Field, lobbyID, yap.ID); ok {
-			value = queryFieldValue{value: indexed, present: present}
-		}
 		if !value.present || !compare(value.value, filter.Operator, filterValues[i]) {
 			return queryCandidate{}, false, nil
 		}
@@ -203,9 +255,6 @@ func makeQueryCandidate(
 	candidate.yap.Data = append(json.RawMessage(nil), yap.Data...)
 	if options.OrderBy != nil {
 		value := queryValues[len(options.Where)]
-		if indexed, present, ok := lookup.get(options.OrderBy.Field, lobbyID, yap.ID); ok {
-			value = queryFieldValue{value: indexed, present: present}
-		}
 		class, comparable := orderValue(value.value, value.present)
 		candidate.order = orderedValue{class: class, value: comparable}
 		if number, ok := comparable.(json.Number); ok {
@@ -215,18 +264,14 @@ func makeQueryCandidate(
 	return candidate, true, nil
 }
 
-func makeQueryPathTree(options QueryOptions, lookup *scalarIndexLookup) (*queryPathNode, []queryFieldValue) {
+func makeQueryPathTree(options QueryOptions) (*queryPathNode, []queryFieldValue) {
 	root := &queryPathNode{children: make(map[string]*queryPathNode)}
 	count := len(options.Where)
 	for index, filter := range options.Where {
-		if !lookup.has(filter.Field) {
-			insertQueryPath(root, strings.Split(filter.Field, "."), index)
-		}
+		insertQueryPath(root, strings.Split(filter.Field, "."), index)
 	}
 	if options.OrderBy != nil {
-		if !lookup.has(options.OrderBy.Field) {
-			insertQueryPath(root, strings.Split(options.OrderBy.Field, "."), count)
-		}
+		insertQueryPath(root, strings.Split(options.OrderBy.Field, "."), count)
 		count++
 	}
 	return root, make([]queryFieldValue, count)
@@ -450,6 +495,14 @@ func (h *candidateHeap) Pop() any {
 func scanPagedProject(reader io.Reader, lobbyID string, visit func(Yap) error) (
 	hasLobby, foundLobby, conflicted bool, resultErr error,
 ) {
+	return scanPagedProjectFiltered(reader, lobbyID, visit, nil)
+}
+
+// scanPagedProjectFiltered additionally skips decoding Yap documents the
+// keep predicate rejects, so an indexed query only copies candidates.
+func scanPagedProjectFiltered(reader io.Reader, lobbyID string, visit func(Yap) error, keep func(string) bool) (
+	hasLobby, foundLobby, conflicted bool, resultErr error,
+) {
 	decoder := json.NewDecoder(reader)
 	decoder.UseNumber()
 	decoder.DisallowUnknownFields()
@@ -484,7 +537,7 @@ func scanPagedProject(reader io.Reader, lobbyID string, visit func(Yap) error) (
 		case "createdAt":
 			err = decoder.Decode(&createdAt)
 		case "lobbies":
-			hasLobby, foundLobby, err = scanPagedLobbies(decoder, lobbyID, visit)
+			hasLobby, foundLobby, err = scanPagedLobbies(decoder, lobbyID, visit, keep)
 		case "events":
 			err = scanPagedEvents(decoder)
 		case "sync":
@@ -512,7 +565,7 @@ func scanPagedProject(reader io.Reader, lobbyID string, visit func(Yap) error) (
 	return hasLobby, foundLobby, conflicted, nil
 }
 
-func scanPagedLobbies(decoder *json.Decoder, lobbyID string, visit func(Yap) error) (bool, bool, error) {
+func scanPagedLobbies(decoder *json.Decoder, lobbyID string, visit func(Yap) error, keep func(string) bool) (bool, bool, error) {
 	token, err := decoder.Token()
 	if err != nil {
 		return false, false, err
@@ -544,7 +597,7 @@ func scanPagedLobbies(decoder *json.Decoder, lobbyID string, visit func(Yap) err
 				return false, false, errors.New("invalid lobby ID")
 			}
 			hasLobby = true
-			if err := scanPagedLobby(decoder, id, visit); err != nil {
+			if err := scanPagedLobby(decoder, id, visit, keep); err != nil {
 				return false, false, err
 			}
 			found = true
@@ -589,7 +642,7 @@ func scanPagedEvents(decoder *json.Decoder) error {
 	return nil
 }
 
-func scanPagedLobby(decoder *json.Decoder, lobbyID string, visit func(Yap) error) error {
+func scanPagedLobby(decoder *json.Decoder, lobbyID string, visit func(Yap) error, keep func(string) bool) error {
 	token, err := decoder.Token()
 	if err != nil {
 		return err
@@ -621,7 +674,7 @@ func scanPagedLobby(decoder *json.Decoder, lobbyID string, visit func(Yap) error
 		case "createdAt":
 			err = decoder.Decode(&createdAt)
 		case "yaps":
-			err = scanPagedYaps(decoder, visit)
+			err = scanPagedYaps(decoder, visit, keep)
 		default:
 			return fmt.Errorf("unknown lobby field %q", key)
 		}
@@ -638,7 +691,7 @@ func scanPagedLobby(decoder *json.Decoder, lobbyID string, visit func(Yap) error
 	return nil
 }
 
-func scanPagedYaps(decoder *json.Decoder, visit func(Yap) error) error {
+func scanPagedYaps(decoder *json.Decoder, visit func(Yap) error, keep func(string) bool) error {
 	token, err := decoder.Token()
 	if err != nil {
 		return err
@@ -663,6 +716,12 @@ func scanPagedYaps(decoder *json.Decoder, visit func(Yap) error) error {
 			return errors.New("Yap IDs are not in canonical order")
 		}
 		previousID = id
+		if keep != nil && !keep(id) {
+			if err := skipJSONValue(decoder); err != nil {
+				return err
+			}
+			continue
+		}
 		var data json.RawMessage
 		if err := decoder.Decode(&data); err != nil {
 			return err

@@ -195,6 +195,17 @@ async function runFixture(fixturePath) {
             await db.deleteYap(args.lobbyId, args.yapId);
             result = {};
             break;
+          case "index.create":
+            await db.createIndex(args.indexName, args.fieldPath);
+            result = {};
+            break;
+          case "index.list":
+            result = { indexes: await db.listIndexes() };
+            break;
+          case "index.drop":
+            await db.dropIndex(args.indexName);
+            result = {};
+            break;
           default:
             throw new Error(`Unsupported fixture operation: ${step.operation}`);
         }
@@ -221,6 +232,7 @@ async function runFixture(fixturePath) {
         ? { ok: false, errorCode: error.code }
         : { ok: true, ...result };
       if (!error && step.operation === "lobby.list" && !("lobbies" in normalizedResult)) normalizedResult.lobbies = [];
+      if (!error && step.operation === "index.list" && !("indexes" in normalizedResult)) normalizedResult.indexes = [];
       if (!error && ["yap.list", "yap.query", "yap.bulkCreate"].includes(step.operation) && !("yaps" in normalizedResult)) normalizedResult.yaps = [];
       normalizedSteps.push({
         step: step.id,

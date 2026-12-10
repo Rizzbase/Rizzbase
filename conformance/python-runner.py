@@ -203,6 +203,14 @@ def run_fixture(fixture_path):
                 elif operation == "yap.delete":
                     database.delete_yap(args["lobbyId"], args["yapId"])
                     result = {}
+                elif operation == "index.create":
+                    database.create_index(args["indexName"], args["fieldPath"])
+                    result = {}
+                elif operation == "index.list":
+                    result = {"indexes": database.list_indexes()}
+                elif operation == "index.drop":
+                    database.drop_index(args["indexName"])
+                    result = {}
                 else:
                     raise AssertionError(f"Unsupported fixture operation: {operation}")
             except Exception as caught:
@@ -230,6 +238,8 @@ def run_fixture(fixture_path):
             normalized_result = {"ok": False, "errorCode": error.code} if error else {"ok": True, **result}
             if not expected_error and step["operation"] == "lobby.list":
                 normalized_result.setdefault("lobbies", [])
+            if not expected_error and step["operation"] == "index.list":
+                normalized_result.setdefault("indexes", [])
             if not expected_error and step["operation"] in ("yap.list", "yap.query"):
                 normalized_result.setdefault("yaps", [])
             if not expected_error and step["operation"] == "event.list":

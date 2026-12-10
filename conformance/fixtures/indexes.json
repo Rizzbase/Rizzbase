@@ -1,0 +1,537 @@
+{
+  "name": "indexes",
+  "steps": [
+    {
+      "id": "create",
+      "operation": "create",
+      "args": {
+        "name": "Index fixture"
+      }
+    },
+    {
+      "id": "lobby",
+      "operation": "lobby.create",
+      "args": {
+        "name": "general"
+      },
+      "capture": {
+        "lobby": "lobby.id"
+      },
+      "expect": {
+        "fields": {
+          "lobby.name": "general"
+        }
+      }
+    },
+    {
+      "id": "yap-a",
+      "operation": "yap.create",
+      "args": {
+        "lobbyId": "${lobby}",
+        "yapId": "a",
+        "data": {
+          "score": 3,
+          "meta": {
+            "status": "open"
+          }
+        }
+      }
+    },
+    {
+      "id": "yap-b",
+      "operation": "yap.create",
+      "args": {
+        "lobbyId": "${lobby}",
+        "yapId": "b",
+        "data": {
+          "score": 5,
+          "meta": {
+            "status": "open"
+          }
+        }
+      }
+    },
+    {
+      "id": "yap-c",
+      "operation": "yap.create",
+      "args": {
+        "lobbyId": "${lobby}",
+        "yapId": "c",
+        "data": {
+          "score": 5,
+          "meta": {
+            "status": "closed"
+          }
+        }
+      }
+    },
+    {
+      "id": "yap-d",
+      "operation": "yap.create",
+      "args": {
+        "lobbyId": "${lobby}",
+        "yapId": "d",
+        "data": {
+          "score": 7
+        }
+      }
+    },
+    {
+      "id": "yap-e",
+      "operation": "yap.create",
+      "args": {
+        "lobbyId": "${lobby}",
+        "yapId": "e",
+        "data": {
+          "score": 1,
+          "meta": {
+            "status": "open"
+          },
+          "payload": {
+            "nested": true
+          }
+        }
+      }
+    },
+    {
+      "id": "index-list-empty",
+      "operation": "index.list",
+      "expect": {
+        "fields": {
+          "indexes.length": 0
+        }
+      }
+    },
+    {
+      "id": "index-create",
+      "operation": "index.create",
+      "args": {
+        "indexName": "status",
+        "fieldPath": "meta.status"
+      }
+    },
+    {
+      "id": "index-list",
+      "operation": "index.list",
+      "expect": {
+        "fields": {
+          "indexes.length": 1,
+          "indexes.0.name": "status",
+          "indexes.0.fieldPath": "meta.status"
+        }
+      }
+    },
+    {
+      "id": "index-create-duplicate-same-definition",
+      "operation": "index.create",
+      "args": {
+        "indexName": "status",
+        "fieldPath": "meta.status"
+      }
+    },
+    {
+      "id": "index-create-duplicate-name",
+      "operation": "index.create",
+      "args": {
+        "indexName": "status",
+        "fieldPath": "score"
+      },
+      "expect": {
+        "errorCode": "INDEX_EXISTS"
+      }
+    },
+    {
+      "id": "index-create-invalid-name",
+      "operation": "index.create",
+      "args": {
+        "indexName": "1bad",
+        "fieldPath": "meta.status"
+      },
+      "expect": {
+        "errorCode": "INVALID_ARGUMENT"
+      }
+    },
+    {
+      "id": "query-indexed",
+      "operation": "yap.query",
+      "args": {
+        "lobbyId": "${lobby}",
+        "query": {
+          "where": [
+            {
+              "field": "meta.status",
+              "operator": "==",
+              "value": "open"
+            }
+          ],
+          "orderBy": {
+            "field": "score",
+            "direction": "desc"
+          }
+        }
+      },
+      "expect": {
+        "fields": {
+          "yaps.0.id": "b",
+          "yaps.1.id": "a",
+          "yaps.2.id": "e",
+          "yaps.length": 3
+        }
+      }
+    },
+    {
+      "id": "mutate-indexed-yap",
+      "operation": "yap.update",
+      "args": {
+        "lobbyId": "${lobby}",
+        "yapId": "a",
+        "data": {
+          "score": 3,
+          "meta": {
+            "status": "closed"
+          }
+        }
+      }
+    },
+    {
+      "id": "query-after-update",
+      "operation": "yap.query",
+      "args": {
+        "lobbyId": "${lobby}",
+        "query": {
+          "where": [
+            {
+              "field": "meta.status",
+              "operator": "==",
+              "value": "open"
+            }
+          ],
+          "orderBy": {
+            "field": "score",
+            "direction": "desc"
+          }
+        }
+      },
+      "expect": {
+        "fields": {
+          "yaps.0.id": "b",
+          "yaps.1.id": "e",
+          "yaps.length": 2
+        }
+      }
+    },
+    {
+      "id": "create-matching-yap",
+      "operation": "yap.create",
+      "args": {
+        "lobbyId": "${lobby}",
+        "yapId": "f",
+        "data": {
+          "score": 9,
+          "meta": {
+            "status": "open"
+          }
+        }
+      }
+    },
+    {
+      "id": "query-after-create",
+      "operation": "yap.query",
+      "args": {
+        "lobbyId": "${lobby}",
+        "query": {
+          "where": [
+            {
+              "field": "meta.status",
+              "operator": "==",
+              "value": "open"
+            }
+          ],
+          "orderBy": {
+            "field": "score",
+            "direction": "desc"
+          }
+        }
+      },
+      "expect": {
+        "fields": {
+          "yaps.0.id": "f",
+          "yaps.1.id": "b",
+          "yaps.2.id": "e",
+          "yaps.length": 3
+        }
+      }
+    },
+    {
+      "id": "delete-matching-yap",
+      "operation": "yap.delete",
+      "args": {
+        "lobbyId": "${lobby}",
+        "yapId": "f"
+      }
+    },
+    {
+      "id": "query-after-delete",
+      "operation": "yap.query",
+      "args": {
+        "lobbyId": "${lobby}",
+        "query": {
+          "where": [
+            {
+              "field": "meta.status",
+              "operator": "==",
+              "value": "open"
+            }
+          ],
+          "orderBy": {
+            "field": "score",
+            "direction": "desc"
+          }
+        }
+      },
+      "expect": {
+        "fields": {
+          "yaps.0.id": "b",
+          "yaps.1.id": "e",
+          "yaps.length": 2
+        }
+      }
+    },
+    {
+      "id": "index-create-non-scalar-field",
+      "operation": "index.create",
+      "args": {
+        "indexName": "payload",
+        "fieldPath": "payload"
+      }
+    },
+    {
+      "id": "index-list-non-scalar",
+      "operation": "index.list",
+      "expect": {
+        "fields": {
+          "indexes.length": 2,
+          "indexes.1.name": "payload",
+          "indexes.1.fieldPath": "payload"
+        }
+      }
+    },
+    {
+      "id": "query-non-scalar-fallback",
+      "operation": "yap.query",
+      "args": {
+        "lobbyId": "${lobby}",
+        "query": {
+          "where": [
+            {
+              "field": "payload",
+              "operator": "==",
+              "value": {
+                "nested": true
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "fields": {
+          "yaps.0.id": "e",
+          "yaps.length": 1
+        }
+      }
+    },
+    {
+      "id": "index-create-limit-03",
+      "operation": "index.create",
+      "args": {
+        "indexName": "idx03",
+        "fieldPath": "meta.f03"
+      }
+    },
+    {
+      "id": "index-create-limit-04",
+      "operation": "index.create",
+      "args": {
+        "indexName": "idx04",
+        "fieldPath": "meta.f04"
+      }
+    },
+    {
+      "id": "index-create-limit-05",
+      "operation": "index.create",
+      "args": {
+        "indexName": "idx05",
+        "fieldPath": "meta.f05"
+      }
+    },
+    {
+      "id": "index-create-limit-06",
+      "operation": "index.create",
+      "args": {
+        "indexName": "idx06",
+        "fieldPath": "meta.f06"
+      }
+    },
+    {
+      "id": "index-create-limit-07",
+      "operation": "index.create",
+      "args": {
+        "indexName": "idx07",
+        "fieldPath": "meta.f07"
+      }
+    },
+    {
+      "id": "index-create-limit-08",
+      "operation": "index.create",
+      "args": {
+        "indexName": "idx08",
+        "fieldPath": "meta.f08"
+      }
+    },
+    {
+      "id": "index-create-limit-09",
+      "operation": "index.create",
+      "args": {
+        "indexName": "idx09",
+        "fieldPath": "meta.f09"
+      }
+    },
+    {
+      "id": "index-create-limit-10",
+      "operation": "index.create",
+      "args": {
+        "indexName": "idx10",
+        "fieldPath": "meta.f10"
+      }
+    },
+    {
+      "id": "index-create-limit-11",
+      "operation": "index.create",
+      "args": {
+        "indexName": "idx11",
+        "fieldPath": "meta.f11"
+      }
+    },
+    {
+      "id": "index-create-limit-12",
+      "operation": "index.create",
+      "args": {
+        "indexName": "idx12",
+        "fieldPath": "meta.f12"
+      }
+    },
+    {
+      "id": "index-create-limit-13",
+      "operation": "index.create",
+      "args": {
+        "indexName": "idx13",
+        "fieldPath": "meta.f13"
+      }
+    },
+    {
+      "id": "index-create-limit-14",
+      "operation": "index.create",
+      "args": {
+        "indexName": "idx14",
+        "fieldPath": "meta.f14"
+      }
+    },
+    {
+      "id": "index-create-limit-15",
+      "operation": "index.create",
+      "args": {
+        "indexName": "idx15",
+        "fieldPath": "meta.f15"
+      }
+    },
+    {
+      "id": "index-create-limit-16",
+      "operation": "index.create",
+      "args": {
+        "indexName": "idx16",
+        "fieldPath": "meta.f16"
+      }
+    },
+    {
+      "id": "index-list-at-limit",
+      "operation": "index.list",
+      "expect": {
+        "fields": {
+          "indexes.length": 16
+        }
+      }
+    },
+    {
+      "id": "index-create-over-limit",
+      "operation": "index.create",
+      "args": {
+        "indexName": "idx17",
+        "fieldPath": "meta.f17"
+      },
+      "expect": {
+        "errorCode": "INDEX_LIMIT"
+      }
+    },
+    {
+      "id": "index-drop",
+      "operation": "index.drop",
+      "args": {
+        "indexName": "idx16"
+      }
+    },
+    {
+      "id": "index-drop-missing",
+      "operation": "index.drop",
+      "args": {
+        "indexName": "missing"
+      },
+      "expect": {
+        "errorCode": "INDEX_NOT_FOUND"
+      }
+    },
+    {
+      "id": "index-drop-status",
+      "operation": "index.drop",
+      "args": {
+        "indexName": "status"
+      }
+    },
+    {
+      "id": "index-list-after-drop",
+      "operation": "index.list",
+      "expect": {
+        "fields": {
+          "indexes.length": 14,
+          "indexes.0.name": "payload"
+        }
+      }
+    },
+    {
+      "id": "query-after-drop-scans",
+      "operation": "yap.query",
+      "args": {
+        "lobbyId": "${lobby}",
+        "query": {
+          "where": [
+            {
+              "field": "meta.status",
+              "operator": "==",
+              "value": "open"
+            }
+          ],
+          "orderBy": {
+            "field": "score",
+            "direction": "desc"
+          }
+        }
+      },
+      "expect": {
+        "fields": {
+          "yaps.0.id": "b",
+          "yaps.1.id": "e",
+          "yaps.length": 2
+        }
+      }
+    }
+  ]
+}

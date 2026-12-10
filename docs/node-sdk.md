@@ -211,9 +211,16 @@ while (page.nextCursor) {
 
 Cursors are query-specific opaque tokens; reuse the same filters and ordering for every page. A missing or incompatible cursor returns `INVALID_CURSOR`.
 
+Optional indexes are managed with `createIndex(name, fieldPath)`,
+`listIndexes()` (returning `[{ name, fieldPath }]`), and `dropIndex(name)`.
+They are stored in an encrypted sidecar; queries use a usable index
+automatically and fall back to scanning when no usable index covers a field.
+See [Indexes](./cli.md#indexes) for the 16-index and 50,000-entry limits,
+scalar-only values, rebuild behaviour, and sidecar file handling.
+
 ### Error codes
 
-`INVALID_ARGUMENT`, `BINARY_UNAVAILABLE`, `ENGINE_INCOMPATIBLE`, `ENGINE_TIMEOUT`, `ENGINE_PROTOCOL_ERROR`, `ENGINE_ERROR`, plus engine codes `AUTHENTICATION_FAILED`, `INVALID_FORMAT`, `PROJECT_BUSY`, `LOBBY_NOT_FOUND`, `LOBBY_EXISTS`, `YAP_NOT_FOUND`, `YAP_EXISTS`, `FILE_NOT_FOUND`, `FILE_EXISTS`, `PERMISSION_DENIED`, `INVALID_BACKUP`, and SDK-side `EXPORT_FAILED`.
+`INVALID_ARGUMENT`, `BINARY_UNAVAILABLE`, `ENGINE_INCOMPATIBLE`, `ENGINE_TIMEOUT`, `ENGINE_PROTOCOL_ERROR`, `ENGINE_ERROR`, plus engine codes `AUTHENTICATION_FAILED`, `INVALID_FORMAT`, `PROJECT_BUSY`, `LOBBY_NOT_FOUND`, `LOBBY_EXISTS`, `YAP_NOT_FOUND`, `YAP_EXISTS`, `INDEX_NOT_FOUND`, `INDEX_EXISTS`, `INDEX_LIMIT`, `FILE_NOT_FOUND`, `FILE_EXISTS`, `PERMISSION_DENIED`, `INVALID_BACKUP`, and SDK-side `EXPORT_FAILED`.
 
 `PROJECT_BUSY` includes lock owner details when metadata is readable. Use the
 engine's `doctor` operation to distinguish active, stale, and unknown locks.

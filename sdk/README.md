@@ -59,6 +59,10 @@ version. Server errors surface with the API code itself, such as
 `cloud.createKey(name)` and `cloud.revokeKey(keyId)`; a created key shows
 its plain value once, on the returned object, and never again.
 
+Indexes are managed with `createIndex(name, fieldPath)`, `listIndexes()`,
+and `dropIndex(name)`. They are stored in an encrypted sidecar, and queries
+use a usable index automatically with scan fallback.
+
 For the full API reference, query semantics, decrypted-backup safety, security
 guidance and V1 limits, see the
 [SDK guide](https://github.com/pazti/Rizz-Base/blob/main/docs/node-sdk.md). JSON

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+	"unsafe"
 )
 
 // Each byte becomes two words (high nibble, then low nibble).
@@ -80,6 +81,15 @@ func Encode(data []byte) string {
 		sb.WriteString(encodePairs[b])
 	}
 	return sb.String()
+}
+
+// DecodeBytes is Decode without copying the encoded text into a string.
+// The slice is only read during the call.
+func DecodeBytes(text []byte) ([]byte, error) {
+	if len(text) == 0 {
+		return Decode("")
+	}
+	return Decode(unsafe.String(&text[0], len(text)))
 }
 
 func Decode(text string) ([]byte, error) {

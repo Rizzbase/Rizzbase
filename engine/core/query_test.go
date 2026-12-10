@@ -207,7 +207,7 @@ func TestPagedQueryPathExtractionMatchesJSONFieldLookup(t *testing.T) {
 		},
 		OrderBy: &OrderBy{Field: "user", Direction: "asc"},
 	}
-	paths, values := makeQueryPathTree(options, nil)
+	paths, values := makeQueryPathTree(options)
 	for _, input := range tests {
 		document, err := decodeValue([]byte(input))
 		if err != nil {

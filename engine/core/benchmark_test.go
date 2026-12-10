@@ -100,6 +100,45 @@ func BenchmarkQueryYapPage(b *testing.B) {
 	})
 }
 
+// BenchmarkQueryYapPageIndexed returns the same top page as
+// BenchmarkQueryYapPage at the same sizes, but the range filter narrows to
+// the highest scores through the encrypted index sidecar, so only those
+// candidates are verified against their documents. Index creation is setup
+// and stays outside the timed loop; each timed query still pays to decrypt
+// the sidecar and the project, because neither format supports fetching a
+// single document without decrypting its container.
+func BenchmarkQueryYapPageIndexed(b *testing.B) {
+	benchmarkBySize(b, func(b *testing.B, yapCount int, path, lobbyID, _ string) {
+		b.StopTimer()
+		if err := CreateProjectIndex(path, benchmarkPassphrase, "score", "score"); err != nil {
+			b.Fatal(err)
+		}
+		limit := 100
+		if limit > yapCount {
+			limit = yapCount
+		}
+		options := QueryOptions{
+			Where: []Filter{{
+				Field:    "score",
+				Operator: ">=",
+				Value:    json.RawMessage(fmt.Sprintf("%d", yapCount-limit)),
+			}},
+			OrderBy: &OrderBy{Field: "score", Direction: "desc"},
+			Limit:   &limit,
+		}
+		b.StartTimer()
+		for i := 0; i < b.N; i++ {
+			page, err := QueryYapPage(path, benchmarkPassphrase, lobbyID, options)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if len(page.Yaps) != limit {
+				b.Fatalf("indexed query returned %d Yaps, want %d", len(page.Yaps), limit)
+			}
+		}
+	})
+}
+
 func BenchmarkUpdateYap(b *testing.B) {
 	benchmarkBySize(b, func(b *testing.B, _ int, path, lobbyID, yapID string) {
 		for i := 0; i < b.N; i++ {

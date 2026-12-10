@@ -34,19 +34,77 @@ var (
 )
 
 func makeGCM(passphrase string, salt []byte) (cipher.AEAD, error) {
-	if passphrase == "" {
-		return nil, errors.New("passphrase must not be empty")
-	}
-	key, err := pbkdf2.Key(sha256.New, passphrase, salt, Iterations, 32)
+	key, err := DeriveKey(passphrase, salt)
 	if err != nil {
 		return nil, err
 	}
 	defer clear(key)
+	return makeGCMWithKey(key)
+}
+
+func makeGCMWithKey(key []byte) (cipher.AEAD, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
 	}
 	return cipher.NewGCM(block)
+}
+
+// DeriveKey runs the envelope KDF once so callers opening a project and a
+// companion envelope sealed with the same salt can share the derived key
+// within one operation instead of paying PBKDF2 twice. Caller clears it.
+func DeriveKey(passphrase string, salt []byte) ([]byte, error) {
+	if passphrase == "" {
+		return nil, errors.New("passphrase must not be empty")
+	}
+	return pbkdf2.Key(sha256.New, passphrase, salt, Iterations, 32)
+}
+
+// EnvelopeSalt returns the public salt from a valid envelope header.
+func EnvelopeSalt(envelope []byte) ([]byte, error) {
+	if len(envelope) < headerSize+16 ||
+		binary.BigEndian.Uint64(envelope[:8]) != binary.BigEndian.Uint64(magic[:]) {
+		return nil, ErrFormat
+	}
+	return append([]byte(nil), envelope[8:8+saltSize]...), nil
+}
+
+// SealWithKeyAndSalt seals with a caller derived key and an existing salt.
+// The nonce is still fresh random per envelope, so sharing a key and salt
+// with a companion envelope never reuses an AES GCM nonce.
+func SealWithKeyAndSalt(plaintext, key, salt []byte) ([]byte, error) {
+	if len(salt) != saltSize {
+		return nil, ErrFormat
+	}
+	header := make([]byte, headerSize)
+	copy(header, magic[:])
+	copy(header[8:8+saltSize], salt)
+	if _, err := rand.Read(header[8+saltSize:]); err != nil {
+		return nil, fmt.Errorf("generate encryption randomness: %w", err)
+	}
+	gcm, err := makeGCMWithKey(key)
+	if err != nil {
+		return nil, err
+	}
+	return gcm.Seal(header, header[8+saltSize:], plaintext, header), nil
+}
+
+// OpenWithKey opens an envelope with a key derived from its salt.
+func OpenWithKey(envelope, key []byte) ([]byte, error) {
+	if len(envelope) < headerSize+16 ||
+		binary.BigEndian.Uint64(envelope[:8]) != binary.BigEndian.Uint64(magic[:]) {
+		return nil, ErrFormat
+	}
+	header := envelope[:headerSize]
+	gcm, err := makeGCMWithKey(key)
+	if err != nil {
+		return nil, err
+	}
+	plaintext, err := gcm.Open(nil, header[8+saltSize:], envelope[headerSize:], header)
+	if err != nil {
+		return nil, ErrAuthentication
+	}
+	return plaintext, nil
 }
 
 // Seal stores a random salt and nonce in a public, authenticated header.

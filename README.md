@@ -34,7 +34,8 @@
 - **Back up on your terms.** Keep encrypted `.rizz` copies, or export a
   decrypted JSON snapshot when you need an interoperable backup.
 - **Small, transparent scope.** Rizzbase is a local file library, not a
-  realtime cloud platform. Queries scan data; persistent indexes and general
+  realtime cloud platform. Optional persistent indexes live in an encrypted
+  sidecar next to the Project (see [Indexes](docs/cli.md#indexes)); general
   multi-request transactions are not available. A bounded atomic Lobby/Yap
   batch API is available.
 
@@ -272,7 +273,12 @@ passphrase private. Read the
 Filters are AND-combined, dot-separated paths access nested object fields, and
 the optional limit is applied after filtering and ordering. Without `orderBy`,
 results are sorted by Yap ID. V1 reads the Lobby into memory. V2 streams a scan
-of the Project and retains a bounded result page; neither format has indexes.
+of the Project and retains a bounded result page. Either format can carry
+optional indexes in an encrypted sidecar; an index supplies indexed scalar
+field values during that scan, it does not turn the query into a seek and it
+does not avoid decrypting the Project. Queries without a usable index fall
+back to reading the field from each scanned Yap, with identical results. See
+[Indexes](docs/cli.md#indexes) for limits and sidecar handling.
 
 ```ts
 const active = await db.query("YOUR-LOBBY-ID")
@@ -324,6 +330,12 @@ the imported project before switching applications. See the
   initialization are recovered automatically. Malformed or unknown locks fail
   closed.
 - Each operation's JSON request is limited to 64 KiB.
+- Indexes are optional and stored outside the Project document in an encrypted
+  sidecar (`<project>.rizz.indexes` for V1, `indexes.rizz` inside a V2
+  directory), so total on-disk size grows with every indexed entry. Copy the
+  sidecar with a V1 Project to keep its indexes; without it the Project still
+  opens and queries scan as before. JSON backups and V1-to-V2 migration do not
+  carry indexes, so recreate them after a restore or migration.
 - V1 remains limited to a 64 MiB encoded file. V2's theoretical format limit is
   4 GiB, but full-project open and mutations materialize the Project; it is not
   a 4 GiB practical-capacity guarantee. See

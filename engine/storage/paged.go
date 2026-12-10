@@ -301,7 +301,7 @@ func readPagedManifest(path, passphrase string) (pagedManifest, error) {
 		clear(text)
 		return pagedManifest{}, errors.New("paged project manifest is too large")
 	}
-	envelope, err := encoding.Decode(string(text))
+	envelope, err := encoding.DecodeBytes(text)
 	clear(text)
 	if err != nil {
 		return pagedManifest{}, err

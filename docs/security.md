@@ -60,8 +60,14 @@ been lost.
 ## Threat-model boundaries
 
 Rizzbase is local-only. It does not provide hosted storage, remote backup,
-accounts, multi-user access, schema enforcement, persistent indexes, joins,
-or arbitrary multi-request transactions. The bounded `project.batch` API
+accounts, multi-user access, schema enforcement, joins,
+or arbitrary multi-request transactions. Optional persistent indexes are
+stored in a sidecar encrypted with the Project passphrase
+(`<project>.rizz.indexes` for V1, `indexes.rizz` inside a V2 directory); the
+sidecar duplicates indexed scalar values, so protect and copy it with the
+Project, and expect total on-disk size to grow with indexed entries. A stale
+sidecar is rebuilt automatically before use, a missing one means queries
+scan, and a corrupt one fails closed instead of being silently ignored. The bounded `project.batch` API
 atomically applies 1–100 ordered Lobby/Yap create, update, and delete
 mutations in one commit; it does not include Events, project metadata,
 membership, or sync exchange. Other individual supported writes use atomic

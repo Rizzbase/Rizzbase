@@ -56,7 +56,8 @@ The current operation vocabulary is `create`, `create.paged`, `open`, `doctor`,
 `project.export`, `sdk.export`, `lobby.create`, `lobby.list`, `lobby.delete`,
 `project.batch`,
 `yap.create`, `yap.bulkCreate`, `yap.get`, `yap.list`, `yap.query`,
-`yap.queryPage`, `yap.update`, `yap.delete`, `event.append`, `event.list`,
+`yap.queryPage`, `yap.update`, `yap.delete`, `index.create`, `index.list`,
+`index.drop`, `event.append`, `event.list`,
 `event.query`, `sync.initialize`, and `sync.inspect`. Add coverage by extending
 the shared fixtures and updating every official adapter; do not make
 language-specific expected results.
@@ -141,6 +142,18 @@ The query fixture covers atomic `yap.bulkCreate` and `yap.query` cursor
 continuation, ensuring all SDKs share the batch and page response shapes. The
 Events fixture covers append order, exact kind/source filters, cursor
 continuation, and rejection of cursors used with different filters.
+The indexes fixture covers index create/list/drop, duplicate-name and
+invalid-name rejection, the 16-index limit (`INDEX_LIMIT`), queries after Yap
+create/update/delete mutations, non-scalar scan fallback, and querying after
+dropping an index. Index operations take `indexName` and `fieldPath`
+arguments; `index.list` results are `{ indexes: [{ name, fieldPath }] }` in
+creation order. The 50,000-entry limit is not exercised by a fixture because
+seeding that many Yaps would dominate the suite; it is covered by engine
+tests. Adapters must expose the SDK index methods (`createIndex` /
+`listIndexes` / `dropIndex` in Node.js, `create_index` / `list_indexes` /
+`drop_index` in Python, `CreateIndex` / `ListIndexes` / `DropIndex` in Go)
+and surface `INDEX_EXISTS`,
+`INDEX_NOT_FOUND`, and `INDEX_LIMIT` error codes unchanged.
 The sync-journal fixture initializes owner membership, journals normal Lobby
 and Yap writes, and compares the resulting membership, operation, and conflict
 counts across all three SDKs. Sync exchange remains application-provided; the

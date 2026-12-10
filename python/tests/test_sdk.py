@@ -143,6 +143,22 @@ class ValidationTests(unittest.TestCase):
                     database.apply_batch(mutations)
                 self.assertEqual(caught.exception.code, ErrorCode.INVALID_ARGUMENT)
 
+    def test_index_validation_precedes_engine_spawn(self):
+        database = Rizzbase("indexes.rizz", "passphrase", binary_path="missing-engine")
+        for name, field_path in (
+            ("1bad", "score"),
+            ("by_score", "user..score"),
+            ("by_score", "a.b.c.d.e.f.g.h.i"),
+            ("by_score", " user.score"),
+        ):
+            with self.subTest(name=name, field_path=field_path):
+                with self.assertRaises(RizzbaseError) as caught:
+                    database.create_index(name, field_path)
+                self.assertEqual(caught.exception.code, ErrorCode.INVALID_ARGUMENT)
+        with self.assertRaises(RizzbaseError) as caught:
+            database.drop_index("bad name")
+        self.assertEqual(caught.exception.code, ErrorCode.INVALID_ARGUMENT)
+
     def test_event_query_validation_precedes_engine_spawn(self):
         database = Rizzbase("events.rizz", "passphrase", binary_path="missing-engine")
         for options in (
@@ -325,6 +341,77 @@ else:
             self.assertEqual(payloads[0]["operation"], "create.paged")
             self.assertEqual(payloads[1]["operation"], "project.migrate")
             self.assertEqual(payloads[1]["destinationPath"], str(destination.resolve()))
+
+    def test_index_methods_dispatch_with_typed_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            requests = pathlib.Path(directory) / "requests.jsonl"
+            executable = pathlib.Path(directory) / "index-engine"
+            source = f"""#!{sys.executable}
+import json
+import pathlib
+import sys
+
+if "--version" in sys.argv:
+    print(json.dumps({{"version": "1.3.0", "projectFormatVersion": 2}}))
+else:
+    request = json.loads(sys.stdin.read())
+    with pathlib.Path({str(requests)!r}).open("a", encoding="utf-8") as log:
+        log.write(json.dumps(request) + "\\n")
+    failures = {{
+        ("index.create", "existing"): ("Project index already exists.", "INDEX_EXISTS"),
+        ("index.create", "too_many"): ("Project index exceeds the supported size limits.", "INDEX_LIMIT"),
+        ("index.drop", "missing"): ("Project index not found.", "INDEX_NOT_FOUND"),
+    }}
+    failure = failures.get((request["operation"], request.get("indexName")))
+    if failure:
+        print(json.dumps({{"ok": False, "error": failure[0], "errorCode": failure[1]}}))
+        sys.exit(1)
+    if request["operation"] == "index.list":
+        if "empty" in request["path"]:
+            print(json.dumps({{"ok": True}}))
+        else:
+            print(json.dumps({{"ok": True, "indexes": [{{"name": "by_score", "fieldPath": "user.score"}}]}}))
+    else:
+        print(json.dumps({{"ok": True}}))
+"""
+            executable.write_text(source)
+            executable.chmod(0o755)
+            database = Rizzbase(
+                str(pathlib.Path(directory) / "indexes.rizz"),
+                "passphrase",
+                binary_path=str(executable),
+            )
+            database.create_index("by_score", "user.score")
+            self.assertEqual(database.list_indexes(), [{"name": "by_score", "fieldPath": "user.score"}])
+            database.drop_index("by_score")
+            for call, code in (
+                (lambda: database.create_index("existing", "user.score"), ErrorCode.INDEX_EXISTS),
+                (lambda: database.create_index("too_many", "user.score"), ErrorCode.INDEX_LIMIT),
+                (lambda: database.drop_index("missing"), ErrorCode.INDEX_NOT_FOUND),
+            ):
+                with self.assertRaises(RizzbaseError) as caught:
+                    call()
+                self.assertEqual(caught.exception.code, code)
+            empty = Rizzbase(
+                str(pathlib.Path(directory) / "empty.rizz"),
+                "passphrase",
+                binary_path=str(executable),
+            )
+            self.assertEqual(empty.list_indexes(), [])
+            payloads = [json.loads(line) for line in requests.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(
+                [(item["operation"], item.get("indexName"), item.get("fieldPath")) for item in payloads],
+                [
+                    ("index.create", "by_score", "user.score"),
+                    ("index.list", None, None),
+                    ("index.drop", "by_score", None),
+                    ("index.create", "existing", "user.score"),
+                    ("index.create", "too_many", "user.score"),
+                    ("index.drop", "missing", None),
+                    ("index.list", None, None),
+                ],
+            )
+            self.assertTrue(all("lockWaitMs" not in item for item in payloads))
 
 
 if __name__ == "__main__":

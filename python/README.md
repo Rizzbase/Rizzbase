@@ -51,7 +51,10 @@ is also available.
 
 The synchronous API includes project creation/open, paged-project creation
 (`create_paged`) and explicit V1-to-V2 migration (`migrate_to_paged`), backup export/import,
-lobby and Yap CRUD, and query filtering/ordering. Failures raise
+lobby and Yap CRUD, query filtering/ordering, and indexes
+(`create_index`, `list_indexes`, `drop_index`) stored in an encrypted
+sidecar; queries use a usable index automatically with scan fallback.
+Failures raise
 `RizzbaseError` with a stable `code` and safe message. The SDK supports engine
 versions `>=1.1.0 <2.0.0` and project formats 1–2; it checks compatibility
 once per resolved binary path.
