@@ -70,9 +70,9 @@
     -webkit-backdrop-filter:blur(20px) saturate(160%); backdrop-filter:blur(20px) saturate(160%);
     border:1px solid var(--glass-border); box-shadow:var(--glass-shadow);
   }
-  .brand{display:flex; align-items:center; gap:10px; font-weight:800; font-size:17px; letter-spacing:-.01em; margin-right:auto; text-decoration:none; color:var(--text); min-height:44px;}
-  .brand-mark{width:32px;height:32px;flex:none;display:block;filter:drop-shadow(0 6px 12px rgba(0,140,128,.35));}
-  .brand-mark.sm{width:21px;height:21px;filter:drop-shadow(0 3px 6px rgba(0,140,128,.3));}
+  .brand{display:flex; align-items:center; gap:4px; font-weight:800; font-size:17px; letter-spacing:-.01em; margin-right:auto; text-decoration:none; color:var(--text); min-height:44px;}
+  .brand-mark{width:38px;height:38px;flex:none;display:block;color:var(--text);}
+  .brand-mark.sm{width:26px;height:26px;}
   .bic{flex:none;display:inline-block;vertical-align:-3px;margin-right:7px;}
   .btn .bic, .badge .bic{margin-right:0;}
   .bic.inl{vertical-align:-2px;margin-right:3px;}
@@ -685,8 +685,8 @@
 .glass-site svg[width="21"]{width:21px;height:21px}
 .glass-site svg[width="26"]{width:26px;height:26px}
 .glass-site svg[width="52"]{width:52px;height:52px}
-.glass-site .brand-mark{width:32px;height:32px;flex:none}
-.glass-site .brand-mark.sm{width:21px;height:21px}
+.glass-site .brand-mark{width:38px;height:38px;flex:none;color:var(--text)}
+.glass-site .brand-mark.sm{width:26px;height:26px}
 .glass-site .sdk .glyph svg{width:46px;height:46px}
 .glass-site .nav{max-width:1120px;flex-wrap:nowrap}
 .glass-site .nav a.link{padding:10px 10px}
@@ -771,4 +771,5 @@
 .app-shell .content-tabs button.active{background:var(--fill);color:var(--text);border-color:var(--line)}
 @media (max-width:640px){.auth-card{padding:32px 24px 26px}.auth-quote{display:none}.cloud-meter,.cloud-panel{padding:20px}}
 .glass-site .foot .l{font-size:20px;letter-spacing:-.01em;color:var(--text)}
-.glass-site .foot .l .brand-mark{width:36px;height:36px}
+.glass-site .foot .l{gap:4px}
+.glass-site .foot .l .brand-mark{width:42px;height:42px}
