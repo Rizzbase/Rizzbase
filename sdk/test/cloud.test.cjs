@@ -14,7 +14,7 @@ const SEED_KEY = "rzb_seed_test_key";
 // cloud/API.md: key auth, version guarded uploads, one time keys.
 function createFakeCloud() {
   const state = {
-    keys: new Map([["key-seed", { user: "user-1", plain: SEED_KEY, revoked: false }]]),
+    keys: new Map([["key-seed", { user: "user-1", plain: SEED_KEY, revoked: false, name: "Seed", createdAt: "2026-12-02 00:00:00" }]]),
     projects: new Map(),
     files: new Map(),
     counter: 0,
@@ -88,12 +88,23 @@ function createFakeCloud() {
         project.version += 1;
         return send(200, { project: { id: project.id, version: project.version, sizeBytes: state.files.get(project.id).length } });
       }
+      if (req.method === "GET" && req.url === "/keys") {
+        const user = auth(); if (!user) return;
+        const keys = [...state.keys.entries()].filter(([, r]) => r.user === user).map(([id, r]) => ({ id, name: r.name, createdAt: r.createdAt, lastUsedAt: null, revokedAt: r.revoked ? "2026-12-02 01:00:00" : null }));
+        return send(200, { keys });
+      }
+      if (req.method === "GET" && req.url === "/usage") {
+        const user = auth(); if (!user) return;
+        const mine = [...state.projects.values()].filter((p) => p.user === user);
+        const storageBytes = mine.reduce((sum, p) => sum + (state.files.get(p.id) || Buffer.alloc(0)).length, 0);
+        return send(200, { projectCount: mine.length, projectLimit: 3, storageBytes, storageLimitBytes: 100 * 1024 * 1024 });
+      }
       if (req.method === "POST" && req.url === "/keys") {
         const user = auth(); if (!user) return;
         const body = JSON.parse((await readBody()).toString() || "{}");
         const plain = "rzb_" + nextId("plain");
         const keyId = nextId("key");
-        state.keys.set(keyId, { user, plain, revoked: false });
+        state.keys.set(keyId, { user, plain, revoked: false, name: body.name || "Untitled key", createdAt: "2026-12-02 00:00:00" });
         return send(201, { key: { id: keyId, name: body.name || "Untitled key", apiKey: plain, createdAt: "2026-12-02 00:00:00" } });
       }
       if (req.method === "DELETE" && parts.length === 2 && parts[0] === "keys") {
@@ -222,4 +233,51 @@ test("key create and revoke", async () => {
   assert.ok(Array.isArray(await other.listProjects()));
   assert.equal(await client.revokeKey(created.id), true);
   await expectCode(other.listProjects(), "INVALID_API_KEY");
+});
+
+test("key listing, usage and sync", async (t) => {
+  const dir = tempDir(t);
+  const local = path.join(dir, "sync.rizz");
+  const project = await client.createProject("Sync Notes");
+  const first = await client.sync(project.id, local, async ({ pulled, version }) => {
+    assert.equal(pulled, false);
+    assert.equal(version, 1);
+    fs.writeFileSync(local, "sync-one");
+  });
+  assert.deepEqual(first, { startingVersion: 1, pulled: false, version: 2 });
+  const second = await client.sync(project.id, local, async ({ pulled }) => {
+    assert.equal(pulled, true);
+    assert.equal(fs.readFileSync(local, "utf8"), "sync-one");
+    fs.writeFileSync(local, "sync-two");
+  });
+  assert.equal(second.version, 3);
+  const keys = await client.listKeys();
+  assert.ok(keys.some((key) => key.name === "Seed" && key.apiKey === undefined));
+  const usage = await client.usage();
+  assert.ok(usage.projectCount >= 1);
+  assert.equal(usage.projectLimit, 3);
+  assert.ok(usage.storageBytes >= "sync-two".length);
+});
+
+test("sync conflict saves local copy and pulls fresh", async (t) => {
+  const dir = tempDir(t);
+  const local = path.join(dir, "conflict.rizz");
+  const other = path.join(dir, "other.rizz");
+  const project = await client.createProject("Conflict Notes");
+  fs.writeFileSync(local, "base");
+  await client.push(project.id, local, 1);
+  await assert.rejects(
+    client.sync(project.id, local, async () => {
+      fs.writeFileSync(local, "my-change");
+      fs.writeFileSync(other, "fresh-change");
+      await client.push(project.id, other, 2);
+    }),
+    (error) => {
+      assert.equal(error.code, "VERSION_CONFLICT");
+      assert.equal(error.context.freshVersion, 3);
+      assert.equal(fs.readFileSync(error.context.conflictPath, "utf8"), "my-change");
+      return true;
+    },
+  );
+  assert.equal(fs.readFileSync(local, "utf8"), "fresh-change");
 });

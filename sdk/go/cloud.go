@@ -44,10 +44,34 @@ type CloudProject struct {
 // CloudKey is one API key record. The plain key exists only on the value
 // CreateKey returns, in the moment it is created, and never again.
 type CloudKey struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	APIKey    string `json:"apiKey"`
-	CreatedAt string `json:"createdAt"`
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	APIKey     string  `json:"apiKey"`
+	CreatedAt  string  `json:"createdAt"`
+	LastUsedAt *string `json:"lastUsedAt"`
+	RevokedAt  *string `json:"revokedAt"`
+}
+
+// CloudUsage is account usage against the current allowance.
+type CloudUsage struct {
+	ProjectCount      int   `json:"projectCount"`
+	ProjectLimit      int   `json:"projectLimit"`
+	StorageBytes      int64 `json:"storageBytes"`
+	StorageLimitBytes int64 `json:"storageLimitBytes"`
+}
+
+// CloudSyncWork describes the local file handed to a sync callback.
+type CloudSyncWork struct {
+	Path    string
+	Version int
+	Pulled  bool
+}
+
+// CloudSyncResult records the versions involved in one completed sync.
+type CloudSyncResult struct {
+	StartingVersion int
+	Pulled          bool
+	Version         int
 }
 
 type cloudConfig struct {
@@ -295,6 +319,118 @@ func (c *CloudClient) Push(ctx context.Context, projectID, source string, expect
 		return 0, sdkError(CodeCloudHTTPError, "The cloud answered with an unreadable push result.", err)
 	}
 	return payload.Project.Version, nil
+}
+
+// Sync pulls, runs local work, then pushes with the pulled version. If
+// another writer wins during the work, the changed local file is copied
+// aside, the fresh cloud copy is pulled back to localPath, and
+// CodeVersionConflict is returned with conflictPath and freshVersion in
+// Error.Context. Nothing is overwritten on the server.
+func (c *CloudClient) Sync(ctx context.Context, projectID, localPath string, work func(context.Context, CloudSyncWork) error) (CloudSyncResult, error) {
+	if strings.TrimSpace(projectID) == "" {
+		return CloudSyncResult{}, invalid("projectID must be a non empty string.")
+	}
+	if strings.TrimSpace(localPath) == "" {
+		return CloudSyncResult{}, invalid("localPath must be a non empty string.")
+	}
+	if work == nil {
+		return CloudSyncResult{}, invalid("work must not be nil.")
+	}
+	projects, err := c.ListProjects(ctx)
+	if err != nil {
+		return CloudSyncResult{}, err
+	}
+	var project *CloudProject
+	for i := range projects {
+		if projects[i].ID == projectID {
+			project = &projects[i]
+			break
+		}
+	}
+	if project == nil {
+		return CloudSyncResult{}, &Error{Code: CodeNotFound, Message: "That project does not exist."}
+	}
+	target, err := filepath.Abs(localPath)
+	if err != nil {
+		return CloudSyncResult{}, err
+	}
+	startingVersion := project.Version
+	pulled := false
+	version, err := c.Pull(ctx, projectID, target)
+	if err == nil {
+		startingVersion = version
+		pulled = true
+	} else {
+		if !isErrorCode(err, CodeNotFound) || project.SizeBytes != 0 {
+			return CloudSyncResult{}, err
+		}
+	}
+	if err := work(ctx, CloudSyncWork{Path: target, Version: startingVersion, Pulled: pulled}); err != nil {
+		return CloudSyncResult{}, err
+	}
+	version, err = c.Push(ctx, projectID, target, startingVersion)
+	if err == nil {
+		return CloudSyncResult{StartingVersion: startingVersion, Pulled: pulled, Version: version}, nil
+	}
+	if !isErrorCode(err, CodeVersionConflict) {
+		return CloudSyncResult{}, err
+	}
+	conflictPath := fmt.Sprintf("%s.conflict-%d", target, time.Now().UnixMilli())
+	data, readErr := os.ReadFile(target)
+	if readErr != nil {
+		return CloudSyncResult{}, readErr
+	}
+	if writeErr := os.WriteFile(conflictPath, data, 0o600); writeErr != nil {
+		return CloudSyncResult{}, writeErr
+	}
+	freshVersion, pullErr := c.Pull(ctx, projectID, target)
+	context := map[string]any{
+		"conflictPath": conflictPath,
+		"localPath": target,
+		"startingVersion": startingVersion,
+	}
+	if pullErr == nil {
+		context["freshVersion"] = freshVersion
+	}
+	return CloudSyncResult{}, &Error{
+		Code: CodeVersionConflict,
+		Message: "The project changed while you worked. Your copy was saved aside and the fresh copy was pulled. Reapply your changes, then sync again.",
+		Context: context,
+		Cause: err,
+	}
+}
+
+func isErrorCode(err error, code ErrorCode) bool {
+	type causer interface{ Unwrap() error }
+	for err != nil {
+		if sdkErr, ok := err.(*Error); ok && sdkErr.Code == code {
+			return true
+		}
+		unwrapper, ok := err.(causer)
+		if !ok {
+			return false
+		}
+		err = unwrapper.Unwrap()
+	}
+	return false
+}
+
+// ListKeys returns account key records. Plain keys are never returned.
+func (c *CloudClient) ListKeys(ctx context.Context) ([]CloudKey, error) {
+	var payload struct {
+		Keys []CloudKey `json:"keys"`
+	}
+	if err := c.json(ctx, http.MethodGet, "/keys", nil, nil, &payload); err != nil {
+		return nil, err
+	}
+	return payload.Keys, nil
+}
+
+// Usage returns account usage against the current allowance.
+func (c *CloudClient) Usage(ctx context.Context) (CloudUsage, error) {
+	var usage CloudUsage
+	err := c.json(ctx, http.MethodGet, "/usage", nil, nil, &usage)
+	return usage, err
 }
 
 // CreateKey creates a new API key on the account. The plain key rides on

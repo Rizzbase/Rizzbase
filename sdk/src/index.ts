@@ -9,7 +9,7 @@ export { RizzbaseError } from "./errors.js";
 export { installEngine } from "./install.js";
 export type { ErrorCode } from "./errors.js";
 export type { InstallEngineOptions } from "./install.js";
-export type { BatchMutation, CloudKey, Collection, DoctorReport, Document, DocumentInput, DocumentQueryPage, Event, EventPage, EventQueryOptions, Filter, IndexDefinition, JsonValue, JsonPrimitive, LockDiagnostics, LockMetadata, Lobby, Operator, OrderBy, OrderDirection, Project, ProjectSync, QueryOptions, QueryPage, RetryOptions, RizzbaseCloudOptions, RizzbaseOptions, SyncConflict, SyncIdentityInfo, SyncOperation, Yap, YapInput } from "./types.js";
+export type { BatchMutation, CloudKey, CloudProject, CloudSyncResult, CloudSyncWork, CloudUsage, Collection, DoctorReport, Document, DocumentInput, DocumentQueryPage, Event, EventPage, EventQueryOptions, Filter, IndexDefinition, JsonValue, JsonPrimitive, LockDiagnostics, LockMetadata, Lobby, Operator, OrderBy, OrderDirection, Project, ProjectSync, QueryOptions, QueryPage, RetryOptions, RizzbaseCloudOptions, RizzbaseOptions, SyncConflict, SyncIdentityInfo, SyncOperation, Yap, YapInput } from "./types.js";
 
 const MAX_BACKUP_SIZE = 64 << 20;
 const READ_OPERATIONS = new Set(["open", "lobby.list", "yap.get", "yap.list", "yap.query", "event.list", "event.query", "index.list"]);

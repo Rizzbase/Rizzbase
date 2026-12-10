@@ -58,9 +58,14 @@ version = await cloud.push(project.id, "field-notes.rizz", version);
 A push that starts from an old version throws `RizzbaseError` with code
 `VERSION_CONFLICT` and writes nothing; pull again and push from the fresh
 version. Server errors surface with the API code itself, such as
-`PROJECT_LIMIT_REACHED` or `INVALID_API_KEY`. Keys are managed with
-`cloud.createKey(name)` and `cloud.revokeKey(keyId)`; a created key shows
-its plain value once, on the returned object, and never again.
+`PROJECT_LIMIT_REACHED` or `INVALID_API_KEY`. Use `cloud.sync(projectId, path, work)` for pull, local work, and push in
+one helper. On conflict it saves your changed copy aside, pulls the fresh
+copy, and throws `VERSION_CONFLICT` with `conflictPath` in `error.context`.
+Keys are managed with `cloud.listKeys()`, `cloud.createKey(name)`, and
+`cloud.revokeKey(keyId)`; a created key shows its plain value once, on the
+returned object, and never again. `cloud.usage()` reads account usage.
+Cloud keys are account keys, not project scoped keys, so keep them server
+side. See the Supabase auth bridge guide in `docs/supabase-auth-bridge.md`.
 
 Indexes are managed with `createIndex(name, fieldPath)`, `listIndexes()`,
 and `dropIndex(name)`. They are stored in an encrypted sidecar, and queries

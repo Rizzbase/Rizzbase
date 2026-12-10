@@ -174,9 +174,15 @@ version, err = cloud.Push(ctx, project.ID, "field-notes.rizz", version)
 A push that starts from an old version fails with `CodeVersionConflict` and
 writes nothing; pull again and push from the fresh version. Server errors
 surface with the API code itself, such as `CodeProjectLimitReached` or
-`CodeInvalidAPIKey`. Keys are managed with `cloud.CreateKey(ctx, name)` and
+`CodeInvalidAPIKey`. Use `cloud.Sync(ctx, projectID, path, work)` for pull,
+local work, and push in one helper. On conflict it saves your changed copy
+aside, pulls the fresh copy, and returns `CodeVersionConflict` with
+`conflictPath` in `Error.Context`. Keys are managed with
+`cloud.ListKeys(ctx)`, `cloud.CreateKey(ctx, name)`, and
 `cloud.RevokeKey(ctx, keyID)`; a created key shows its plain value once, on
-the returned value, and never again.
+the returned value, and never again. `cloud.Usage(ctx)` reads account usage.
+Cloud keys are account keys, not project scoped keys, so keep them server
+side. See the Supabase auth bridge guide in `docs/supabase-auth-bridge.md`.
 
 From the repository root, build the test engines and run the shared fixture
 adapters as described in [`conformance/README.md`](../../conformance/README.md).

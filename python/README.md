@@ -143,9 +143,14 @@ version = cloud.push(project.id, "field-notes.rizz", expected_version=version)
 A push that starts from an old version raises `RizzbaseError` with code
 `VERSION_CONFLICT` and writes nothing; pull again and push from the fresh
 version. Server errors surface with the API code itself, such as
-`PROJECT_LIMIT_REACHED` or `INVALID_API_KEY`. Keys are managed with
-`cloud.create_key(name)` and `cloud.revoke_key(key_id)`; a created key shows
-its plain value once, on the returned object, and never again.
+`PROJECT_LIMIT_REACHED` or `INVALID_API_KEY`. Use `cloud.sync(project_id, path, work)` for pull, local work, and push in
+one helper. On conflict it saves your changed copy aside, pulls the fresh
+copy, and raises `VERSION_CONFLICT` with `conflict_path` in `error.context`.
+Keys are managed with `cloud.list_keys()`, `cloud.create_key(name)`, and
+`cloud.revoke_key(key_id)`; a created key shows its plain value once, on the
+returned object, and never again. `cloud.usage()` reads account usage.
+Cloud keys are account keys, not project scoped keys, so keep them server
+side. See the Supabase auth bridge guide in `docs/supabase-auth-bridge.md`.
 
 See the [SDK overview](https://github.com/pazti/Rizz-Base/blob/main/docs/sdks.md),
 [conformance fixtures](https://github.com/pazti/Rizz-Base/blob/main/conformance/README.md),

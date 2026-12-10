@@ -33,6 +33,7 @@ type fakeKey struct {
 	user    string
 	plain   string
 	revoked bool
+	name    string
 }
 
 type fakeProject struct {
@@ -44,7 +45,7 @@ type fakeProject struct {
 
 func newFakeCloud() *fakeCloud {
 	return &fakeCloud{
-		keys:     map[string]*fakeKey{"key-seed": {user: "user-1", plain: cloudSeedKey}},
+		keys:     map[string]*fakeKey{"key-seed": {user: "user-1", plain: cloudSeedKey, name: "Seed"}},
 		projects: map[string]*fakeProject{},
 		files:    map[string][]byte{},
 	}
@@ -174,9 +175,44 @@ func (f *fakeCloud) handler() http.Handler {
 		}
 		writeError(w, 404, "NOT_FOUND", "No route matches that path.")
 	})
+	mux.HandleFunc("/usage", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		user, ok := f.auth(w, r)
+		if !ok {
+			return
+		}
+		count := 0
+		storage := 0
+		for _, p := range f.projects {
+			if p.user == user {
+				count++
+				storage += len(f.files[p.id])
+			}
+		}
+		writeJSON(w, 200, map[string]any{"projectCount": count, "projectLimit": 3, "storageBytes": storage, "storageLimitBytes": 100 * 1024 * 1024})
+	})
 	mux.HandleFunc("/keys", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if r.Method == http.MethodGet {
+			user, ok := f.auth(w, r)
+			if !ok {
+				return
+			}
+			keys := []map[string]any{}
+			for id, record := range f.keys {
+				if record.user == user {
+					var revokedAt any
+					if record.revoked {
+						revokedAt = "2026-12-02 01:00:00"
+					}
+					keys = append(keys, map[string]any{"id": id, "name": record.name, "createdAt": "2026-12-02 00:00:00", "lastUsedAt": nil, "revokedAt": revokedAt})
+				}
+			}
+			writeJSON(w, 200, map[string]any{"keys": keys})
+			return
+		}
 		if r.Method != http.MethodPost {
 			writeError(w, 404, "NOT_FOUND", "No route matches that path.")
 			return
@@ -191,10 +227,11 @@ func (f *fakeCloud) handler() http.Handler {
 		json.NewDecoder(r.Body).Decode(&body)
 		plain := "rzb_" + f.nextID("plain")
 		keyID := f.nextID("key")
-		f.keys[keyID] = &fakeKey{user: user, plain: plain}
 		name := body.Name
+		f.keys[keyID] = &fakeKey{user: user, plain: plain, name: name}
 		if name == "" {
 			name = "Untitled key"
+			f.keys[keyID].name = name
 		}
 		writeJSON(w, 201, map[string]any{"key": map[string]any{"id": keyID, "name": name, "apiKey": plain, "createdAt": "2026-12-02 00:00:00"}})
 	})
@@ -411,4 +448,84 @@ func TestCloudKeyCreateAndRevoke(t *testing.T) {
 	}
 	_, err = other.ListProjects(ctx)
 	expectCloudCode(t, err, CodeInvalidAPIKey)
+}
+
+
+func TestCloudKeyListingUsageAndSync(t *testing.T) {
+	ctx := context.Background()
+	client, _ := cloudTestClient(t)
+	local := filepath.Join(t.TempDir(), "sync.rizz")
+	project, err := client.CreateProject(ctx, "Sync Notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := client.Sync(ctx, project.ID, local, func(ctx context.Context, state CloudSyncWork) error {
+		if state.Pulled || state.Version != 1 {
+			t.Fatalf("state = %+v", state)
+		}
+		return os.WriteFile(local, []byte("sync-one"), 0o600)
+	})
+	if err != nil || first.Version != 2 || first.Pulled {
+		t.Fatalf("first = %+v, %v", first, err)
+	}
+	second, err := client.Sync(ctx, project.ID, local, func(ctx context.Context, state CloudSyncWork) error {
+		if !state.Pulled {
+			t.Fatalf("state = %+v", state)
+		}
+		data, _ := os.ReadFile(local)
+		if string(data) != "sync-one" {
+			t.Fatalf("data = %q", data)
+		}
+		return os.WriteFile(local, []byte("sync-two"), 0o600)
+	})
+	if err != nil || second.Version != 3 {
+		t.Fatalf("second = %+v, %v", second, err)
+	}
+	keys, err := client.ListKeys(ctx)
+	if err != nil || len(keys) != 1 || keys[0].Name != "Seed" || keys[0].APIKey != "" {
+		t.Fatalf("keys = %+v, %v", keys, err)
+	}
+	usage, err := client.Usage(ctx)
+	if err != nil || usage.ProjectCount != 1 || usage.ProjectLimit != 3 || usage.StorageBytes != int64(len("sync-two")) {
+		t.Fatalf("usage = %+v, %v", usage, err)
+	}
+}
+
+func TestCloudSyncConflictSavesLocalCopyAndPullsFresh(t *testing.T) {
+	ctx := context.Background()
+	client, _ := cloudTestClient(t)
+	dir := t.TempDir()
+	local := filepath.Join(dir, "conflict.rizz")
+	other := filepath.Join(dir, "other.rizz")
+	project, err := client.CreateProject(ctx, "Conflict Notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(local, []byte("base"), 0o600)
+	if _, err := client.Push(ctx, project.ID, local, 1); err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Sync(ctx, project.ID, local, func(ctx context.Context, state CloudSyncWork) error {
+		os.WriteFile(local, []byte("my-change"), 0o600)
+		os.WriteFile(other, []byte("fresh-change"), 0o600)
+		_, pushErr := client.Push(ctx, project.ID, other, 2)
+		return pushErr
+	})
+	expectCloudCode(t, err, CodeVersionConflict)
+	var sdkErr *Error
+	if !errors.As(err, &sdkErr) {
+		t.Fatalf("err = %T", err)
+	}
+	conflictPath, _ := sdkErr.Context["conflictPath"].(string)
+	data, _ := os.ReadFile(conflictPath)
+	if string(data) != "my-change" {
+		t.Fatalf("conflict data = %q", data)
+	}
+	if sdkErr.Context["freshVersion"] != 3 {
+		t.Fatalf("context = %+v", sdkErr.Context)
+	}
+	data, _ = os.ReadFile(local)
+	if string(data) != "fresh-change" {
+		t.Fatalf("local data = %q", data)
+	}
 }

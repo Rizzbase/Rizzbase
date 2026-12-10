@@ -8,6 +8,8 @@ encrypted Project files:
 - [`journal.mjs`](./journal.mjs): encrypted personal journal entries.
 - [`expenses.mjs`](./expenses.mjs): offline expense tracker using integer
   minor units for exact totals.
+- [`supabase-auth-bridge.mjs`](./supabase-auth-bridge.mjs): server side
+  Supabase Auth verification, user to project mapping, and cloud sync.
 
 The journal and expense apps use the neutral Collection and Document API.
 They are examples of the Rizzbase niche: private personal data that stays on
