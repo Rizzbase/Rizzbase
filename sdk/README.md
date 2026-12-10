@@ -1,6 +1,7 @@
 # Rizzbase SDK
 
-Local-first encrypted Projects, Lobbies and Yaps for Node.js 20+.
+Local-first encrypted Projects, Collections and Documents for Node.js 20+.
+Lobby and Yap remain supported aliases.
 
 ```sh
 npm install rizzbase
@@ -12,9 +13,9 @@ import { Rizzbase } from "rizzbase";
 const db = new Rizzbase("./my-project.rizz", getPassphrasePrivately());
 await db.open();
 
-const lobby = await db.createLobby("general");
-await db.createYap(lobby.id, "welcome", { message: "hello" });
-const found = await db.query(lobby.id)
+const collection = await db.createCollection("general");
+await db.createDocument(collection.id, "welcome", { message: "hello" });
+const found = await db.queryCollection(collection.id)
   .where("message", "==", "hello")
   .orderBy("message", "asc")
   .limit(10)
@@ -25,9 +26,11 @@ const restored = new Rizzbase("./restored.rizz", getPassphrasePrivately());
 await restored.importBackup("./backup.json");
 ```
 
-Install the Go engine separately, then provide it using the `binaryPath`
-option, `RIZZBASE_BINARY`, or `PATH` (in that order). The SDK never downloads
-an engine. It checks the engine version and project format before use. A new Project is created with
+Install the Go engine separately, or explicitly call `installEngine()` which
+downloads only on that call, verifies the exact release checksum, installs
+atomically, and returns the path without executing it. Then provide the engine
+using the `binaryPath` option, `RIZZBASE_BINARY`, or `PATH` (in that order).
+The SDK never downloads an engine automatically. It checks the engine version and project format before use. A new Project is created with
 `await db.create("Project name")`; `open()` opens an existing Project.
 
 ## Mini Cloud

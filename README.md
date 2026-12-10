@@ -73,8 +73,10 @@ SDKs or a hosted service. See the [cloud overview](cloud/README.md) and
 
 ## Install
 
-> **Important: the SDKs never download the engine.** Install the engine
-> separately first, then install the language SDK you want to use.
+> **Important: the SDKs never download the engine automatically.** Install
+> the engine separately, or explicitly call the SDK install helper described
+> in [Engine installation](docs/installation.md). It downloads only when you
+> call it and verifies the release checksum before installing.
 
 ### 1. Install the engine
 
@@ -141,15 +143,17 @@ each SDK: Node.js uses `binaryPath`, Python uses `binary_path`, and Go uses
 - **Python** — Python 3.10+, install with `python -m pip install rizzbase`.
 - **Go** — Go 1.24+, install with `go get github.com/pazti/Rizz-Base/sdk/go`.
 
-[SDKs](docs/sdks.md) never download the engine automatically; provide it using
-the constructor option, `RIZZBASE_BINARY`, or `PATH`. See the [Node.js guide](docs/node-sdk.md),
+[SDKs](docs/sdks.md) never download the engine automatically. An explicit
+`installEngine` / `install_engine` / `InstallEngine` helper is available when
+you choose it; otherwise provide the engine using the constructor option,
+`RIZZBASE_BINARY`, or `PATH`. Neutral Collection and Document aliases sit
+beside Lobby and Yap in every SDK. See the [Node.js guide](docs/node-sdk.md),
 [Python SDK guide](python/README.md), [Go SDK guide](sdk/go/README.md), [installers and conformance details](docs/installation.md),
 [conformance fixtures](conformance/README.md), [V1 file-format specification](docs/format-v1.md),
 and [runnable examples](examples/README.md).
 
 > **What's new since 1.1.0:** checksum-verifying engine installers, Python and
-> Go SDKs, and safer engine discovery and compatibility checks. The SDKs still
-> require an engine you install or build yourself.
+> Go SDKs, and safer engine discovery and compatibility checks.
 
 ## 60-second quick start
 

@@ -2,7 +2,8 @@
 
 The Go SDK is a process client for the separately installed Rizzbase engine.
 It uses the same JSON-over-stdin/stdout protocol as the Node.js and Python
-SDKs. It never downloads the engine.
+SDKs. It never downloads the engine automatically; `InstallEngine` is an explicit
+checksum verified helper that runs only when called.
 
 ## Install
 
@@ -14,8 +15,10 @@ The module version is supplied by repository tags rather than a version field
 in `go.mod`; for example, the Go 1.3.0 module tag is
 `sdk/go/v1.3.0`.
 
-Install the engine separately and put `rizzbase` on `PATH`, set
-`RIZZBASE_BINARY`, or provide an explicit trusted executable path.
+Install the engine separately, or call `rizzbase.InstallEngine(ctx, rizzbase.InstallOptions{})`
+to download and checksum verify it on explicit request. Then put `rizzbase`
+on `PATH`, set `RIZZBASE_BINARY`, or provide an explicit trusted executable
+path. The helper returns the installed path and does not execute it.
 
 ## Quick start
 
@@ -49,18 +52,18 @@ func main() {
 		}
 	}
 
-	lobby, err := db.CreateLobby(ctx, "notes")
+	collection, err := db.CreateCollection(ctx, "notes")
 	if err != nil {
 		log.Fatal(err)
 	}
-	if _, err := db.CreateYap(ctx, lobby.ID, "hello", map[string]any{
+	if _, err := db.CreateDocument(ctx, collection.ID, "hello", map[string]any{
 		"title": "Hello, local storage",
 		"score": 10,
 	}); err != nil {
 		log.Fatal(err)
 	}
 
-	page, err := db.Query(lobby.ID).
+	page, err := db.QueryCollection(collection.ID).
 		Where("score", rizzbase.GreaterEqual, 5).
 		OrderBy("score", rizzbase.Descending).
 		Limit(20).
@@ -85,10 +88,13 @@ Create a client with `New(path, passphrase, options...)`; project paths must
 end in `.rizz`. All engine operations take a `context.Context`.
 
 - Project: `Create`, `CreatePaged`, `MigrateToPaged`, `Open`, `Doctor`, `Export`, `ImportBackup`
-- Lobby: `CreateLobby`, `ListLobbies`, `DeleteLobby`, `ApplyBatch`
-- Yap: `CreateYap`, `CreateYaps` (atomic batches of 1–1000), `GetYap`,
-  `ListYaps`, `UpdateYap`, `DeleteYap`
-- Queries: `QueryYaps`, `QueryYapPage`, and immutable `Query` builder with
+- Collection: `CreateCollection`, `ListCollections`, `DeleteCollection`,
+  `ApplyBatch`; Lobby names remain identical aliases
+- Document: `CreateDocument`, `CreateDocuments` (atomic batches of 1–1000),
+  `GetDocument`, `ListDocuments`, `UpdateDocument`, `DeleteDocument`; Yap
+  names remain identical aliases
+- Queries: `QueryDocuments`, `QueryDocumentPage`, and immutable
+  `QueryCollection` builder with
   `Where`, `OrderBy`, `Limit`, `After`, `Exec`, and `ExecPage`
 - Indexes: `CreateIndex`, `ListIndexes`, and `DropIndex`, stored in an
   encrypted sidecar; queries use a usable index automatically with scan

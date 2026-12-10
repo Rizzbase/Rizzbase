@@ -10,7 +10,15 @@ export type BatchMutation =
   | { operation: "lobby.delete"; lobbyId: string }
   | { operation: "yap.create"; lobbyId: string; yapId: string; data: JsonValue }
   | { operation: "yap.update"; lobbyId: string; yapId: string; data: JsonValue }
-  | { operation: "yap.delete"; lobbyId: string; yapId: string };
+  | { operation: "yap.delete"; lobbyId: string; yapId: string }
+  // Neutral aliases for the same mutations. They are mapped to the
+  // lobby and yap operations above before reaching the engine.
+  | { operation: "collection.create"; collectionId: string; name: string }
+  | { operation: "collection.update"; collectionId: string; name: string }
+  | { operation: "collection.delete"; collectionId: string }
+  | { operation: "document.create"; collectionId: string; documentId: string; data: JsonValue }
+  | { operation: "document.update"; collectionId: string; documentId: string; data: JsonValue }
+  | { operation: "document.delete"; collectionId: string; documentId: string };
 export interface IndexDefinition { name: string; fieldPath: string }
 export interface QueryPage<T = JsonValue> { yaps: Yap<T>[]; nextCursor: string }
 export interface Lobby {
@@ -19,6 +27,14 @@ export interface Lobby {
   createdAt: string;
   yaps: Record<string, JsonValue>;
 }
+/** Neutral alias for Lobby. The underlying shape is unchanged. */
+export type Collection = Lobby;
+/** Neutral alias for Yap. The underlying shape is unchanged. */
+export type Document<T = JsonValue> = Yap<T>;
+/** Neutral alias for YapInput. The underlying shape is unchanged. */
+export type DocumentInput<T = JsonValue> = YapInput<T>;
+/** Neutral alias for QueryPage. The underlying shape is unchanged. */
+export type DocumentQueryPage<T = JsonValue> = QueryPage<T>;
 export interface Project {
   version: number;
   projectId?: string;

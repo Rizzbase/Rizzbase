@@ -3,11 +3,13 @@ import { dirname, join, resolve } from "node:path";
 import { ensureCompatibleEngine, resolveBinary } from "./binary.js";
 import { RizzbaseError } from "./errors.js";
 import { callEngine } from "./transport.js";
-import type { BatchMutation, DoctorReport, Event, EventPage, EventQueryOptions, Filter, IndexDefinition, JsonValue, Lobby, Operator, OrderDirection, Project, QueryOptions, QueryPage, RetryOptions, RizzbaseOptions, SyncIdentityInfo, Yap, YapInput } from "./types.js";
+import type { BatchMutation, Collection, DoctorReport, Document, DocumentInput, DocumentQueryPage, Event, EventPage, EventQueryOptions, Filter, IndexDefinition, JsonValue, Lobby, Operator, OrderDirection, Project, QueryOptions, QueryPage, RetryOptions, RizzbaseOptions, SyncIdentityInfo, Yap, YapInput } from "./types.js";
 export { RizzbaseCloud } from "./cloud.js";
 export { RizzbaseError } from "./errors.js";
+export { installEngine } from "./install.js";
 export type { ErrorCode } from "./errors.js";
-export type { BatchMutation, CloudKey, CloudProject, DoctorReport, Event, EventPage, EventQueryOptions, Filter, IndexDefinition, JsonValue, JsonPrimitive, LockDiagnostics, LockMetadata, Lobby, Operator, OrderBy, OrderDirection, Project, ProjectSync, QueryOptions, QueryPage, RetryOptions, RizzbaseCloudOptions, RizzbaseOptions, SyncConflict, SyncIdentityInfo, SyncOperation, Yap, YapInput } from "./types.js";
+export type { InstallEngineOptions } from "./install.js";
+export type { BatchMutation, CloudKey, Collection, DoctorReport, Document, DocumentInput, DocumentQueryPage, Event, EventPage, EventQueryOptions, Filter, IndexDefinition, JsonValue, JsonPrimitive, LockDiagnostics, LockMetadata, Lobby, Operator, OrderBy, OrderDirection, Project, ProjectSync, QueryOptions, QueryPage, RetryOptions, RizzbaseCloudOptions, RizzbaseOptions, SyncConflict, SyncIdentityInfo, SyncOperation, Yap, YapInput } from "./types.js";
 
 const MAX_BACKUP_SIZE = 64 << 20;
 const READ_OPERATIONS = new Set(["open", "lobby.list", "yap.get", "yap.list", "yap.query", "event.list", "event.query", "index.list"]);
@@ -86,48 +88,79 @@ function exportError(error: unknown): RizzbaseError {
   return new RizzbaseError("Could not export the Project to a JSON backup.", "EXPORT_FAILED", { cause: error });
 }
 
-function validateBatchMutations(mutations: readonly BatchMutation[]): void {
+type CanonicalBatchMutation =
+  | { operation: "lobby.create"; lobbyId: string; name: string }
+  | { operation: "lobby.update"; lobbyId: string; name: string }
+  | { operation: "lobby.delete"; lobbyId: string }
+  | { operation: "yap.create"; lobbyId: string; yapId: string; data: JsonValue }
+  | { operation: "yap.update"; lobbyId: string; yapId: string; data: JsonValue }
+  | { operation: "yap.delete"; lobbyId: string; yapId: string };
+
+function validateBatchMutations(mutations: readonly BatchMutation[]): CanonicalBatchMutation[] {
   if (!Array.isArray(mutations) || mutations.length === 0 || mutations.length > 100) {
     invalid("mutations must be a non-empty array of at most 100 items.");
   }
+  const definitions: Record<string, {
+    canonical: CanonicalBatchMutation["operation"];
+    collectionField: string;
+    documentField?: string;
+    allowed: string[];
+  }> = {
+    "lobby.create": { canonical: "lobby.create", collectionField: "lobbyId", allowed: ["operation", "lobbyId", "name"] },
+    "lobby.update": { canonical: "lobby.update", collectionField: "lobbyId", allowed: ["operation", "lobbyId", "name"] },
+    "lobby.delete": { canonical: "lobby.delete", collectionField: "lobbyId", allowed: ["operation", "lobbyId"] },
+    "yap.create": { canonical: "yap.create", collectionField: "lobbyId", documentField: "yapId", allowed: ["operation", "lobbyId", "yapId", "data"] },
+    "yap.update": { canonical: "yap.update", collectionField: "lobbyId", documentField: "yapId", allowed: ["operation", "lobbyId", "yapId", "data"] },
+    "yap.delete": { canonical: "yap.delete", collectionField: "lobbyId", documentField: "yapId", allowed: ["operation", "lobbyId", "yapId"] },
+    "collection.create": { canonical: "lobby.create", collectionField: "collectionId", allowed: ["operation", "collectionId", "name"] },
+    "collection.update": { canonical: "lobby.update", collectionField: "collectionId", allowed: ["operation", "collectionId", "name"] },
+    "collection.delete": { canonical: "lobby.delete", collectionField: "collectionId", allowed: ["operation", "collectionId"] },
+    "document.create": { canonical: "yap.create", collectionField: "collectionId", documentField: "documentId", allowed: ["operation", "collectionId", "documentId", "data"] },
+    "document.update": { canonical: "yap.update", collectionField: "collectionId", documentField: "documentId", allowed: ["operation", "collectionId", "documentId", "data"] },
+    "document.delete": { canonical: "yap.delete", collectionField: "collectionId", documentField: "documentId", allowed: ["operation", "collectionId", "documentId"] },
+  };
+  const normalized: CanonicalBatchMutation[] = [];
   for (const mutation of mutations) {
     if (!mutation || typeof mutation !== "object" || Array.isArray(mutation) ||
       (Object.getPrototypeOf(mutation) !== Object.prototype && Object.getPrototypeOf(mutation) !== null)) {
       invalid("Each batch mutation must be a plain object.");
     }
     const item = mutation as unknown as Record<string, unknown>;
-    const allowedByOperation: Record<string, string[]> = {
-      "lobby.create": ["operation", "lobbyId", "name"],
-      "lobby.update": ["operation", "lobbyId", "name"],
-      "lobby.delete": ["operation", "lobbyId"],
-      "yap.create": ["operation", "lobbyId", "yapId", "data"],
-      "yap.update": ["operation", "lobbyId", "yapId", "data"],
-      "yap.delete": ["operation", "lobbyId", "yapId"],
-    };
     const operation = item.operation;
-    const allowed = typeof operation === "string" ? allowedByOperation[operation] : undefined;
-    if (!allowed) invalid("Unsupported batch mutation operation.");
+    const definition = typeof operation === "string" ? definitions[operation] : undefined;
+    if (!definition) invalid("Unsupported batch mutation operation.");
     for (const key of Object.keys(mutation)) {
-      if (!allowed.includes(key)) invalid(`Unexpected field in ${String(operation)}: ${key}.`);
+      if (!definition.allowed.includes(key)) invalid(`Unexpected field in ${String(operation)}: ${key}.`);
     }
-    for (const key of allowed) {
+    for (const key of definition.allowed) {
       if (!(key in mutation)) invalid(`${String(operation)} requires ${key}.`);
     }
-    if (typeof item.lobbyId !== "string" || !item.lobbyId.trim() || Buffer.byteLength(item.lobbyId) > 128) {
-      invalid("Lobby IDs must be between 1 and 128 bytes.");
+    const neutral = String(operation).startsWith("collection.") || String(operation).startsWith("document.");
+    const lobbyId = item[definition.collectionField];
+    if (typeof lobbyId !== "string" || !lobbyId.trim() || Buffer.byteLength(lobbyId) > 128) {
+      invalid(`${neutral ? "Collection" : "Lobby"} IDs must be between 1 and 128 bytes.`);
     }
-    if (String(operation).startsWith("lobby.")) {
-      if (operation !== "lobby.delete" &&
-        (typeof item.name !== "string" || !item.name.trim() || Buffer.byteLength(item.name) > 256)) {
-        invalid("Lobby names must be between 1 and 256 bytes.");
+    if (definition.canonical === "lobby.delete") {
+      normalized.push({ operation: definition.canonical, lobbyId });
+    } else if (definition.canonical === "lobby.create" || definition.canonical === "lobby.update") {
+      if (typeof item.name !== "string" || !item.name.trim() || Buffer.byteLength(item.name) > 256) {
+        invalid(`${neutral ? "Collection" : "Lobby"} names must be between 1 and 256 bytes.`);
       }
+      normalized.push({ operation: definition.canonical, lobbyId, name: item.name });
     } else {
-      if (typeof item.yapId !== "string" || !item.yapId.trim() || Buffer.byteLength(item.yapId) > 128) {
-        invalid("Yap IDs must be between 1 and 128 bytes.");
+      const yapId = item[definition.documentField!];
+      if (typeof yapId !== "string" || !yapId.trim() || Buffer.byteLength(yapId) > 128) {
+        invalid(`${neutral ? "Document" : "Yap"} IDs must be between 1 and 128 bytes.`);
       }
-      if (operation !== "yap.delete") validateJson(item.data);
+      if (definition.canonical === "yap.delete") {
+        normalized.push({ operation: definition.canonical, lobbyId, yapId });
+      } else {
+        validateJson(item.data);
+        normalized.push({ operation: definition.canonical, lobbyId, yapId, data: item.data as JsonValue });
+      }
     }
   }
+  return normalized;
 }
 
 function validateIndexName(name: string): void {
@@ -265,8 +298,8 @@ export class Rizzbase {
     await this.request("index.drop", { indexName: name });
   }
   async applyBatch(mutations: readonly BatchMutation[]): Promise<void> {
-    validateBatchMutations(mutations);
-    await this.request("project.batch", { mutations });
+    const normalized = validateBatchMutations(mutations);
+    await this.request("project.batch", { mutations: normalized });
   }
   async createYap<T extends JsonValue>(lobbyId: string, yapId: string, data: T): Promise<Yap<T>> {
     validateJson(data);
@@ -325,32 +358,90 @@ export class Rizzbase {
     return (await this.request("yap.query", { lobbyId, query: options })).page as QueryPage<T>;
   }
   query<T = JsonValue>(lobbyId: string): YapQuery<T> { return new YapQuery<T>(this, lobbyId); }
+
+  // Neutral aliases. Collections are Lobbies and Documents are Yaps; these
+  // delegate to the methods above and return the same shapes.
+  async createCollection(name: string): Promise<Collection> { return this.createLobby(name); }
+  async listCollections(): Promise<Collection[]> { return this.listLobbies(); }
+  async deleteCollection(collectionId: string): Promise<void> { return this.deleteLobby(collectionId); }
+  async createDocument<T extends JsonValue>(collectionId: string, documentId: string, data: T): Promise<Document<T>> {
+    return this.createYap(collectionId, documentId, data);
+  }
+  async createDocuments<T extends JsonValue>(collectionId: string, documents: readonly DocumentInput<T>[]): Promise<Document<T>[]> {
+    return this.createYaps(collectionId, documents);
+  }
+  async getDocument<T = JsonValue>(collectionId: string, documentId: string): Promise<T> {
+    return this.getYap(collectionId, documentId);
+  }
+  async listDocuments<T = JsonValue>(collectionId: string): Promise<Document<T>[]> {
+    return this.listYaps(collectionId);
+  }
+  async updateDocument<T extends JsonValue>(collectionId: string, documentId: string, data: T): Promise<Document<T>> {
+    return this.updateYap(collectionId, documentId, data);
+  }
+  async deleteDocument(collectionId: string, documentId: string): Promise<void> {
+    return this.deleteYap(collectionId, documentId);
+  }
+  async queryDocuments<T = JsonValue>(collectionId: string, options: QueryOptions = {}): Promise<Document<T>[]> {
+    return this.queryYaps(collectionId, options);
+  }
+  async queryDocumentPage<T = JsonValue>(collectionId: string, options: QueryOptions = {}): Promise<DocumentQueryPage<T>> {
+    return this.queryYapPage(collectionId, options);
+  }
+  queryCollection<T = JsonValue>(collectionId: string): DocumentQuery<T> { return new DocumentQuery<T>(this, collectionId); }
 }
 
 /** Immutable builder: each where/limit returns a new query. */
 export class YapQuery<T = JsonValue> {
-  constructor(private readonly db: Rizzbase, private readonly lobbyId: string, private readonly options: QueryOptions = {}) {}
+  constructor(protected readonly db: Rizzbase, protected readonly lobbyId: string, protected readonly options: QueryOptions = {}) {}
+  protected clone(options: QueryOptions): YapQuery<T> {
+    return new YapQuery<T>(this.db, this.lobbyId, options);
+  }
   where(field: string, operator: Operator, value: JsonValue): YapQuery<T> {
     const filter: Filter = { field, operator, value };
     const options = { ...this.options, where: [...(this.options.where ?? []), filter] };
     validateQuery(options);
-    return new YapQuery<T>(this.db, this.lobbyId, options);
+    return this.clone(options);
   }
   limit(n: number): YapQuery<T> {
     const options = { ...this.options, limit: n };
     validateQuery(options);
-    return new YapQuery<T>(this.db, this.lobbyId, options);
+    return this.clone(options);
   }
   orderBy(field: string, direction: OrderDirection = "asc"): YapQuery<T> {
     const options = { ...this.options, orderBy: { field, direction } };
     validateQuery(options);
-    return new YapQuery<T>(this.db, this.lobbyId, options);
+    return this.clone(options);
   }
   after(cursor: string): YapQuery<T> {
     const options = { ...this.options, cursor };
     validateQuery(options);
-    return new YapQuery<T>(this.db, this.lobbyId, options);
+    return this.clone(options);
   }
   async exec(): Promise<Yap<T>[]> { return this.db.queryYaps<T>(this.lobbyId, this.options); }
   async execPage(): Promise<QueryPage<T>> { return this.db.queryYapPage<T>(this.lobbyId, this.options); }
+}
+
+/**
+ * Neutral alias for YapQuery with the same immutable builder behaviour.
+ * Chained calls keep returning DocumentQuery instances.
+ */
+export class DocumentQuery<T = JsonValue> extends YapQuery<T> {
+  protected override clone(options: QueryOptions): DocumentQuery<T> {
+    return new DocumentQuery<T>(this.db, this.lobbyId, options);
+  }
+  override where(field: string, operator: Operator, value: JsonValue): DocumentQuery<T> {
+    return super.where(field, operator, value) as DocumentQuery<T>;
+  }
+  override limit(n: number): DocumentQuery<T> {
+    return super.limit(n) as DocumentQuery<T>;
+  }
+  override orderBy(field: string, direction: OrderDirection = "asc"): DocumentQuery<T> {
+    return super.orderBy(field, direction) as DocumentQuery<T>;
+  }
+  override after(cursor: string): DocumentQuery<T> {
+    return super.after(cursor) as DocumentQuery<T>;
+  }
+  override async exec(): Promise<Document<T>[]> { return super.exec(); }
+  override async execPage(): Promise<DocumentQueryPage<T>> { return super.execPage(); }
 }

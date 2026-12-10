@@ -1,7 +1,8 @@
 # Install the engine binary
 
-You do **not** need npm to run Rizzbase. Install the engine yourself; the SDK
-never downloads or executes a binary implicitly.
+You do **not** need npm to run Rizzbase. Install the engine yourself, or
+explicitly call an SDK install helper. No SDK downloads or executes a binary
+implicitly, and the helper never runs on import, construction, or first use.
 
 ## Linux and macOS
 
@@ -142,4 +143,35 @@ All SDKs resolve the engine in this order:
 3. `rizzbase` (or `rizzbase.exe` on Windows) on `PATH`.
 
 If no executable is found, the SDK reports `BINARY_UNAVAILABLE` with search
-guidance. No SDK downloads a binary.
+guidance. No SDK downloads a binary automatically.
+
+## Explicit SDK install helper
+
+Each SDK exposes an opt in helper for developers who want one command inside
+their own setup flow:
+
+```ts
+import { installEngine } from "rizzbase";
+const binaryPath = await installEngine(); // latest, or { version: "1.3.0" }
+```
+
+```python
+from rizzbase import install_engine
+binary_path = install_engine()  # latest, or version="1.3.0"
+```
+
+```go
+binaryPath, err := rizzbase.InstallEngine(ctx, rizzbase.InstallOptions{})
+```
+
+Calling the helper is the consent step. It resolves the latest stable release
+unless a version is pinned, downloads the platform asset and `SHA256SUMS`,
+requires one exact checksum entry, verifies SHA 256 before touching the
+installed file, then atomically installs into `~/.rizzbase/bin` by default and
+returns that path. A checksum mismatch leaves any existing installation
+unchanged. It does not execute the downloaded binary, edit PATH, or change SDK
+binary resolution; pass the returned path to `binaryPath`, `binary_path`, or
+`WithBinaryPath`, or add its directory to PATH yourself. Custom release URLs
+must use HTTPS, except localhost mirrors used in tests. The helper verifies
+the checksum manifest entry; it does not verify the Sigstore signature, so
+use the manual Cosign flow above when publisher authenticity is required.

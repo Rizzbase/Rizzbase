@@ -1,7 +1,9 @@
 # Rizzbase Python SDK
 
 Python 3.10+ SDK for the local Rizzbase engine. **Install the engine
-separately first; the SDK never downloads or installs it automatically.**
+separately, or explicitly call `install_engine()`; the SDK never downloads
+or installs it automatically.** The helper verifies the exact release
+checksum before installing and returns the path without executing it.
 
 ## Install
 
@@ -30,16 +32,16 @@ db = Rizzbase("./my-project.rizz", getpass("Project passphrase: "))
 db.create("My project")
 # On later runs, use db.open() instead.
 
-lobby = db.create_lobby("general")
-db.create_yap(lobby["id"], "welcome", {"message": "hello"})
-welcome = db.get_yap(lobby["id"], "welcome")
-yaps = (
-    db.query(lobby["id"])
+collection = db.create_collection("general")
+db.create_document(collection["id"], "welcome", {"message": "hello"})
+welcome = db.get_document(collection["id"], "welcome")
+documents = (
+    db.query_collection(collection["id"])
     .where("message", "==", "hello")
     .limit(10)
     .execute()
 )
-page = db.query(lobby["id"]).limit(10).execute_page()
+page = db.query_collection(collection["id"]).limit(10).execute_page()
 # Pass page["nextCursor"] to .cursor(next_cursor) for the next page.
 ```
 
@@ -51,7 +53,7 @@ is also available.
 
 The synchronous API includes project creation/open, paged-project creation
 (`create_paged`) and explicit V1-to-V2 migration (`migrate_to_paged`), backup export/import,
-lobby and Yap CRUD, query filtering/ordering, and indexes
+Collection/Document CRUD with Lobby/Yap aliases, query filtering/ordering, and indexes
 (`create_index`, `list_indexes`, `drop_index`) stored in an encrypted
 sidecar; queries use a usable index automatically with scan fallback.
 Failures raise

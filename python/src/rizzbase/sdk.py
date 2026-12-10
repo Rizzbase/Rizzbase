@@ -350,7 +350,50 @@ def _validate_query(options):
             _invalid("orderBy direction must be asc or desc.")
 
 
+# Neutral collection/document names for batch mutations. Each entry maps a
+# neutral operation to its engine operation and the field names it renames.
+_NEUTRAL_BATCH_OPERATIONS = {
+    "collection.create": ("lobby.create", {"collectionId": "lobbyId", "name": "name"}),
+    "collection.update": ("lobby.update", {"collectionId": "lobbyId", "name": "name"}),
+    "collection.delete": ("lobby.delete", {"collectionId": "lobbyId"}),
+    "document.create": ("yap.create", {"collectionId": "lobbyId", "documentId": "yapId", "data": "data"}),
+    "document.update": ("yap.update", {"collectionId": "lobbyId", "documentId": "yapId", "data": "data"}),
+    "document.delete": ("yap.delete", {"collectionId": "lobbyId", "documentId": "yapId"}),
+}
+
+
+def _translate_batch_mutations(mutations):
+    """Return batch mutations in engine lobby/yap terms.
+
+    Neutral collection/document operations are renamed; legacy operations
+    pass through unchanged, so both spellings may be mixed in one batch.
+    The caller's list and mappings are never modified.
+    """
+    if not isinstance(mutations, list):
+        return mutations
+    translated = []
+    for mutation in mutations:
+        if not isinstance(mutation, dict):
+            translated.append(mutation)
+            continue
+        operation = mutation.get("operation")
+        neutral = _NEUTRAL_BATCH_OPERATIONS.get(operation) if isinstance(operation, str) else None
+        if neutral is None:
+            translated.append(mutation)
+            continue
+        engine_operation, field_names = neutral
+        expected = {"operation", *field_names}
+        if set(mutation) != expected:
+            _invalid(f"{operation} requires exactly: {', '.join(sorted(expected))}.")
+        translated.append({
+            "operation": engine_operation,
+            **{engine_field: mutation[neutral_field] for neutral_field, engine_field in field_names.items()},
+        })
+    return translated
+
+
 def _validate_batch_mutations(mutations):
+    mutations = _translate_batch_mutations(mutations)
     if not isinstance(mutations, list) or not 1 <= len(mutations) <= 100:
         _invalid("mutations must be a non-empty list of at most 100 items.")
     fields = {
@@ -552,6 +595,17 @@ class Rizzbase:
     def delete_lobby(self, lobby_id):
         self._request("lobby.delete", lobbyId=lobby_id)
 
+    # Neutral aliases. A collection is a lobby and a document is a yap;
+    # both spellings operate on exactly the same data.
+    def create_collection(self, name):
+        return self.create_lobby(name)
+
+    def list_collections(self):
+        return self.list_lobbies()
+
+    def delete_collection(self, collection_id):
+        return self.delete_lobby(collection_id)
+
     def create_index(self, name, field_path):
         _validate_index_name(name)
         _validate_index_field_path(field_path)
@@ -565,6 +619,7 @@ class Rizzbase:
         self._request("index.drop", indexName=name)
 
     def apply_batch(self, mutations):
+        mutations = _translate_batch_mutations(mutations)
         _validate_batch_mutations(mutations)
         self._request("project.batch", mutations=mutations)
 
@@ -647,6 +702,34 @@ class Rizzbase:
     def query(self, lobby_id):
         return YapQuery(self, lobby_id)
 
+    # Neutral document aliases for the yap methods above.
+    def create_document(self, collection_id, document_id, data):
+        return self.create_yap(collection_id, document_id, data)
+
+    def create_documents(self, collection_id, documents):
+        return self.create_yaps(collection_id, documents)
+
+    def get_document(self, collection_id, document_id):
+        return self.get_yap(collection_id, document_id)
+
+    def list_documents(self, collection_id):
+        return self.list_yaps(collection_id)
+
+    def update_document(self, collection_id, document_id, data):
+        return self.update_yap(collection_id, document_id, data)
+
+    def delete_document(self, collection_id, document_id):
+        return self.delete_yap(collection_id, document_id)
+
+    def query_documents(self, collection_id, options=None):
+        return self.query_yaps(collection_id, options)
+
+    def query_document_page(self, collection_id, options=None):
+        return self.query_yap_page(collection_id, options)
+
+    def query_collection(self, collection_id):
+        return DocumentQuery(self, collection_id)
+
 
 class YapQuery:
     def __init__(self, database, lobby_id, options=None):
@@ -658,28 +741,32 @@ class YapQuery:
         options = deepcopy(self._options)
         options.setdefault("where", []).append({"field": field, "operator": operator, "value": value})
         _validate_query(options)
-        return YapQuery(self._database, self._lobby_id, options)
+        return type(self)(self._database, self._lobby_id, options)
 
     def order_by(self, field, direction="asc"):
         options = deepcopy(self._options)
         options["orderBy"] = {"field": field, "direction": direction}
         _validate_query(options)
-        return YapQuery(self._database, self._lobby_id, options)
+        return type(self)(self._database, self._lobby_id, options)
 
     def limit(self, count):
         options = deepcopy(self._options)
         options["limit"] = count
         _validate_query(options)
-        return YapQuery(self._database, self._lobby_id, options)
+        return type(self)(self._database, self._lobby_id, options)
 
     def after(self, cursor):
         options = deepcopy(self._options)
         options["cursor"] = cursor
         _validate_query(options)
-        return YapQuery(self._database, self._lobby_id, options)
+        return type(self)(self._database, self._lobby_id, options)
 
     def execute(self):
         return self._database.query_yaps(self._lobby_id, self._options)
 
     def execute_page(self):
         return self._database.query_yap_page(self._lobby_id, self._options)
+
+
+class DocumentQuery(YapQuery):
+    """Neutral alias for :class:`YapQuery`, returned by ``query_collection``."""

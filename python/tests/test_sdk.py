@@ -7,15 +7,18 @@ import unittest
 from unittest.mock import patch
 
 from rizzbase.errors import ErrorCode, RizzbaseError
+from rizzbase import DocumentQuery
 from rizzbase.sdk import (
     _OutputLimitExceeded,
     _parse_version,
     _resolve_binary,
     _run_bounded,
+    _translate_batch_mutations,
     _validate_batch_mutations,
     _validate_json,
     _validate_query,
     Rizzbase,
+    YapQuery,
 )
 
 
@@ -412,6 +415,123 @@ else:
                 ],
             )
             self.assertTrue(all("lockWaitMs" not in item for item in payloads))
+
+
+class NeutralAliasTests(unittest.TestCase):
+    def _database_with_fake_request(self):
+        database = Rizzbase("aliases.rizz", "passphrase", binary_path="missing-engine")
+        calls = []
+
+        def fake_request(operation, **fields):
+            calls.append((operation, fields))
+            return {
+                "lobby": {"id": "collection-1", "name": "general"},
+                "lobbies": [{"id": "collection-1", "name": "general"}],
+                "yap": {"id": "document-1", "data": {"title": "hello"}},
+                "yaps": [{"id": "document-1", "data": {"title": "hello"}}],
+                "data": {"title": "hello"},
+                "page": {"yaps": [], "nextCursor": "next"},
+            }
+
+        database._request = fake_request
+        return database, calls
+
+    def test_collection_and_document_aliases_delegate(self):
+        database, calls = self._database_with_fake_request()
+        self.assertEqual(database.create_collection("general")["id"], "collection-1")
+        self.assertEqual(len(database.list_collections()), 1)
+        self.assertIsNone(database.delete_collection("collection-1"))
+        self.assertEqual(
+            database.create_document("collection-1", "document-1", {"title": "hello"})["id"],
+            "document-1",
+        )
+        self.assertEqual(
+            len(database.create_documents("collection-1", [{"id": "document-1", "data": {}}])),
+            1,
+        )
+        self.assertEqual(database.get_document("collection-1", "document-1"), {"title": "hello"})
+        self.assertEqual(len(database.list_documents("collection-1")), 1)
+        self.assertEqual(
+            database.update_document("collection-1", "document-1", {"title": "updated"})["id"],
+            "document-1",
+        )
+        self.assertIsNone(database.delete_document("collection-1", "document-1"))
+        self.assertEqual(len(database.query_documents("collection-1", {"limit": 5})), 1)
+        self.assertEqual(
+            database.query_document_page("collection-1", {"limit": 5})["nextCursor"],
+            "next",
+        )
+        self.assertEqual(
+            calls,
+            [
+                ("lobby.create", {"name": "general"}),
+                ("lobby.list", {}),
+                ("lobby.delete", {"lobbyId": "collection-1"}),
+                ("yap.create", {"lobbyId": "collection-1", "yapId": "document-1", "data": {"title": "hello"}}),
+                ("yap.bulkCreate", {"lobbyId": "collection-1", "yaps": [{"id": "document-1", "data": {}}]}),
+                ("yap.get", {"lobbyId": "collection-1", "yapId": "document-1"}),
+                ("yap.list", {"lobbyId": "collection-1"}),
+                ("yap.update", {"lobbyId": "collection-1", "yapId": "document-1", "data": {"title": "updated"}}),
+                ("yap.delete", {"lobbyId": "collection-1", "yapId": "document-1"}),
+                ("yap.query", {"lobbyId": "collection-1", "query": {"limit": 5}}),
+                ("yap.query", {"lobbyId": "collection-1", "query": {"limit": 5}}),
+            ],
+        )
+
+    def test_document_query_alias_chains_and_executes(self):
+        database, calls = self._database_with_fake_request()
+        query = database.query_collection("collection-1")
+        self.assertIsInstance(query, DocumentQuery)
+        self.assertIsInstance(query, YapQuery)
+        chained = query.where("title", "==", "hello").order_by("title").limit(2)
+        self.assertIsInstance(chained, DocumentQuery)
+        self.assertEqual(len(chained.execute()), 1)
+        self.assertEqual(chained.after("cursor").execute_page()["nextCursor"], "next")
+        self.assertEqual(calls[0][0], "yap.query")
+        self.assertEqual(calls[0][1]["lobbyId"], "collection-1")
+        self.assertEqual(calls[1][1]["query"]["cursor"], "cursor")
+
+    def test_neutral_batch_operations_translate_without_mutating_input(self):
+        database, calls = self._database_with_fake_request()
+        mutations = [
+            {"operation": "collection.create", "collectionId": "c1", "name": "general"},
+            {"operation": "collection.update", "collectionId": "c1", "name": "renamed"},
+            {"operation": "document.create", "collectionId": "c1", "documentId": "d1", "data": {"n": 1}},
+            {"operation": "document.update", "collectionId": "c1", "documentId": "d1", "data": {"n": 2}},
+            {"operation": "document.delete", "collectionId": "c1", "documentId": "d1"},
+            {"operation": "collection.delete", "collectionId": "c1"},
+            {"operation": "yap.create", "lobbyId": "c2", "yapId": "legacy", "data": None},
+        ]
+        original = json.loads(json.dumps(mutations))
+        database.apply_batch(mutations)
+        self.assertEqual(mutations, original)
+        self.assertEqual(
+            calls,
+            [("project.batch", {"mutations": [
+                {"operation": "lobby.create", "lobbyId": "c1", "name": "general"},
+                {"operation": "lobby.update", "lobbyId": "c1", "name": "renamed"},
+                {"operation": "yap.create", "lobbyId": "c1", "yapId": "d1", "data": {"n": 1}},
+                {"operation": "yap.update", "lobbyId": "c1", "yapId": "d1", "data": {"n": 2}},
+                {"operation": "yap.delete", "lobbyId": "c1", "yapId": "d1"},
+                {"operation": "lobby.delete", "lobbyId": "c1"},
+                {"operation": "yap.create", "lobbyId": "c2", "yapId": "legacy", "data": None},
+            ]})],
+        )
+        _validate_batch_mutations(mutations)
+        self.assertEqual(_translate_batch_mutations(mutations)[0]["operation"], "lobby.create")
+
+    def test_neutral_batch_shape_validation_precedes_engine_spawn(self):
+        database, calls = self._database_with_fake_request()
+        for mutations in (
+            [{"operation": "collection.create", "collectionId": "c1"}],
+            [{"operation": "document.create", "collectionId": "c1", "documentId": "d1", "data": {}, "lobbyId": "x"}],
+            [{"operation": "document.delete", "collectionId": "c1", "yapId": "d1"}],
+        ):
+            with self.subTest(mutations=mutations):
+                with self.assertRaises(RizzbaseError) as caught:
+                    database.apply_batch(mutations)
+                self.assertEqual(caught.exception.code, ErrorCode.INVALID_ARGUMENT)
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":
