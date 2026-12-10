@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@vercel/analytics": "^2.0.1",
+    "@vercel/speed-insights": "^2.1.1",
     "highlight.js": "^11.12.0",
     "marked": "^18.4.0",
     "react": "^19.3.1",
