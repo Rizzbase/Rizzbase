@@ -770,3 +770,5 @@
 .app-shell .content-tabs button{font-size:14px;font-weight:800;color:var(--text-soft);border-radius:999px 999px 0 0}
 .app-shell .content-tabs button.active{background:var(--fill);color:var(--text);border-color:var(--line)}
 @media (max-width:640px){.auth-card{padding:32px 24px 26px}.auth-quote{display:none}.cloud-meter,.cloud-panel{padding:20px}}
+.glass-site .foot .l{font-size:20px;letter-spacing:-.01em;color:var(--text)}
+.glass-site .foot .l .brand-mark{width:36px;height:36px}
