@@ -773,3 +773,11 @@
 .glass-site .foot .l{font-size:20px;letter-spacing:-.01em;color:var(--text)}
 .glass-site .foot .l{gap:4px}
 .glass-site .foot .l .brand-mark{width:42px;height:42px}
+
+/* Route transition skeleton and offline banner */
+.route-skeleton{position:fixed;inset:0;z-index:90;pointer-events:none;display:flex;justify-content:center;align-items:flex-start;padding:118px 20px 20px;background:rgba(247,243,234,.38);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+[data-theme="dark"] .route-skeleton{background:rgba(9,13,11,.42)}
+.route-skeleton-card{width:min(760px,100%);padding:34px 38px;border-radius:28px;background:var(--glass-fill);border:1px solid var(--glass-border);box-shadow:var(--glass-shadow)}
+.offline-banner{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:140;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:center;max-width:min(640px,calc(100vw - 32px));padding:12px 18px;border-radius:999px;background:#14201C;color:#F5F0E1;border:1px solid rgba(255,255,255,.18);box-shadow:0 18px 44px rgba(0,0,0,.28);font-family:"Manrope",system-ui,sans-serif;font-size:13.5px;font-weight:700;text-align:center}
+.offline-banner a{color:#2FD8C4;font-weight:800}
+@media(max-width:640px){.route-skeleton{padding-top:104px}.route-skeleton-card{padding:26px 22px}.offline-banner{border-radius:22px}}

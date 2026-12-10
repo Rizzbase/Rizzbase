@@ -47,6 +47,16 @@ export function Footer({ go }: { go: Go }) {
         <a href={repositoryUrl} target="_blank" rel="noreferrer">
           GitHub
         </a>
+        <a href="https://github.com/Rizzbase" target="_blank" rel="noreferrer">
+          GitHub company
+        </a>
+        <a
+          href="https://www.linkedin.com/company/145545719/"
+          target="_blank"
+          rel="noreferrer"
+        >
+          LinkedIn
+        </a>
         <a href={microsoftStoreUrl} target="_blank" rel="noreferrer">
           Microsoft Store
         </a>

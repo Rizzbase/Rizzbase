@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { Page, Theme } from "./types"
 import { docs as docEntries } from "./docs"
 import Landing from "./pages/Landing"
@@ -43,6 +43,10 @@ export default function App() {
     return parts[0] === "cloud" && parts[1] === "keys" ? "keys" : "main"
   }
   const [page, setPage] = useState<Page>(getPage)
+  const [online, setOnline] = useState<boolean>(() => navigator.onLine)
+  const [routeLoading, setRouteLoading] = useState(false)
+  const routeTimer = useRef<number | undefined>(undefined)
+  const lastHash = useRef(window.location.hash)
   const [, setDocSlug] = useState<string>(getDocSlug)
   const [cloudView, setCloudView] = useState<string>(getCloudView)
   const [theme, setTheme] = useState<Theme>(() => {
@@ -57,12 +61,30 @@ export default function App() {
 
   useEffect(() => {
     const sync = () => {
+      if (window.location.hash !== lastHash.current) {
+        lastHash.current = window.location.hash
+        setRouteLoading(true)
+        window.clearTimeout(routeTimer.current)
+        routeTimer.current = window.setTimeout(
+          () => setRouteLoading(false),
+          320,
+        )
+      }
       setPage(getPage())
       setDocSlug(getDocSlug())
       setCloudView(getCloudView())
     }
     window.addEventListener("hashchange", sync)
-    return () => window.removeEventListener("hashchange", sync)
+    const goOnline = () => setOnline(true)
+    const goOffline = () => setOnline(false)
+    window.addEventListener("online", goOnline)
+    window.addEventListener("offline", goOffline)
+    return () => {
+      window.removeEventListener("hashchange", sync)
+      window.removeEventListener("online", goOnline)
+      window.removeEventListener("offline", goOffline)
+      window.clearTimeout(routeTimer.current)
+    }
   }, [])
 
   useEffect(() => {
@@ -102,19 +124,48 @@ export default function App() {
     setTheme(next)
   }
 
+  let content
   if (page === "dashboard")
-    return <Dashboard theme={theme} toggle={toggle} go={go} />
-  if (page === "lobby") return <Lobby theme={theme} toggle={toggle} go={go} />
-  if (page === "editor") return <Editor theme={theme} toggle={toggle} go={go} />
-  if (page === "events") return <Events theme={theme} toggle={toggle} go={go} />
-  if (page === "login") return <Login theme={theme} toggle={toggle} go={go} />
-  if (page === "signup") return <Signup theme={theme} toggle={toggle} go={go} />
-  if (page === "cloud")
-    return cloudView === "keys" ? (
-      <CloudKeys theme={theme} toggle={toggle} go={go} />
-    ) : (
-      <Cloud theme={theme} toggle={toggle} go={go} />
-    )
-  if (isPublic) return <GlassSite />
-  return <Landing theme={theme} toggle={toggle} go={go} />
+    content = <Dashboard theme={theme} toggle={toggle} go={go} />
+  else if (page === "lobby")
+    content = <Lobby theme={theme} toggle={toggle} go={go} />
+  else if (page === "editor")
+    content = <Editor theme={theme} toggle={toggle} go={go} />
+  else if (page === "events")
+    content = <Events theme={theme} toggle={toggle} go={go} />
+  else if (page === "login")
+    content = <Login theme={theme} toggle={toggle} go={go} />
+  else if (page === "signup")
+    content = <Signup theme={theme} toggle={toggle} go={go} />
+  else if (page === "cloud")
+    content =
+      cloudView === "keys" ? (
+        <CloudKeys theme={theme} toggle={toggle} go={go} />
+      ) : (
+        <Cloud theme={theme} toggle={toggle} go={go} />
+      )
+  else if (isPublic) content = <GlassSite />
+  else content = <Landing theme={theme} toggle={toggle} go={go} />
+
+  return (
+    <>
+      {routeLoading && (
+        <div className="route-skeleton" aria-hidden="true">
+          <div className="route-skeleton-card">
+            <div className="sk sk-title" />
+            <div className="sk w95" />
+            <div className="sk w85" />
+            <div className="sk w60" />
+          </div>
+        </div>
+      )}
+      {!online && (
+        <div className="offline-banner" role="status">
+          <span>You are offline. Local .rizz files are unaffected.</span>
+          <a href="/offline.html">Offline page</a>
+        </div>
+      )}
+      {content}
+    </>
+  )
 }
