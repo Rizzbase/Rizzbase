@@ -91,6 +91,7 @@ Python SDK behavior:
 - `create_yaps` batches 1–1000 Yap creations atomically in one engine request.
 - `applyBatch` / `apply_batch` / `ApplyBatch` apply 1–100 ordered Lobby and Yap create/update/delete mutations in one engine request and storage commit (subject to the 64 KiB request limit). Lobby creation uses a supplied ID; updates change only the name. Other Project/Events/sync-management operations are not included.
 - Cursor pagination is available with `query_yap_page` / `execute_page`; existing list query methods remain array-returning.
+- Indexes: `createIndex` / `listIndexes` / `dropIndex` (Node.js), `create_index` / `list_indexes` / `drop_index` (Python), `CreateIndex` / `ListIndexes` / `DropIndex` (Go). They live in an encrypted sidecar (at most 16 indexes, 50,000 entries in total, scalar values only); queries automatically use a usable index and otherwise fall back to scanning. See [Indexes](./cli.md#indexes).
 
 ## Build your own SDK in 20 minutes
 

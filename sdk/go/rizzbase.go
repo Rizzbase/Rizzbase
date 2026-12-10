@@ -217,6 +217,11 @@ type SyncConflict struct {
 	Operations []SyncOperation `json:"operations"`
 }
 
+type IndexDefinition struct {
+	Name      string `json:"name"`
+	FieldPath string `json:"fieldPath"`
+}
+
 type Lobby struct {
 	ID        string                     `json:"id"`
 	Name      string                     `json:"name"`
@@ -335,6 +340,7 @@ type engineResponse struct {
 	SyncIdentity *SyncIdentityInfo   `json:"syncIdentity,omitempty"`
 	Membership   *MembershipManifest `json:"membership,omitempty"`
 	Conflicts    []SyncConflict      `json:"conflicts,omitempty"`
+	Indexes      []IndexDefinition   `json:"indexes,omitempty"`
 	Error        string              `json:"error,omitempty"`
 	ErrorCode    string              `json:"errorCode,omitempty"`
 	Context      map[string]any      `json:"errorContext,omitempty"`
@@ -342,7 +348,7 @@ type engineResponse struct {
 
 var readOperations = map[string]bool{
 	"open": true, "lobby.list": true, "yap.get": true, "yap.list": true, "yap.query": true,
-	"event.list": true, "event.query": true,
+	"event.list": true, "event.query": true, "index.list": true,
 }
 
 func (db *DB) request(ctx context.Context, operation string, fields map[string]any) (engineResponse, error) {
@@ -603,7 +609,7 @@ func incompatibleError() error {
 func knownEngineError(code string) ErrorCode {
 	switch ErrorCode(code) {
 	case CodeInvalidArgument, CodeAuthenticationFailed, CodeInvalidFormat, CodeProjectBusy,
-		CodeLobbyNotFound, CodeLobbyExists, CodeYapNotFound, CodeYapExists, CodeFileNotFound, CodeFileExists,
+		CodeLobbyNotFound, CodeLobbyExists, CodeYapNotFound, CodeYapExists, CodeIndexNotFound, CodeIndexExists, CodeIndexLimit, CodeFileNotFound, CodeFileExists,
 		CodePermissionDenied, CodeInvalidBackup, CodeInvalidCursor, CodeEngineError,
 		CodeSyncNotEnabled, CodeSyncIdentityUnavailable, CodeSyncAlreadyEnabled, CodeSyncConflict,
 		CodeSyncConflictNotFound, CodeSyncInvalidState, CodeSyncHistoryLimit, CodeSyncUnsupportedKey,
@@ -731,6 +737,71 @@ func (db *DB) ListLobbies(ctx context.Context) ([]Lobby, error) {
 
 func (db *DB) DeleteLobby(ctx context.Context, lobbyID string) error {
 	_, err := db.request(ctx, "lobby.delete", map[string]any{"lobbyId": lobbyID})
+	return err
+}
+
+func validateIndexName(name string) error {
+	if len(name) == 0 || len(name) > 64 {
+		return invalid("Index name must be 1 to 64 ASCII letters, digits, underscores, or hyphens and start with a letter.")
+	}
+	for i, r := range name {
+		letter := r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z'
+		if i == 0 {
+			if !letter {
+				return invalid("Index name must be 1 to 64 ASCII letters, digits, underscores, or hyphens and start with a letter.")
+			}
+			continue
+		}
+		if !letter && !(r >= '0' && r <= '9') && r != '_' && r != '-' {
+			return invalid("Index name must be 1 to 64 ASCII letters, digits, underscores, or hyphens and start with a letter.")
+		}
+	}
+	return nil
+}
+
+func validateIndexFieldPath(fieldPath string) error {
+	if len(fieldPath) < 1 || len(fieldPath) > 256 {
+		return invalid("Index field path must be 1 to 256 bytes.")
+	}
+	segments := strings.Split(fieldPath, ".")
+	if len(segments) > 8 {
+		return invalid("Index field path must have at most 8 segments.")
+	}
+	for _, segment := range segments {
+		if len(segment) < 1 || len(segment) > 64 || strings.TrimSpace(segment) != segment {
+			return invalid("Each index field path segment must be 1 to 64 bytes without surrounding whitespace.")
+		}
+	}
+	return nil
+}
+
+func (db *DB) CreateIndex(ctx context.Context, name, fieldPath string) error {
+	if err := validateIndexName(name); err != nil {
+		return err
+	}
+	if err := validateIndexFieldPath(fieldPath); err != nil {
+		return err
+	}
+	_, err := db.request(ctx, "index.create", map[string]any{"indexName": name, "fieldPath": fieldPath})
+	return err
+}
+
+func (db *DB) ListIndexes(ctx context.Context) ([]IndexDefinition, error) {
+	response, err := db.request(ctx, "index.list", nil)
+	if err != nil {
+		return nil, err
+	}
+	if response.Indexes == nil {
+		return []IndexDefinition{}, nil
+	}
+	return response.Indexes, nil
+}
+
+func (db *DB) DropIndex(ctx context.Context, name string) error {
+	if err := validateIndexName(name); err != nil {
+		return err
+	}
+	_, err := db.request(ctx, "index.drop", map[string]any{"indexName": name})
 	return err
 }
 

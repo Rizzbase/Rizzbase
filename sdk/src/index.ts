@@ -3,14 +3,14 @@ import { dirname, join, resolve } from "node:path";
 import { ensureCompatibleEngine, resolveBinary } from "./binary.js";
 import { RizzbaseError } from "./errors.js";
 import { callEngine } from "./transport.js";
-import type { BatchMutation, DoctorReport, Event, EventPage, EventQueryOptions, Filter, JsonValue, Lobby, Operator, OrderDirection, Project, QueryOptions, QueryPage, RetryOptions, RizzbaseOptions, SyncIdentityInfo, Yap, YapInput } from "./types.js";
+import type { BatchMutation, DoctorReport, Event, EventPage, EventQueryOptions, Filter, IndexDefinition, JsonValue, Lobby, Operator, OrderDirection, Project, QueryOptions, QueryPage, RetryOptions, RizzbaseOptions, SyncIdentityInfo, Yap, YapInput } from "./types.js";
 export { RizzbaseCloud } from "./cloud.js";
 export { RizzbaseError } from "./errors.js";
 export type { ErrorCode } from "./errors.js";
-export type { BatchMutation, CloudKey, CloudProject, DoctorReport, Event, EventPage, EventQueryOptions, Filter, JsonValue, JsonPrimitive, LockDiagnostics, LockMetadata, Lobby, Operator, OrderBy, OrderDirection, Project, ProjectSync, QueryOptions, QueryPage, RetryOptions, RizzbaseCloudOptions, RizzbaseOptions, SyncConflict, SyncIdentityInfo, SyncOperation, Yap, YapInput } from "./types.js";
+export type { BatchMutation, CloudKey, CloudProject, DoctorReport, Event, EventPage, EventQueryOptions, Filter, IndexDefinition, JsonValue, JsonPrimitive, LockDiagnostics, LockMetadata, Lobby, Operator, OrderBy, OrderDirection, Project, ProjectSync, QueryOptions, QueryPage, RetryOptions, RizzbaseCloudOptions, RizzbaseOptions, SyncConflict, SyncIdentityInfo, SyncOperation, Yap, YapInput } from "./types.js";
 
 const MAX_BACKUP_SIZE = 64 << 20;
-const READ_OPERATIONS = new Set(["open", "lobby.list", "yap.get", "yap.list", "yap.query", "event.list", "event.query"]);
+const READ_OPERATIONS = new Set(["open", "lobby.list", "yap.get", "yap.list", "yap.query", "event.list", "event.query", "index.list"]);
 const WRITE_OPERATIONS = new Set(["create.paged", "project.migrate", "project.batch", "lobby.create", "lobby.delete", "yap.create", "yap.bulkCreate", "yap.update", "yap.delete", "sync.initialize", "event.append"]);
 const sleep = (delayMs: number) => new Promise(resolve => setTimeout(resolve, delayMs));
 
@@ -130,6 +130,25 @@ function validateBatchMutations(mutations: readonly BatchMutation[]): void {
   }
 }
 
+function validateIndexName(name: string): void {
+  if (typeof name !== "string" || name.length > 64 || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(name)) {
+    invalid("Index name must be 1 to 64 ASCII letters, digits, underscores, or hyphens and start with a letter.");
+  }
+}
+
+function validateIndexFieldPath(fieldPath: string): void {
+  if (typeof fieldPath !== "string" || Buffer.byteLength(fieldPath) < 1 || Buffer.byteLength(fieldPath) > 256) {
+    invalid("Index field path must be 1 to 256 bytes.");
+  }
+  const segments = fieldPath.split(".");
+  if (segments.length > 8) invalid("Index field path must have at most 8 segments.");
+  for (const segment of segments) {
+    if (Buffer.byteLength(segment) < 1 || Buffer.byteLength(segment) > 64 || segment.trim() !== segment) {
+      invalid("Each index field path segment must be 1 to 64 bytes without surrounding whitespace.");
+    }
+  }
+}
+
 export class Rizzbase {
   readonly path: string;
   #passphrase: string;
@@ -233,6 +252,18 @@ export class Rizzbase {
   async createLobby(name: string): Promise<Lobby> { return (await this.request("lobby.create", { name })).lobby as Lobby; }
   async listLobbies(): Promise<Lobby[]> { return (await this.request("lobby.list")).lobbies as Lobby[] ?? []; }
   async deleteLobby(lobbyId: string): Promise<void> { await this.request("lobby.delete", { lobbyId }); }
+  async createIndex(name: string, fieldPath: string): Promise<void> {
+    validateIndexName(name);
+    validateIndexFieldPath(fieldPath);
+    await this.request("index.create", { indexName: name, fieldPath });
+  }
+  async listIndexes(): Promise<IndexDefinition[]> {
+    return (await this.request("index.list")).indexes as IndexDefinition[] ?? [];
+  }
+  async dropIndex(name: string): Promise<void> {
+    validateIndexName(name);
+    await this.request("index.drop", { indexName: name });
+  }
   async applyBatch(mutations: readonly BatchMutation[]): Promise<void> {
     validateBatchMutations(mutations);
     await this.request("project.batch", { mutations });

@@ -364,6 +364,16 @@ func runOperation(operation string, args map[string]any, db *rizzbase.DB) (map[s
 		return map[string]any{"yap": yap}, err
 	case "yap.delete":
 		return map[string]any{}, db.DeleteYap(ctx, stringArg(args, "lobbyId", ""), stringArg(args, "yapId", ""))
+	case "index.create":
+		return map[string]any{}, db.CreateIndex(ctx, stringArg(args, "indexName", ""), stringArg(args, "fieldPath", ""))
+	case "index.list":
+		indexes, err := db.ListIndexes(ctx)
+		if indexes == nil {
+			indexes = []rizzbase.IndexDefinition{}
+		}
+		return map[string]any{"indexes": indexes}, err
+	case "index.drop":
+		return map[string]any{}, db.DropIndex(ctx, stringArg(args, "indexName", ""))
 	default:
 		return nil, fmt.Errorf("unsupported fixture operation: %s", operation)
 	}

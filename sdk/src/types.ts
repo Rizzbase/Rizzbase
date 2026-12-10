@@ -11,6 +11,7 @@ export type BatchMutation =
   | { operation: "yap.create"; lobbyId: string; yapId: string; data: JsonValue }
   | { operation: "yap.update"; lobbyId: string; yapId: string; data: JsonValue }
   | { operation: "yap.delete"; lobbyId: string; yapId: string };
+export interface IndexDefinition { name: string; fieldPath: string }
 export interface QueryPage<T = JsonValue> { yaps: Yap<T>[]; nextCursor: string }
 export interface Lobby {
   id: string;

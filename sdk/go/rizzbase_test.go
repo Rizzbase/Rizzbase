@@ -623,3 +623,114 @@ func TestRetryOptionBoundaries(t *testing.T) {
 		t.Fatalf("New() error = %v, want INVALID_ARGUMENT for lock wait equal to timeout", err)
 	}
 }
+
+func TestIndexSDKDispatchWithFixtureEngine(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell fixture executable")
+	}
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "requests.jsonl")
+	binary := filepath.Join(dir, "index-engine")
+	script := fmt.Sprintf(`#!/bin/bash
+if [[ "$1" == "--version" ]]; then
+  printf '{"version":"1.3.0","projectFormatVersion":2}\n'
+  exit 0
+fi
+input=$(cat)
+printf '%%s\n' "$input" >> %s
+case "$input" in
+  *'"indexName":"existing"'*)
+    printf '{"ok":false,"error":"Project index already exists.","errorCode":"INDEX_EXISTS"}\n'
+    exit 1
+    ;;
+  *'"indexName":"tooMany"'*)
+    printf '{"ok":false,"error":"Project index exceeds the supported size limits.","errorCode":"INDEX_LIMIT"}\n'
+    exit 1
+    ;;
+  *'"indexName":"missing"'*)
+    printf '{"ok":false,"error":"Project index not found.","errorCode":"INDEX_NOT_FOUND"}\n'
+    exit 1
+    ;;
+  *'"operation":"index.list"'*'"path":"'*'empty.rizz"'*)
+    printf '{"ok":true}\n'
+    ;;
+  *'"operation":"index.list"'*)
+    printf '{"ok":true,"indexes":[{"name":"byScore","fieldPath":"user.score"}]}\n'
+    ;;
+  *)
+    printf '{"ok":true}\n'
+    ;;
+esac
+`, shellQuote(logPath))
+	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	db, err := New(filepath.Join(dir, "indexes.rizz"), "secret", WithBinaryPath(binary))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateIndex(ctx, "byScore", "user.score"); err != nil {
+		t.Fatalf("CreateIndex() = %v", err)
+	}
+	indexes, err := db.ListIndexes(ctx)
+	if err != nil || len(indexes) != 1 || indexes[0] != (IndexDefinition{Name: "byScore", FieldPath: "user.score"}) {
+		t.Fatalf("ListIndexes() = %#v, %v", indexes, err)
+	}
+	if err := db.DropIndex(ctx, "byScore"); err != nil {
+		t.Fatalf("DropIndex() = %v", err)
+	}
+	if err := db.CreateIndex(ctx, "existing", "user.score"); !hasCode(err, CodeIndexExists) {
+		t.Fatalf("CreateIndex(existing) error = %v, want INDEX_EXISTS", err)
+	}
+	if err := db.CreateIndex(ctx, "tooMany", "user.score"); !hasCode(err, CodeIndexLimit) {
+		t.Fatalf("CreateIndex(tooMany) error = %v, want INDEX_LIMIT", err)
+	}
+	if err := db.DropIndex(ctx, "missing"); !hasCode(err, CodeIndexNotFound) {
+		t.Fatalf("DropIndex(missing) error = %v, want INDEX_NOT_FOUND", err)
+	}
+	empty, err := New(filepath.Join(dir, "empty.rizz"), "secret", WithBinaryPath(binary))
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexes, err = empty.ListIndexes(ctx)
+	if err != nil || indexes == nil || len(indexes) != 0 {
+		t.Fatalf("ListIndexes(empty) = %#v, %v", indexes, err)
+	}
+	logged, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`"operation":"index.create"`, `"indexName":"byScore"`, `"fieldPath":"user.score"`,
+		`"operation":"index.list"`, `"operation":"index.drop"`,
+	} {
+		if !strings.Contains(string(logged), want) {
+			t.Errorf("fixture request log missing %s: %s", want, logged)
+		}
+	}
+	if strings.Contains(string(logged), "lockWaitMs") {
+		t.Errorf("index requests must not send lockWaitMs: %s", logged)
+	}
+}
+
+func TestIndexValidationPrecedesEngineSpawn(t *testing.T) {
+	db, err := New(filepath.Join(t.TempDir(), "indexes.rizz"), "secret", WithBinaryPath(filepath.Join(t.TempDir(), "missing")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, test := range []struct{ name, fieldPath string }{
+		{"1bad", "score"},
+		{"byScore", "user..score"},
+		{"byScore", "a.b.c.d.e.f.g.h.i"},
+		{"byScore", " user.score"},
+	} {
+		if err := db.CreateIndex(ctx, test.name, test.fieldPath); !hasCode(err, CodeInvalidArgument) {
+			t.Errorf("CreateIndex(%q, %q) error = %v, want INVALID_ARGUMENT", test.name, test.fieldPath, err)
+		}
+	}
+	if err := db.DropIndex(ctx, "bad name"); !hasCode(err, CodeInvalidArgument) {
+		t.Fatalf("DropIndex(bad name) error = %v, want INVALID_ARGUMENT", err)
+	}
+}

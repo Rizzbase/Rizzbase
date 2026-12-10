@@ -100,11 +100,11 @@ func QueryYapPage(path, passphrase, lobbyID string, options QueryOptions) (Query
 	if err != nil {
 		return QueryPage{}, err
 	}
-	runQuery := func(lookup *scalarIndexLookup) (QueryPage, error) {
+	runQuery := func(plan *indexCandidatePlan) (QueryPage, error) {
 		if info.IsDir() {
-			return queryPagedYapPage(path, passphrase, lobbyID, options, values, cursor, lookup)
+			return queryPagedYapPage(path, passphrase, lobbyID, options, values, cursor, plan)
 		}
-		return queryV1YapPage(path, passphrase, lobbyID, options, values, cursor, lookup)
+		return queryV1YapPage(path, passphrase, lobbyID, options, values, cursor, plan)
 	}
 	catalog, fingerprint, foundCatalog, err := loadCurrentIndexCatalog(path, passphrase)
 	if err != nil {
@@ -113,9 +113,9 @@ func QueryYapPage(path, passphrase, lobbyID string, options QueryOptions) (Query
 	if !foundCatalog || catalog == nil || !catalog.Ready {
 		return runQuery(nil)
 	}
-	lookup := makeScalarIndexLookup(catalog)
+	plan := makeIndexCandidatePlan(catalog, lobbyID, options, values)
 	for attempt := 0; attempt < 3; attempt++ {
-		page, err := runQuery(lookup)
+		page, err := runQuery(plan)
 		if err != nil {
 			return QueryPage{}, err
 		}
@@ -135,7 +135,7 @@ func QueryYapPage(path, passphrase, lobbyID string, options QueryOptions) (Query
 		if !foundCatalog || catalog == nil || !catalog.Ready {
 			return runQuery(nil)
 		}
-		lookup = makeScalarIndexLookup(catalog)
+		plan = makeIndexCandidatePlan(catalog, lobbyID, options, values)
 	}
 	return QueryPage{}, errors.New("Project changed repeatedly during indexed query")
 }
@@ -151,44 +151,79 @@ func queryV1YapPage(
 	options QueryOptions,
 	values []any,
 	cursor queryCursor,
-	lookup *scalarIndexLookup,
+	plan *indexCandidatePlan,
 ) (QueryPage, error) {
 	yaps, err := ListYaps(path, passphrase, lobbyID)
 	if err != nil {
 		return QueryPage{}, err
 	}
-	result := make([]Yap, 0)
-	orderValues := make(map[string]orderedValue)
-	for _, yap := range yaps {
-		if options.Cursor == "" && options.OrderBy == nil && options.Limit != nil && len(result) > *options.Limit {
-			break
-		}
-		document, err := decodeValue(yap.Data)
-		if err != nil {
-			return QueryPage{}, err
-		}
-		matches := true
-		for i, filter := range options.Where {
-			value, exists, indexed := lookup.get(filter.Field, lobbyID, yap.ID)
-			if !indexed {
-				value, exists = fieldValue(document, filter.Field)
-			}
-			if !exists || !compare(value, filter.Operator, values[i]) {
-				matches = false
+	if plan != nil {
+		// A candidate ID with no document proves the index does not
+		// describe this snapshot. Yaps are ID sorted, so each candidate
+		// is checked by binary search before any narrowing is trusted.
+		for yapID := range plan.expected {
+			index := sort.Search(len(yaps), func(i int) bool { return yaps[i].ID >= yapID })
+			if index >= len(yaps) || yaps[index].ID != yapID {
+				plan = nil
 				break
 			}
 		}
-		if matches {
-			result = append(result, yap)
-			if options.OrderBy != nil {
-				value, exists, indexed := lookup.get(options.OrderBy.Field, lobbyID, yap.ID)
-				if !indexed {
-					value, exists = fieldValue(document, options.OrderBy.Field)
+	}
+	evaluate := func(plan *indexCandidatePlan) ([]Yap, map[string]orderedValue, bool, error) {
+		result := make([]Yap, 0)
+		orderValues := make(map[string]orderedValue)
+		exhausted := true
+		for _, yap := range yaps {
+			if options.Cursor == "" && options.OrderBy == nil && options.Limit != nil && len(result) > *options.Limit {
+				exhausted = false
+				break
+			}
+			candidate := plan.allows(yap.ID)
+			isCursor := options.Cursor != "" && yap.ID == cursor.ID
+			if !candidate && !isCursor {
+				continue
+			}
+			document, err := decodeValue(yap.Data)
+			if err != nil {
+				return nil, nil, false, err
+			}
+			if plan != nil && candidate {
+				plan.markSeen(yap.ID)
+				value, exists := fieldValue(document, plan.field)
+				if !plan.verify(yap.ID, value, exists) {
+					return nil, nil, false, errIndexCandidateMismatch
 				}
-				class, comparable := orderValue(value, exists)
-				orderValues[yap.ID] = orderedValue{class: class, value: comparable}
+			}
+			matches := true
+			for i, filter := range options.Where {
+				value, exists := fieldValue(document, filter.Field)
+				if !exists || !compare(value, filter.Operator, values[i]) {
+					matches = false
+					break
+				}
+			}
+			if matches && !candidate {
+				// The cursor document matches but the index excluded
+				// it, so the index cannot be trusted for this query.
+				return nil, nil, false, errIndexCandidateMismatch
+			}
+			if matches {
+				result = append(result, yap)
+				if options.OrderBy != nil {
+					value, exists := fieldValue(document, options.OrderBy.Field)
+					class, comparable := orderValue(value, exists)
+					orderValues[yap.ID] = orderedValue{class: class, value: comparable}
+				}
 			}
 		}
+		return result, orderValues, exhausted, nil
+	}
+	result, orderValues, exhausted, err := evaluate(plan)
+	if errors.Is(err, errIndexCandidateMismatch) || (err == nil && exhausted && !plan.complete()) {
+		result, orderValues, _, err = evaluate(nil)
+	}
+	if err != nil {
+		return QueryPage{}, err
 	}
 	if options.OrderBy != nil {
 		orderBy := options.OrderBy

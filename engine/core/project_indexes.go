@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -64,13 +66,67 @@ type indexEntry struct {
 	Unsupported bool            `json:"unsupported,omitempty"`
 }
 
-type scalarIndexLookup struct {
-	indexes map[string]map[string]indexedValue
+// indexCandidatePlan narrows one query to the Yap IDs that could match a
+// single indexed equality or range filter. It is only a candidate set: every
+// candidate is verified against its real document before it can match, and
+// the document alone decides every filter and the ordering value. A nil plan
+// means scan fallback, which is used for anything the index cannot prove:
+// no usable index for a filter, a non-scalar or oversize filter value, a
+// range over a non-ordered type, !=, or duplicate indexes on one field that
+// disagree.
+//
+// The proof that non-candidates cannot match rests on the catalog invariants
+// enforced elsewhere: the catalog is authenticated, its snapshot fingerprint
+// matches the project snapshot being queried (rechecked after the query in
+// QueryYapPage), and a usable index holds an entry for every document where
+// the field is present, because any present non-scalar or oversize value
+// marks the index unusable at build time. Missing fields have no entry and
+// never match, including !=, so they are correctly excluded. If verification
+// ever contradicts the index (a candidate whose document value differs from
+// the indexed value, a candidate ID absent from the Lobby, or a cursor
+// document that matches despite being excluded), the query falls back to a
+// full scan instead of trusting the plan.
+type indexCandidatePlan struct {
+	field       string
+	filterIndex int
+	expected    map[string]any
+	seen        map[string]struct{}
 }
 
-type indexedValue struct {
-	value   any
-	present bool
+// errIndexCandidateMismatch signals that the index contradicts the documents
+// being queried. It never reaches callers: the query reruns as a full scan.
+var errIndexCandidateMismatch = errors.New("index candidate does not match its document")
+
+func (plan *indexCandidatePlan) allows(yapID string) bool {
+	if plan == nil {
+		return true
+	}
+	_, ok := plan.expected[yapID]
+	return ok
+}
+
+func (plan *indexCandidatePlan) markSeen(yapID string) {
+	if plan == nil {
+		return
+	}
+	if _, ok := plan.expected[yapID]; ok {
+		plan.seen[yapID] = struct{}{}
+	}
+}
+
+func (plan *indexCandidatePlan) complete() bool {
+	return plan == nil || len(plan.seen) == len(plan.expected)
+}
+
+// verify reports whether the document value for the narrowed field is the
+// indexed value. A missing or different document value means the index does
+// not describe this snapshot, so the caller must fall back to a scan.
+func (plan *indexCandidatePlan) verify(yapID string, value any, present bool) bool {
+	expected, ok := plan.expected[yapID]
+	if !ok {
+		return true
+	}
+	return present && equalIndexScalar(expected, value)
 }
 
 func CreateProjectIndex(path, passphrase, name, fieldPath string) error {
@@ -509,47 +565,261 @@ func loadCurrentIndexCatalog(
 	return nil, "", false, errors.New("Project changed while rebuilding its index sidecar")
 }
 
-func makeScalarIndexLookup(catalog *indexCatalog) *scalarIndexLookup {
-	if catalog == nil || !catalog.Ready {
+// makeIndexCandidatePlan picks the provable indexed filter with the fewest
+// candidates in the target Lobby. It returns nil when no filter can be
+// narrowed provably, which the caller treats as a full scan.
+func makeIndexCandidatePlan(
+	catalog *indexCatalog,
+	lobbyID string,
+	options QueryOptions,
+	values []any,
+) *indexCandidatePlan {
+	if catalog == nil || !catalog.Ready || len(options.Where) == 0 {
 		return nil
 	}
-	lookup := &scalarIndexLookup{indexes: make(map[string]map[string]indexedValue, len(catalog.Indexes))}
-	for _, index := range catalog.Indexes {
-		if !index.Usable {
+	usable := make(map[string]*storedIndex, len(catalog.Indexes))
+	seen := make(map[string]*storedIndex, len(catalog.Indexes))
+	ambiguous := make(map[string]struct{})
+	for i := range catalog.Indexes {
+		index := &catalog.Indexes[i]
+		if existing, ok := seen[index.FieldPath]; ok {
+			if existing.Usable != index.Usable ||
+				!indexEntriesEqual(existing.Entries, index.Entries) {
+				ambiguous[index.FieldPath] = struct{}{}
+			}
 			continue
 		}
-		values := make(map[string]indexedValue, len(index.Entries))
+		seen[index.FieldPath] = index
+		if index.Usable {
+			usable[index.FieldPath] = index
+		}
+	}
+	var best *indexCandidatePlan
+	for i, filter := range options.Where {
+		index, ok := usable[filter.Field]
+		if !ok {
+			continue
+		}
+		if _, bad := ambiguous[filter.Field]; bad {
+			continue
+		}
+		if !indexFilterProvable(filter.Operator, values[i]) {
+			continue
+		}
+		expected := make(map[string]any)
+		provable := true
 		for _, entry := range index.Entries {
-			value, err := decodeValue(entry.Value)
-			if err != nil {
+			if entry.LobbyID != lobbyID {
 				continue
 			}
-			values[entry.LobbyID+"\x00"+entry.YapID] = indexedValue{value: value, present: true}
+			value, ok := decodeIndexScalar(entry.Value)
+			if !ok {
+				provable = false
+				break
+			}
+			matches, ok := indexCandidateMatches(value, filter.Operator, values[i])
+			if !ok {
+				provable = false
+				break
+			}
+			if matches {
+				if _, duplicate := expected[entry.YapID]; duplicate {
+					provable = false
+					break
+				}
+				expected[entry.YapID] = value
+			}
 		}
-		lookup.indexes[index.FieldPath] = values
+		if !provable {
+			continue
+		}
+		if best == nil || len(expected) < len(best.expected) {
+			best = &indexCandidatePlan{
+				field: filter.Field, filterIndex: i,
+				expected: expected, seen: make(map[string]struct{}, len(expected)),
+			}
+			if len(expected) == 0 {
+				break
+			}
+		}
 	}
-	return lookup
+	return best
 }
 
-func (lookup *scalarIndexLookup) get(path, lobbyID, yapID string) (any, bool, bool) {
-	if lookup == nil {
-		return nil, false, false
-	}
-	values, ok := lookup.indexes[path]
-	if !ok {
-		return nil, false, false
-	}
-	value, exists := values[lobbyID+"\x00"+yapID]
-	if !exists {
-		return nil, false, true
-	}
-	return value.value, value.present, true
-}
-
-func (lookup *scalarIndexLookup) has(path string) bool {
-	if lookup == nil {
+func indexEntriesEqual(a, b []indexEntry) bool {
+	if len(a) != len(b) {
 		return false
 	}
-	_, ok := lookup.indexes[path]
-	return ok
+	for i := range a {
+		if a[i].LobbyID != b[i].LobbyID || a[i].YapID != b[i].YapID ||
+			a[i].Unsupported != b[i].Unsupported || !bytes.Equal(a[i].Value, b[i].Value) {
+			return false
+		}
+	}
+	return true
+}
+
+// indexFilterProvable reports whether the index domain can decide this
+// filter. Equality is provable for scalars inside the stored size limits.
+// Ranges are provable only over the ordered types, numbers and strings.
+// Everything else, including != and non-scalar equality, scans.
+func indexFilterProvable(operator string, value any) bool {
+	switch operator {
+	case "==":
+		switch item := value.(type) {
+		case nil, bool:
+			return true
+		case string:
+			return len(item) <= MaxIndexScalarBytes
+		case json.Number:
+			return len(item) <= 128
+		default:
+			return false
+		}
+	case ">", ">=", "<", "<=":
+		switch item := value.(type) {
+		case string:
+			return len(item) <= MaxIndexScalarBytes
+		case json.Number:
+			return len(item) <= 128
+		default:
+			return false
+		}
+	default:
+		return false
+	}
+}
+
+// indexCandidateMatches applies the filter to an indexed scalar with the
+// same semantics as compare. The second result is false when the comparison
+// cannot be decided safely, which abandons narrowing for that filter.
+func indexCandidateMatches(entry any, operator string, filter any) (bool, bool) {
+	entryNumber, entryIsNumber := entry.(json.Number)
+	filterNumber, filterIsNumber := filter.(json.Number)
+	if entryIsNumber && filterIsNumber {
+		order, ok := compareJSONNumbers(entryNumber, filterNumber)
+		if !ok {
+			return false, false
+		}
+		switch operator {
+		case "==":
+			return order == 0, true
+		case ">":
+			return order > 0, true
+		case ">=":
+			return order >= 0, true
+		case "<":
+			return order < 0, true
+		case "<=":
+			return order <= 0, true
+		}
+		return false, false
+	}
+	if operator == "==" {
+		return entry == filter, true
+	}
+	entryString, entryIsString := entry.(string)
+	filterString, filterIsString := filter.(string)
+	if entryIsString && filterIsString {
+		order := strings.Compare(entryString, filterString)
+		switch operator {
+		case ">":
+			return order > 0, true
+		case ">=":
+			return order >= 0, true
+		case "<":
+			return order < 0, true
+		case "<=":
+			return order <= 0, true
+		}
+		return false, false
+	}
+	// Mixed types never satisfy a range comparison, with no coercion.
+	return false, true
+}
+
+func equalIndexScalar(a, b any) bool {
+	aNumber, aIsNumber := a.(json.Number)
+	bNumber, bIsNumber := b.(json.Number)
+	if aIsNumber || bIsNumber {
+		if !aIsNumber || !bIsNumber {
+			return false
+		}
+		order, ok := compareJSONNumbers(aNumber, bNumber)
+		return ok && order == 0
+	}
+	return a == b
+}
+
+// compareJSONNumbers compares exactly. Plain integers take a fast path;
+// anything else goes through big.Rat, with a guard on the decimal exponent
+// so a value such as 1e999999999 cannot force a huge allocation during
+// candidate selection. Guarded values abandon narrowing and scan instead.
+func compareJSONNumbers(a, b json.Number) (int, bool) {
+	if left, err := strconv.ParseInt(string(a), 10, 64); err == nil {
+		if right, err := strconv.ParseInt(string(b), 10, 64); err == nil {
+			switch {
+			case left < right:
+				return -1, true
+			case left > right:
+				return 1, true
+			default:
+				return 0, true
+			}
+		}
+	}
+	left, ok := parseIndexNumber(a)
+	if !ok {
+		return 0, false
+	}
+	right, ok := parseIndexNumber(b)
+	if !ok {
+		return 0, false
+	}
+	return left.Cmp(right), true
+}
+
+func parseIndexNumber(number json.Number) (*big.Rat, bool) {
+	text := string(number)
+	if index := strings.IndexAny(text, "eE"); index >= 0 {
+		exponent, err := strconv.Atoi(text[index+1:])
+		if err != nil || exponent > 10_000 || exponent < -10_000 {
+			return nil, false
+		}
+	}
+	value, ok := new(big.Rat).SetString(text)
+	return value, ok
+}
+
+// decodeIndexScalar decodes a stored entry value. Catalog validation has
+// already proven every entry is a scalar inside the size limits.
+func decodeIndexScalar(raw json.RawMessage) (any, bool) {
+	if len(raw) == 0 {
+		return nil, false
+	}
+	switch raw[0] {
+	case '"':
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return nil, false
+		}
+		return value, true
+	case 't':
+		if string(raw) == "true" {
+			return true, true
+		}
+	case 'f':
+		if string(raw) == "false" {
+			return false, true
+		}
+	case 'n':
+		if string(raw) == "null" {
+			return nil, true
+		}
+	default:
+		if json.Valid(raw) {
+			return json.Number(raw), true
+		}
+	}
+	return nil, false
 }

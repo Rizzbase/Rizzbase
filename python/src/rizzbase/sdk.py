@@ -32,6 +32,9 @@ _ENGINE_ERROR_CODES = {
     ErrorCode.LOBBY_EXISTS,
     ErrorCode.YAP_NOT_FOUND,
     ErrorCode.YAP_EXISTS,
+    ErrorCode.INDEX_NOT_FOUND,
+    ErrorCode.INDEX_EXISTS,
+    ErrorCode.INDEX_LIMIT,
     ErrorCode.FILE_NOT_FOUND,
     ErrorCode.FILE_EXISTS,
     ErrorCode.PERMISSION_DENIED,
@@ -58,12 +61,31 @@ _ENGINE_ERROR_CODES = {
     ErrorCode.SYNC_INVALID_CHECKPOINT,
     ErrorCode.SYNC_INVALID_VALUE,
 }
-_READ_OPERATIONS = {"open", "lobby.list", "yap.get", "yap.list", "yap.query", "event.list", "event.query"}
+_READ_OPERATIONS = {"open", "lobby.list", "yap.get", "yap.list", "yap.query", "event.list", "event.query", "index.list"}
 _WRITE_OPERATIONS = {"create.paged", "project.migrate", "project.batch", "lobby.create", "lobby.delete", "yap.create", "yap.bulkCreate", "yap.update", "yap.delete", "sync.initialize", "event.append"}
 
 
 def _invalid(message: str):
     raise RizzbaseError(message, ErrorCode.INVALID_ARGUMENT)
+
+
+_INDEX_NAME_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
+
+
+def _validate_index_name(name):
+    if not isinstance(name, str) or len(name) > 64 or not _INDEX_NAME_PATTERN.fullmatch(name):
+        _invalid("Index name must be 1 to 64 ASCII letters, digits, underscores, or hyphens and start with a letter.")
+
+
+def _validate_index_field_path(field_path):
+    if not isinstance(field_path, str) or not 1 <= len(field_path.encode("utf-8")) <= 256:
+        _invalid("Index field path must be 1 to 256 bytes.")
+    segments = field_path.split(".")
+    if len(segments) > 8:
+        _invalid("Index field path must have at most 8 segments.")
+    for segment in segments:
+        if not 1 <= len(segment.encode("utf-8")) <= 64 or segment.strip() != segment:
+            _invalid("Each index field path segment must be 1 to 64 bytes without surrounding whitespace.")
 
 
 def _validate_json(value, ancestors=None):
@@ -529,6 +551,18 @@ class Rizzbase:
 
     def delete_lobby(self, lobby_id):
         self._request("lobby.delete", lobbyId=lobby_id)
+
+    def create_index(self, name, field_path):
+        _validate_index_name(name)
+        _validate_index_field_path(field_path)
+        self._request("index.create", indexName=name, fieldPath=field_path)
+
+    def list_indexes(self):
+        return self._request("index.list").get("indexes", [])
+
+    def drop_index(self, name):
+        _validate_index_name(name)
+        self._request("index.drop", indexName=name)
 
     def apply_batch(self, mutations):
         _validate_batch_mutations(mutations)

@@ -41,9 +41,10 @@ and concurrent workloads can reach those costs sooner.
 At 20,000 small Yaps, the project is about 44 MB on disk and a single-Yap
 update averages 1.18 s with roughly 512 MiB of cumulative allocations. This
 supports treating larger single-Lobby workloads as a performance concern,
-even before reaching the 64 MiB file cap. It does not by itself select a
-daemon or index design: query still decrypts the whole-file envelope, so an
-index cannot avoid the current full-file decryption cost.
+even before reaching the 64 MiB file cap. These measurements were taken
+without indexes. An index does not avoid the current full-file decryption or
+Lobby scan cost: it only supplies indexed scalar field values during the
+scan, so do not expect it to change this curve's shape.
 
 This is not a fixed Yap-count limit. The hard V1 encoded-file limit is 64 MiB,
 but record sizes and metadata vary, so the file-size limit may be reached at
@@ -109,7 +110,8 @@ versions, or storage conditions as if they were controlled results.
 The SDK subprocess boundary adds some fixed overhead, but most large-project
 latency is expected to remain in PBKDF2, whole-file decoding, and JSON parsing.
 A daemon would reduce process startup while retaining those cryptographic
-costs; an index would still require decrypting the current whole-file envelope.
+costs; an index still requires decrypting the current whole-file envelope and
+scanning the Lobby, so it does not remove those costs either.
 The measured end-to-end curves below 20,000 Yaps do not justify introducing
 either architectural change without a concrete application workload,
 acceptable latency target, and a design that addresses whole-file
