@@ -5,6 +5,18 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#0B0F0E" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      (function () {
+        var p = "system"
+        try { p = window.localStorage.getItem("rizzbase-theme") || "system" } catch (e) {}
+        if (p !== "light" && p !== "dark") p = "system"
+        var dark = p === "dark" || (p === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)
+        document.documentElement.setAttribute("data-theme", dark ? "dark" : "light")
+        document.documentElement.setAttribute("data-theme-pref", p)
+        document.documentElement.style.colorScheme = dark ? "dark" : "light"
+      })()
+    </script>
     <link rel="canonical" href="https://rizzbase.tech/" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://rizzbase.tech/" />

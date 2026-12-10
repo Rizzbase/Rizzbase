@@ -7,8 +7,7 @@ import Login from "./pages/Login"
 import Signup from "./pages/Signup"
 import Cloud from "./pages/Cloud"
 import CloudKeys from "./pages/CloudKeys"
-import Pricing from "./pages/Pricing"
-import DocsPage from "./pages/DocsPage"
+import GlassSite from "./pages/GlassSite"
 import Studio from "./Studio"
 
 export default function App() {
@@ -29,6 +28,7 @@ export default function App() {
       "pricing",
       "docs",
       "studio",
+      "privacy",
     ].includes(root)
       ? root
       : "home"
@@ -43,11 +43,17 @@ export default function App() {
     return parts[0] === "cloud" && parts[1] === "keys" ? "keys" : "main"
   }
   const [page, setPage] = useState<Page>(getPage)
-  const [docSlug, setDocSlug] = useState<string>(getDocSlug)
+  const [, setDocSlug] = useState<string>(getDocSlug)
   const [cloudView, setCloudView] = useState<string>(getCloudView)
-  const [theme, setTheme] = useState<Theme>(
-    () => localStorage.getItem("rizz-theme") as Theme || "light",
-  )
+  const [theme, setTheme] = useState<Theme>(() => {
+    const pref = localStorage.getItem("rizzbase-theme")
+    if (pref === "light" || pref === "dark") return pref
+    if (pref === "system")
+      return window.matchMedia("(prefers-color-scheme: dark)").matches
+        ? "dark"
+        : "light"
+    return (localStorage.getItem("rizz-theme") as Theme) || "light"
+  })
 
   useEffect(() => {
     const sync = () => {
@@ -64,6 +70,25 @@ export default function App() {
     localStorage.setItem("rizz-theme", theme)
   }, [theme])
 
+  // Public pages run the glass theme system, which owns data-theme and
+  // the rizzbase-theme preference while it is mounted.
+  const isPublic = ["home", "studio", "docs", "pricing", "privacy"].includes(
+    page,
+  )
+  useEffect(() => {
+    if (!isPublic) {
+      const pref = localStorage.getItem("rizzbase-theme")
+      if (pref === "light" || pref === "dark") setTheme(pref)
+      else if (pref === "system")
+        setTheme(
+          window.matchMedia("(prefers-color-scheme: dark)").matches
+            ? "dark"
+            : "light",
+        )
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPublic])
+
   const go = (next: Page) => {
     window.location.hash = next === "docs" ? "/docs/overview" : `/${next}`
     setPage(next)
@@ -71,7 +96,11 @@ export default function App() {
     if (next === "cloud") setCloudView("main")
     window.scrollTo({ top: 0, behavior: "smooth" })
   }
-  const toggle = () => setTheme(theme === "light" ? "dark" : "light")
+  const toggle = () => {
+    const next = theme === "light" ? "dark" : "light"
+    localStorage.setItem("rizzbase-theme", next)
+    setTheme(next)
+  }
 
   if (page === "dashboard")
     return <Dashboard theme={theme} toggle={toggle} go={go} />
@@ -86,10 +115,6 @@ export default function App() {
     ) : (
       <Cloud theme={theme} toggle={toggle} go={go} />
     )
-  if (page === "pricing")
-    return <Pricing theme={theme} toggle={toggle} go={go} />
-  if (page === "docs")
-    return <DocsPage theme={theme} toggle={toggle} go={go} slug={docSlug} />
-  if (page === "studio") return <Studio preview />
+  if (isPublic) return <GlassSite />
   return <Landing theme={theme} toggle={toggle} go={go} />
 }
