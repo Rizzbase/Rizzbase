@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -315,7 +316,7 @@ func buildIndexCatalog(project *Project, definitions []IndexDefinition, fingerpr
 		}
 		catalog.Indexes[i] = index
 	}
-	serialized, err := json.Marshal(catalog)
+	serialized, err := encodeIndexCatalog(catalog)
 	if err != nil {
 		return nil, err
 	}
@@ -360,6 +361,25 @@ func indexFieldValue(data []byte, path string) (json.RawMessage, bool, error) {
 }
 
 func isIndexScalar(raw []byte) bool {
+	// Fast path for the common stored scalars. json.Valid proves the
+	// syntax; length checks mirror the decoded checks below because a
+	// decoded string is never longer than its raw form.
+	if len(raw) > 0 && len(raw) <= MaxIndexScalarBytes {
+		switch raw[0] {
+		case 't':
+			return string(raw) == "true"
+		case 'f':
+			return string(raw) == "false"
+		case 'n':
+			return string(raw) == "null"
+		case '"':
+			return json.Valid(raw)
+		default:
+			// Number syntax is rechecked when a plan decodes the
+			// value; an invalid number there abandons narrowing.
+			return len(raw) <= 128
+		}
+	}
 	var value any
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
@@ -387,6 +407,24 @@ func indexDefinitions(catalog *indexCatalog) []IndexDefinition {
 }
 
 func readIndexCatalog(path, passphrase string) (*indexCatalog, bool, error) {
+	return readIndexCatalogWithKey(path, passphrase, nil, nil)
+}
+
+// readIndexCatalogWithKey opens the sidecar with an already derived key
+// when the sidecar was sealed with the same salt as the project, avoiding
+// a second PBKDF2 run in one operation. A mismatched salt falls back to
+// deriving from the passphrase, so older sidecars keep working.
+func readIndexCatalogWithKey(path, passphrase string, key, salt []byte) (*indexCatalog, bool, error) {
+	envelope, found, err := readIndexCatalogEnvelope(path)
+	if err != nil || !found {
+		return nil, found, err
+	}
+	return decodeIndexCatalogEnvelope(envelope, passphrase, key, salt)
+}
+
+// readIndexCatalogEnvelope reads and Brainrot decodes the sidecar without
+// needing the project key, so a query can run it beside the project read.
+func readIndexCatalogEnvelope(path string) ([]byte, bool, error) {
 	sidecar := indexSidecarPath(path)
 	info, err := os.Lstat(sidecar)
 	if errors.Is(err, os.ErrNotExist) {
@@ -403,16 +441,39 @@ func readIndexCatalog(path, passphrase string) (*indexCatalog, bool, error) {
 		return nil, false, err
 	}
 	defer clear(text)
-	envelope, err := encoding.Decode(string(text))
+	envelope, err := encoding.DecodeBytes(text)
 	if err != nil {
 		return nil, false, fmt.Errorf("decode encrypted index sidecar: %w", err)
 	}
-	plaintext, err := rizzcrypto.Open(envelope, passphrase)
+	return envelope, true, nil
+}
+
+func decodeIndexCatalogEnvelope(envelope []byte, passphrase string, key, salt []byte) (*indexCatalog, bool, error) {
+	var plaintext []byte
+	var err error
+	if key != nil {
+		if sidecarSalt, saltErr := rizzcrypto.EnvelopeSalt(envelope); saltErr == nil && bytes.Equal(sidecarSalt, salt) {
+			plaintext, err = rizzcrypto.OpenWithKey(envelope, key)
+		}
+	}
+	if plaintext == nil && err == nil {
+		plaintext, err = rizzcrypto.Open(envelope, passphrase)
+	}
 	clear(envelope)
 	if err != nil {
 		return nil, false, fmt.Errorf("authenticate encrypted index sidecar: %w", err)
 	}
 	defer clear(plaintext)
+	if bytes.HasPrefix(plaintext, indexCatalogMagic) {
+		catalog, err := decodeIndexCatalog(plaintext)
+		if err != nil {
+			return nil, false, err
+		}
+		if err := validateIndexCatalog(catalog); err != nil {
+			return nil, false, err
+		}
+		return catalog, true, nil
+	}
 	decoder := json.NewDecoder(bytes.NewReader(plaintext))
 	decoder.DisallowUnknownFields()
 	var catalog indexCatalog
@@ -427,6 +488,149 @@ func readIndexCatalog(path, passphrase string) (*indexCatalog, bool, error) {
 		return nil, false, err
 	}
 	return &catalog, true, nil
+}
+
+// Compact binary catalog format v2. The JSON form repeated field names
+// for every entry, making the encrypted sidecar several times larger and
+// slower to decode than the lookup data itself. V1 JSON catalogs remain
+// readable; new writes use v2. Layout is length prefixed throughout and
+// decode enforces the same limits as validateIndexCatalog.
+var indexCatalogMagic = []byte("RZIX2\n")
+
+func encodeIndexCatalog(catalog *indexCatalog) ([]byte, error) {
+	snapshot, err := hex.DecodeString(catalog.Snapshot)
+	if err != nil || len(snapshot) != 32 {
+		return nil, errors.New("encrypted index catalog has an invalid snapshot")
+	}
+	out := append([]byte(nil), indexCatalogMagic...)
+	out = append(out, snapshot...)
+	if catalog.Ready {
+		out = append(out, 1)
+	} else {
+		out = append(out, 0)
+	}
+	out = binary.AppendUvarint(out, uint64(len(catalog.Indexes)))
+	appendString := func(value string) {
+		out = binary.AppendUvarint(out, uint64(len(value)))
+		out = append(out, value...)
+	}
+	for _, index := range catalog.Indexes {
+		appendString(index.Name)
+		appendString(index.FieldPath)
+		if index.Usable {
+			out = append(out, 1)
+		} else {
+			out = append(out, 0)
+		}
+		out = binary.AppendUvarint(out, uint64(len(index.Entries)))
+		for _, entry := range index.Entries {
+			appendString(entry.LobbyID)
+			appendString(entry.YapID)
+			appendString(string(entry.Value))
+			if entry.Unsupported {
+				out = append(out, 1)
+			} else {
+				out = append(out, 0)
+			}
+		}
+	}
+	return out, nil
+}
+
+func decodeIndexCatalog(data []byte) (*indexCatalog, error) {
+	rest := data[len(indexCatalogMagic):]
+	if len(rest) < 33 {
+		return nil, errors.New("encrypted index catalog is truncated")
+	}
+	catalog := &indexCatalog{
+		Version:  indexCatalogVersion,
+		Snapshot: hex.EncodeToString(rest[:32]),
+		Ready:    rest[32] == 1,
+	}
+	if rest[32] > 1 {
+		return nil, errors.New("encrypted index catalog has an invalid ready flag")
+	}
+	rest = rest[33:]
+	readUvarint := func() (uint64, error) {
+		value, n := binary.Uvarint(rest)
+		if n <= 0 {
+			return 0, errors.New("encrypted index catalog is truncated")
+		}
+		rest = rest[n:]
+		return value, nil
+	}
+	readString := func(limit int) (string, error) {
+		length, err := readUvarint()
+		if err != nil || length > uint64(limit) || length > uint64(len(rest)) {
+			return "", errors.New("encrypted index catalog has an invalid string")
+		}
+		value := string(rest[:length])
+		rest = rest[length:]
+		return value, nil
+	}
+	indexCount, err := readUvarint()
+	if err != nil || indexCount > MaxProjectIndexes {
+		return nil, errors.New("encrypted index catalog exceeds the index count limit")
+	}
+	totalEntries := 0
+	for i := uint64(0); i < indexCount; i++ {
+		var index storedIndex
+		if index.Name, err = readString(MaxIndexNameBytes); err != nil {
+			return nil, err
+		}
+		if index.FieldPath, err = readString(MaxIndexFieldPathBytes); err != nil {
+			return nil, err
+		}
+		if len(rest) < 1 || rest[0] > 1 {
+			return nil, errors.New("encrypted index catalog has an invalid usable flag")
+		}
+		index.Usable = rest[0] == 1
+		rest = rest[1:]
+		entryCount, err := readUvarint()
+		if err != nil || entryCount > MaxIndexEntries {
+			return nil, errors.New("encrypted index catalog exceeds the lookup-entry limit")
+		}
+		totalEntries += int(entryCount)
+		if totalEntries > MaxIndexEntries {
+			return nil, errors.New("encrypted index catalog exceeds the lookup-entry limit")
+		}
+		index.Entries = make([]indexEntry, 0, entryCount)
+		previousLobbyID := ""
+		for j := uint64(0); j < entryCount; j++ {
+			var entry indexEntry
+			if entry.LobbyID, err = readString(128); err != nil {
+				return nil, err
+			}
+			if entry.LobbyID == previousLobbyID {
+				entry.LobbyID = previousLobbyID
+			} else {
+				previousLobbyID = entry.LobbyID
+			}
+			if entry.YapID, err = readString(128); err != nil {
+				return nil, err
+			}
+			valueLength, err := readUvarint()
+			if err != nil || valueLength > MaxIndexScalarBytes+2 || valueLength > uint64(len(rest)) {
+				return nil, errors.New("encrypted index catalog has an invalid string")
+			}
+			entry.Value = append(json.RawMessage(nil), rest[:valueLength]...)
+			rest = rest[valueLength:]
+			if len(rest) < 1 || rest[0] > 1 {
+				return nil, errors.New("encrypted index catalog has an invalid entry flag")
+			}
+			entry.Unsupported = rest[0] == 1
+			rest = rest[1:]
+			index.Entries = append(index.Entries, entry)
+		}
+		catalog.Indexes = append(catalog.Indexes, index)
+	}
+	if len(rest) != 0 {
+		return nil, errors.New("encrypted index catalog has trailing data")
+	}
+	if catalog.Indexes == nil {
+		catalog.Indexes = []storedIndex{}
+	}
+	return catalog, nil
 }
 
 func validateIndexCatalog(catalog *indexCatalog) error {
@@ -457,17 +661,32 @@ func validateIndexCatalog(catalog *indexCatalog) error {
 		if totalEntries > MaxIndexEntries {
 			return errors.New("encrypted index catalog exceeds the lookup-entry limit")
 		}
-		ids := map[string]struct{}{}
-		for _, entry := range index.Entries {
+		// Entries are built in Lobby and Yap ID order, so strictly
+		// increasing IDs prove there are no duplicates without a map.
+		// Out of order catalogs take the exact map check.
+		ordered := true
+		for i, entry := range index.Entries {
 			if !validID(entry.LobbyID) || !validID(entry.YapID) ||
 				entry.Unsupported || !isIndexScalar(entry.Value) {
 				return errors.New("encrypted index catalog contains invalid lookup data")
 			}
-			key := entry.LobbyID + "\x00" + entry.YapID
-			if _, exists := ids[key]; exists {
-				return errors.New("encrypted index catalog contains duplicate lookup IDs")
+			if i > 0 {
+				previous := index.Entries[i-1]
+				if entry.LobbyID < previous.LobbyID ||
+					(entry.LobbyID == previous.LobbyID && entry.YapID <= previous.YapID) {
+					ordered = false
+				}
 			}
-			ids[key] = struct{}{}
+		}
+		if !ordered {
+			ids := make(map[string]struct{}, len(index.Entries))
+			for _, entry := range index.Entries {
+				key := entry.LobbyID + "\x00" + entry.YapID
+				if _, exists := ids[key]; exists {
+					return errors.New("encrypted index catalog contains duplicate lookup IDs")
+				}
+				ids[key] = struct{}{}
+			}
 		}
 	}
 	return nil
@@ -477,12 +696,24 @@ func writeIndexCatalog(path, passphrase string, catalog *indexCatalog) error {
 	if err := validateIndexCatalog(catalog); err != nil {
 		return err
 	}
-	plaintext, err := json.Marshal(catalog)
+	plaintext, err := encodeIndexCatalog(catalog)
 	if err != nil {
 		return err
 	}
 	defer clear(plaintext)
-	envelope, err := rizzcrypto.Seal(plaintext, passphrase)
+	// Seal the sidecar with the project salt so a query can open both
+	// envelopes with one derived key. The nonce remains fresh random.
+	var envelope []byte
+	if salt, saltErr := storage.EnvelopeSalt(path); saltErr == nil {
+		if key, keyErr := rizzcrypto.DeriveKey(passphrase, salt); keyErr == nil {
+			envelope, err = rizzcrypto.SealWithKeyAndSalt(plaintext, key, salt)
+			clear(key)
+		}
+		clear(salt)
+	}
+	if envelope == nil && err == nil {
+		envelope, err = rizzcrypto.Seal(plaintext, passphrase)
+	}
 	if err != nil {
 		return err
 	}

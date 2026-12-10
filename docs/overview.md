@@ -74,11 +74,10 @@ inside a V2 directory. The sidecar is encrypted with the Project passphrase
 and duplicates each indexed scalar value with its Lobby and Yap IDs, so total
 on-disk size grows roughly in proportion to the number of indexed entries and
 indexes. At most 16 indexes and 50,000 entries in total are supported, and
-only scalar values (string, number, boolean, or `null`) are indexed. Queries
-still scan the selected Lobby (V2 streams the Project and does not seek
-directly to Lobby pages); a usable index supplies the indexed field value
-during the scan, and any field without a usable index falls back to reading
-the value from the scanned Yap, with identical results. A stale sidecar is
+only scalar values (string, number, boolean, or `null`) are indexed. Queries still decrypt the Project container (V2 streams it and does not seek
+directly to Lobby pages); a usable index narrows a provable equality or
+range filter to candidate Yaps verified against their documents, and any
+field without a usable index falls back to scanning, with identical results. A stale sidecar is
 rebuilt automatically before it is used. See
 [Indexes](#/docs/cli) in the CLI reference for the operations and limits.
 

@@ -27,8 +27,9 @@ remains unchanged at 64 MiB.
   they do not yet seek directly to Lobby-specific pages. Cursor continuation
   scans twice to locate its sort position. Optional indexes (at most 16, at
   most 50,000 entries in total, scalar values only) live in an encrypted
-  sidecar and only supply indexed field values during that scan; they add
-  on-disk size in proportion to indexed entries and do not change the scan.
+  sidecar and narrow provable filters to verified candidates; they add
+  on-disk size in proportion to indexed entries and do not avoid decrypting
+  the Project container.
 - `OpenProject`, V2 mutations, and plaintext backup export still materialize
   the complete Project. V2 mutations write new pages before an atomic manifest
   swap, then remove obsolete/orphan pages while readers are excluded.

@@ -495,6 +495,14 @@ func (h *candidateHeap) Pop() any {
 func scanPagedProject(reader io.Reader, lobbyID string, visit func(Yap) error) (
 	hasLobby, foundLobby, conflicted bool, resultErr error,
 ) {
+	return scanPagedProjectFiltered(reader, lobbyID, visit, nil)
+}
+
+// scanPagedProjectFiltered additionally skips decoding Yap documents the
+// keep predicate rejects, so an indexed query only copies candidates.
+func scanPagedProjectFiltered(reader io.Reader, lobbyID string, visit func(Yap) error, keep func(string) bool) (
+	hasLobby, foundLobby, conflicted bool, resultErr error,
+) {
 	decoder := json.NewDecoder(reader)
 	decoder.UseNumber()
 	decoder.DisallowUnknownFields()
@@ -529,7 +537,7 @@ func scanPagedProject(reader io.Reader, lobbyID string, visit func(Yap) error) (
 		case "createdAt":
 			err = decoder.Decode(&createdAt)
 		case "lobbies":
-			hasLobby, foundLobby, err = scanPagedLobbies(decoder, lobbyID, visit)
+			hasLobby, foundLobby, err = scanPagedLobbies(decoder, lobbyID, visit, keep)
 		case "events":
 			err = scanPagedEvents(decoder)
 		case "sync":
@@ -557,7 +565,7 @@ func scanPagedProject(reader io.Reader, lobbyID string, visit func(Yap) error) (
 	return hasLobby, foundLobby, conflicted, nil
 }
 
-func scanPagedLobbies(decoder *json.Decoder, lobbyID string, visit func(Yap) error) (bool, bool, error) {
+func scanPagedLobbies(decoder *json.Decoder, lobbyID string, visit func(Yap) error, keep func(string) bool) (bool, bool, error) {
 	token, err := decoder.Token()
 	if err != nil {
 		return false, false, err
@@ -589,7 +597,7 @@ func scanPagedLobbies(decoder *json.Decoder, lobbyID string, visit func(Yap) err
 				return false, false, errors.New("invalid lobby ID")
 			}
 			hasLobby = true
-			if err := scanPagedLobby(decoder, id, visit); err != nil {
+			if err := scanPagedLobby(decoder, id, visit, keep); err != nil {
 				return false, false, err
 			}
 			found = true
@@ -634,7 +642,7 @@ func scanPagedEvents(decoder *json.Decoder) error {
 	return nil
 }
 
-func scanPagedLobby(decoder *json.Decoder, lobbyID string, visit func(Yap) error) error {
+func scanPagedLobby(decoder *json.Decoder, lobbyID string, visit func(Yap) error, keep func(string) bool) error {
 	token, err := decoder.Token()
 	if err != nil {
 		return err
@@ -666,7 +674,7 @@ func scanPagedLobby(decoder *json.Decoder, lobbyID string, visit func(Yap) error
 		case "createdAt":
 			err = decoder.Decode(&createdAt)
 		case "yaps":
-			err = scanPagedYaps(decoder, visit)
+			err = scanPagedYaps(decoder, visit, keep)
 		default:
 			return fmt.Errorf("unknown lobby field %q", key)
 		}
@@ -683,7 +691,7 @@ func scanPagedLobby(decoder *json.Decoder, lobbyID string, visit func(Yap) error
 	return nil
 }
 
-func scanPagedYaps(decoder *json.Decoder, visit func(Yap) error) error {
+func scanPagedYaps(decoder *json.Decoder, visit func(Yap) error, keep func(string) bool) error {
 	token, err := decoder.Token()
 	if err != nil {
 		return err
@@ -708,6 +716,12 @@ func scanPagedYaps(decoder *json.Decoder, visit func(Yap) error) error {
 			return errors.New("Yap IDs are not in canonical order")
 		}
 		previousID = id
+		if keep != nil && !keep(id) {
+			if err := skipJSONValue(decoder); err != nil {
+				return err
+			}
+			continue
+		}
 		var data json.RawMessage
 		if err := decoder.Decode(&data); err != nil {
 			return err

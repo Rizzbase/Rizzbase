@@ -42,9 +42,12 @@ At 20,000 small Yaps, the project is about 44 MB on disk and a single-Yap
 update averages 1.18 s with roughly 512 MiB of cumulative allocations. This
 supports treating larger single-Lobby workloads as a performance concern,
 even before reaching the 64 MiB file cap. These measurements were taken
-without indexes. An index does not avoid the current full-file decryption or
-Lobby scan cost: it only supplies indexed scalar field values during the
-scan, so do not expect it to change this curve's shape.
+without indexes. An index does not avoid full-file decryption: the whole V1 container is
+still decrypted and authenticated. It narrows a provable equality or range
+filter to candidate Yaps and verifies each candidate against its document,
+so indexed queries measured faster than scan from 1,000 Yaps up in the
+BenchmarkQueryYapPageIndexed comparison, while 100 Yaps stayed slightly
+slower because key derivation dominates at that size.
 
 This is not a fixed Yap-count limit. The hard V1 encoded-file limit is 64 MiB,
 but record sizes and metadata vary, so the file-size limit may be reached at

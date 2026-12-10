@@ -134,9 +134,10 @@ Query with two filters, an ordering, and a limit:
 ```
 
 Operators: `==`, `!=`, `>`, `>=`, `<`, `<=`. Filters are AND-combined. `field` uses dot-separated paths (`user.active`). Equality compares full JSON values (objects and arrays included). Ordering only compares number-vs-number or string-vs-string. Missing fields never match, including `!=`. `orderBy` direction is `"asc"` (default) or `"desc"`; numbers sort before strings, missing or non-number/string values sort last in either direction, and ties fall back to Yap ID. Filtering, ordering, then limiting happen in that order. The Lobby is scanned
-in memory (V2 streams the scan); a usable index on a filter or `orderBy` field
-supplies that field's value during the scan, and fields without one are read
-from each scanned Yap. See [Indexes](#indexes).
+in memory (V2 streams the scan); a usable index on an equality or range
+filter narrows the query to candidate Yaps, each verified against its
+document, and anything unprovable falls back to scanning. See
+[Indexes](#indexes).
 
 Use `query.cursor` from the previous page's `page.nextCursor` to continue.
 Cursors are opaque, bound to the project, Lobby, and filter/order query, and
@@ -185,10 +186,13 @@ Yap holds an object, an array, or an over-long scalar at the indexed path,
 that index is kept but marked unusable and queries on the field fall back to
 scanning, with identical results.
 
-An index does not change query semantics and does not avoid decrypting or
-scanning the Project: V1 still reads the Lobby into memory and V2 still
-streams it. A usable index only supplies the indexed field value during that
-scan instead of extracting it from each Yap. Project writes through the
+An index does not change query semantics and does not avoid decrypting the
+Project container. A usable index narrows a provable equality or range
+filter to candidate Yaps; every candidate is verified against its real
+document, and any contradiction or unprovable filter falls back to a full
+scan with identical results. The sidecar shares the Project salt so one
+key derivation opens both envelopes in a query, with a fresh nonce per
+envelope. Earlier sidecars sealed with their own salt still open. Project writes through the
 engine rebuild the sidecar after the Project commit; if a write pushes the
 catalog past a limit, the definitions are retained but disabled and queries
 scan until a later rebuild fits again. If the sidecar no longer matches the

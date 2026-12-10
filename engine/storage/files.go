@@ -115,11 +115,139 @@ func Read(path, passphrase string) ([]byte, error) {
 	if len(text) > MaxFileSize {
 		return nil, errors.New("project exceeds the V1 file-size limit")
 	}
-	envelope, err := encoding.Decode(string(text))
+	envelope, err := encoding.DecodeBytes(text)
 	if err != nil {
 		return nil, err
 	}
 	return rizzcrypto.Open(envelope, passphrase)
+}
+
+// Snapshot is one exact V1 project read: plaintext plus, when requested,
+// the fingerprint of the exact encoded bytes decrypted and the derived key
+// and salt for opening a companion envelope sealed with the same salt in
+// the same operation. Caller clears Plaintext and Key.
+type Snapshot struct {
+	Plaintext   []byte
+	Fingerprint string
+	Key         []byte
+	Salt        []byte
+}
+
+// ReadSnapshot reads a V1 project file once. It avoids the extra file hash
+// passes and second KDF an indexed query would otherwise pay: the
+// fingerprint covers the bytes actually decrypted, so a companion catalog
+// matching it provably describes this snapshot even if the file changes
+// afterwards.
+func ReadSnapshot(path, passphrase string, fingerprint bool) (*Snapshot, error) {
+	if err := validatePath(path); err != nil {
+		return nil, err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("project must be a regular file")
+	}
+	if info.Size() > MaxFileSize {
+		return nil, errors.New("project exceeds the V1 file-size limit")
+	}
+	text, err := io.ReadAll(io.LimitReader(f, MaxFileSize+1))
+	if err != nil {
+		return nil, err
+	}
+	defer clear(text)
+	if len(text) > MaxFileSize {
+		return nil, errors.New("project exceeds the V1 file-size limit")
+	}
+	snapshot := &Snapshot{}
+	// Hash the encoded bytes on another core while this goroutine decodes
+	// the envelope and runs the KDF below.
+	fingerprintDone := make(chan string, 1)
+	fingerprintCollected := false
+	defer func() {
+		if fingerprint && !fingerprintCollected {
+			<-fingerprintDone
+		}
+	}()
+	if fingerprint {
+		go func() {
+			sum := sha256.Sum256(text)
+			fingerprintDone <- hex.EncodeToString(sum[:])
+		}()
+	}
+	envelope, err := encoding.DecodeBytes(text)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(envelope)
+	salt, err := rizzcrypto.EnvelopeSalt(envelope)
+	if err != nil {
+		return nil, err
+	}
+	key, err := rizzcrypto.DeriveKey(passphrase, salt)
+	if err != nil {
+		clear(salt)
+		return nil, err
+	}
+	plaintext, err := rizzcrypto.OpenWithKey(envelope, key)
+	if err != nil {
+		clear(salt)
+		clear(key)
+		return nil, err
+	}
+	if fingerprint {
+		snapshot.Fingerprint = <-fingerprintDone
+		fingerprintCollected = true
+	}
+	snapshot.Plaintext = plaintext
+	snapshot.Key = key
+	snapshot.Salt = salt
+	return snapshot, nil
+}
+
+// EnvelopeSalt returns the public salt of the project envelope, or of the
+// paged manifest envelope, without deriving a key. Companion envelopes
+// sealed with this salt can share one KDF with the project read.
+func EnvelopeSalt(path string) ([]byte, error) {
+	if err := validatePath(path); err != nil {
+		return nil, err
+	}
+	target := path
+	if info, err := os.Stat(path); err == nil && info.IsDir() {
+		target = filepath.Join(path, pagedManifestName)
+	}
+	file, err := os.Open(target)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	// The header is 36 bytes, 72 Brainrot tokens. A bounded prefix holds
+	// far more than that; only complete tokens are decoded.
+	prefix, err := io.ReadAll(io.LimitReader(file, 8192))
+	if err != nil {
+		return nil, err
+	}
+	fields := strings.Fields(string(prefix))
+	if len(fields) < 72 {
+		return nil, errors.New("project envelope is truncated")
+	}
+	envelope, err := encoding.Decode(strings.Join(fields[:72], " "))
+	if err != nil {
+		return nil, err
+	}
+	defer clear(envelope)
+	// EnvelopeSalt expects a full envelope; pad the tag length check by
+	// validating the header fields directly here instead.
+	if len(envelope) < 36 || string(envelope[:4]) != "RIZZ" {
+		return nil, errors.New("project envelope is invalid")
+	}
+	return append([]byte(nil), envelope[8:24]...), nil
 }
 
 // Create publishes a fully written file without replacing an existing project.
@@ -359,7 +487,7 @@ func Diagnose(path string) Diagnostics {
 						report.Problems = append(report.Problems, "cannot close project file after reading: "+closeErr.Error())
 					} else {
 						report.Readable = true
-						envelope, decodeErr := encoding.Decode(string(data))
+						envelope, decodeErr := encoding.DecodeBytes(data)
 						if decodeErr != nil {
 							report.Problems = append(report.Problems, "project encoding is invalid: "+decodeErr.Error())
 						} else {
@@ -445,7 +573,7 @@ func diagnosePaged(path string, report *Diagnostics) {
 	}
 	report.Readable = true
 	report.EncodedSize = int64(len(data))
-	envelope, err := encoding.Decode(string(data))
+	envelope, err := encoding.DecodeBytes(data)
 	clear(data)
 	if err != nil {
 		report.Problems = append(report.Problems, "paged-project manifest encoding is invalid: "+err.Error())
