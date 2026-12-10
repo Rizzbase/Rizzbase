@@ -1,4 +1,4 @@
-const CACHE_NAME = "rizzbase-offline-v1"
+const CACHE_NAME = "rizzbase-offline-v2"
 const OFFLINE_URL = "/offline.html"
 
 self.addEventListener("install", (event) => {
