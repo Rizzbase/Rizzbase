@@ -668,5 +668,38 @@
     .skip-link{transition:none;}
   }
 
-/* Integration overrides: neutralise legacy global svg sizing inside glass pages */
-.glass-site svg{width:auto;height:auto;fill:none;stroke:none;stroke-width:initial;stroke-linecap:initial;stroke-linejoin:initial}
+/* Integration overrides: legacy index.css global and colliding class rules
+   (.hero grid, .hero h1 size, footer band, svg width, .btn/.price) merge
+   into glass markup. Scope every reset under .glass-site so specificity
+   beats the legacy rules without touching auth, cloud or Studio pages. */
+.glass-site svg{fill:none;stroke:none;stroke-width:initial;stroke-linecap:initial;stroke-linejoin:initial;flex:none}
+.glass-site svg[width="0"]{width:0;height:0}
+.glass-site svg[width="13"]{width:13px;height:13px}
+.glass-site svg[width="15"]{width:15px;height:15px}
+.glass-site svg[width="16"]{width:16px;height:16px}
+.glass-site svg[width="17"]{width:17px;height:17px}
+.glass-site svg[width="18"]{width:18px;height:18px}
+.glass-site svg[width="19"]{width:19px;height:19px}
+.glass-site svg[width="20"]{width:20px;height:20px}
+.glass-site svg[width="21"]{width:21px;height:21px}
+.glass-site svg[width="26"]{width:26px;height:26px}
+.glass-site svg[width="52"]{width:52px;height:52px}
+.glass-site .brand-mark{width:32px;height:32px;flex:none}
+.glass-site .brand-mark.sm{width:21px;height:21px}
+.glass-site .sdk .glyph svg{width:46px;height:46px}
+.glass-site .nav{max-width:1120px;flex-wrap:nowrap}
+.glass-site .nav a.link{padding:10px 10px}
+@media (max-width:1180px){.glass-site .nav .ext-link{display:none}}
+@media (max-width:1080px){.glass-site .nav a.link{display:none}.glass-site .nav-toggle{display:inline-flex}}
+.glass-site .nav .brand,.glass-site .nav a.link,.glass-site .nav .cta,.glass-site .nav .search-btn,.glass-site .nav .theme-switch{flex:none;white-space:nowrap}
+.glass-site .nav a.link{white-space:nowrap}
+.glass-site .hero{display:block;max-width:var(--max);min-height:0;margin:0 auto;padding:168px 0 30px;grid-template-columns:none;gap:0}
+.glass-site .hero h1{font-family:"Newsreader",Georgia,serif;font-weight:500;letter-spacing:-.015em;line-height:1.02;font-size:clamp(46px,7.4vw,88px);margin:30px auto 0;max-width:900px}
+.glass-site .hero .badge{display:inline-flex;width:auto}
+.glass-site footer{display:block;min-height:0;padding:56px 0 40px;background:transparent;color:inherit;border-top:0;align-items:initial;justify-content:initial;gap:0}
+.glass-site footer a,.glass-site footer button{font-size:inherit}
+.glass-site .btn:hover{background:transparent}
+.glass-site .btn-dark:hover{background:var(--teal-deep)}
+.glass-site .btn-glass:hover{background:var(--glass-fill)}
+.glass-site .plan .price{display:block;margin:12px 0 0}
+@media (max-width:640px){.glass-site .hero{padding:132px 0 30px}}
