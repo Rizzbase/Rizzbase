@@ -703,3 +703,69 @@
 .glass-site .btn-glass:hover{background:var(--glass-fill)}
 .glass-site .plan .price{display:block;margin:12px 0 0}
 @media (max-width:640px){.glass-site .hero{padding:132px 0 30px}}
+
+/* Hidden cloud and preview pages in the same glass style. CSS only:
+   auth, Turnstile, API calls and routing are untouched, and nothing
+   here adds a public link to these routes. */
+.auth-page,.cloud-page,.app-shell{font-family:"Manrope",system-ui,sans-serif;color:var(--text);
+  background:radial-gradient(900px 520px at 85% -10%,rgba(255,233,190,.85),transparent 55%),radial-gradient(760px 560px at -10% 30%,rgba(127,231,210,.5),transparent 60%),radial-gradient(700px 520px at 110% 85%,rgba(37,201,180,.32),transparent 60%),linear-gradient(180deg,var(--cream),#FFF3DC 46%,var(--cream))}
+[data-theme="dark"] .auth-page,[data-theme="dark"] .cloud-page,[data-theme="dark"] .app-shell{
+  background:radial-gradient(900px 520px at 85% -10%,rgba(255,209,120,.13),transparent 55%),radial-gradient(760px 560px at -10% 30%,rgba(42,209,190,.16),transparent 60%),linear-gradient(180deg,#090D0B,#0C1410 46%,#090D0B)}
+.auth-scribble{display:none}
+.auth-top,.cloud-topbar{max-width:1120px;margin:0 auto;padding:18px 20px}
+.auth-top{inset:0 0 auto}
+.auth-card,.cloud-meter,.cloud-panel,.cloud-key-box,.form-card,.history,.events-summary,.events-stream,.lobby-card,.data-panel{
+  background:var(--glass-fill);border:1px solid var(--glass-border);border-radius:28px;box-shadow:var(--glass-shadow);
+  -webkit-backdrop-filter:blur(20px) saturate(160%);backdrop-filter:blur(20px) saturate(160%)}
+.auth-card{width:min(480px,calc(100vw - 40px));padding:40px 40px 32px;text-align:left}
+.auth-badge{display:inline-flex;margin:0 0 22px;padding:8px 14px;border-radius:999px;background:var(--fill);border:1px solid var(--glass-border);color:var(--accent);font-size:12px;font-weight:800;letter-spacing:.12em}
+.auth-card h1,.cloud-heading h1,.product-heading h1,.editor-head h1{font-family:"Newsreader",Georgia,serif;font-weight:500;letter-spacing:-.015em;line-height:1.05;text-transform:capitalize}
+.auth-card h1{font-size:clamp(38px,6vw,52px);margin:0}
+.auth-card h1 span,.cloud-heading h1 span{color:var(--accent);font-style:italic}
+.auth-card>p,.cloud-heading p{color:var(--text-soft);font-size:15.5px;line-height:1.65;font-weight:500;margin:16px 0 26px}
+.auth-card>small{display:block;margin-top:18px;color:var(--text-faint);font-size:13px;line-height:1.6;font-weight:600}
+.auth-quote{border-radius:20px;background:var(--glass-fill-soft);border:1px solid var(--glass-border);box-shadow:var(--glass-shadow);color:var(--text-soft);font-size:14px;padding:16px 20px}
+.auth-quote b{color:var(--accent);font-size:12px;margin-top:6px}
+.auth-page label>span,.cloud-page label>span,.app-shell label>span{font-size:12px;font-weight:800;letter-spacing:.1em;color:var(--text-faint)}
+.auth-page input,.cloud-page input,.app-shell input,.app-shell select,.app-shell textarea,.app-shell .tag-input{
+  min-height:52px;padding:0 16px;border-radius:16px;background:var(--fill);border:1px solid var(--line);color:var(--text);font-size:15px;font-weight:600}
+.auth-page input:focus,.cloud-page input:focus,.app-shell input:focus,.app-shell textarea:focus{border-color:var(--teal);box-shadow:0 0 0 4px rgba(0,169,157,.16);outline:none}
+.auth-page .btn,.cloud-page .btn,.app-shell .btn{min-height:52px;padding:14px 26px;border-radius:999px;background:var(--ink);color:#fff;font-size:15px;font-weight:800;border:1px solid transparent;justify-content:center}
+.auth-page .btn:hover,.cloud-page .btn:hover,.app-shell .btn:hover{background:var(--teal-deep)}
+.auth-page .btn svg,.cloud-page .btn svg,.app-shell .btn svg{width:17px;height:17px}
+.cloud-heading .cloud-kicker{display:inline-flex;padding:8px 14px;border-radius:999px;background:var(--fill);border:1px solid var(--glass-border);color:var(--accent);font-size:12px;font-weight:800;letter-spacing:.12em}
+.cloud-heading h1{font-size:clamp(40px,5.6vw,62px);margin:20px 0 0}
+.cloud-wrap{max-width:980px}
+.cloud-meter,.cloud-panel{padding:26px}
+.cloud-meter-head span{color:var(--text-faint);font-size:12px;font-weight:800;letter-spacing:.1em}
+.cloud-meter-head b{font-size:20px}
+.cloud-meter-track{height:12px;border-radius:999px;background:var(--track);border:1px solid var(--line);overflow:hidden}
+.cloud-meter-track i{background:linear-gradient(90deg,var(--teal-bright),var(--teal-deep));border-radius:999px}
+.cloud-panel .card-title,.app-shell .card-title{height:auto;padding:0 0 16px;background:transparent;border-bottom:1px solid var(--line);border-radius:0;font-size:15px;font-weight:800;color:var(--text)}
+.cloud-panel .card-title b,.app-shell .card-title b{color:var(--accent);font-size:12px}
+.cloud-project,.cloud-key-row{padding:18px 4px;border-bottom:1px solid var(--line)}
+.cloud-project-main b{font-size:16px}
+.cloud-project-main span,.cloud-email{color:var(--text-faint);font-size:13px}
+.cloud-btn,.cloud-nav-btn{min-height:44px;padding:0 18px;border-radius:999px;background:var(--fill);border:1px solid var(--line);color:var(--text);font-size:13.5px;font-weight:800}
+.cloud-btn:hover:not(:disabled),.cloud-nav-btn:hover{border-color:var(--teal);color:var(--accent)}
+.cloud-btn.accent{background:var(--ink);color:#fff;border-color:transparent}
+.cloud-btn.accent:hover{background:var(--teal-deep);color:#fff}
+.cloud-btn.danger{color:#B3261E}
+.cloud-status,.event-source{padding:6px 12px;border-radius:999px;background:rgba(0,169,157,.12);color:var(--accent);font-size:12px;font-weight:800}
+.cloud-error{border-radius:16px;background:rgba(179,38,30,.08);border:1px solid rgba(179,38,30,.25);color:#B3261E;font-size:14px;font-weight:600;padding:14px 16px}
+.cloud-notice,.cloud-warning{border-radius:16px;background:var(--fill);border:1px solid var(--line);color:var(--text-soft);font-size:14px;font-weight:600;padding:14px 16px}
+.cloud-empty{color:var(--text-faint);font-size:14.5px;font-weight:600}
+.cloud-key-box code{border-radius:14px;background:var(--ink);color:#D9F5EC;border:0;padding:14px 16px;font-size:13px}
+.cloud-turnstile{justify-content:flex-start}
+.app-shell .app-sidebar{background:var(--glass-fill-soft);border-right:1px solid var(--glass-border);backdrop-filter:blur(18px) saturate(150%)}
+.app-shell .app-topbar{background:transparent;border-bottom:1px solid var(--line)}
+.app-shell .app-sidebar nav button{border-radius:14px;font-size:14px;font-weight:700;color:var(--text-soft);min-height:44px}
+.app-shell .app-sidebar nav button.active{background:var(--ink);color:#fff}
+.app-shell .workspace,.app-shell .side-bottom>button{border-radius:16px;background:var(--fill);border:1px solid var(--line)}
+.app-shell .coming-soon-notice{border-radius:20px;background:var(--glass-fill-soft);border:1px solid var(--glass-border);box-shadow:var(--glass-shadow);color:var(--text-soft)}
+.app-shell .coming-soon-notice>span{border-radius:999px;background:rgba(0,169,157,.12);color:var(--accent);font-size:11px}
+.app-shell .lobby-card,.app-shell .events-summary>div{border-color:var(--line)}
+.app-shell .json-editor{border-radius:28px;background:var(--ink);border:1px solid var(--glass-border);box-shadow:var(--glass-shadow)}
+.app-shell .content-tabs button{font-size:14px;font-weight:800;color:var(--text-soft);border-radius:999px 999px 0 0}
+.app-shell .content-tabs button.active{background:var(--fill);color:var(--text);border-color:var(--line)}
+@media (max-width:640px){.auth-card{padding:32px 24px 26px}.auth-quote{display:none}.cloud-meter,.cloud-panel{padding:20px}}
