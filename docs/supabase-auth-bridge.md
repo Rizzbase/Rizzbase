@@ -52,3 +52,5 @@ Native Worker auth with Supabase tokens is a different feature. It would
 need token verification against Supabase keys, user provisioning, project
 ownership rules, key scoping, CORS decisions, and abuse controls. The
 bridge above avoids rushing that before launch.
+
+Sync helpers never force push over a conflict.
