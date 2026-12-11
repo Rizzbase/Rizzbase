@@ -9,5 +9,5 @@ export interface PageProps {
   go: Go
 }
 
-export const repositoryUrl = "https://github.com/pazti/Rizzbase"
+export const repositoryUrl = "https://github.com/Rizzbase/Rizzbase"
 export const microsoftStoreUrl = "https://apps.microsoft.com/detail/9NQ8QR91VZ52"

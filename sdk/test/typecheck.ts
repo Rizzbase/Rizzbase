@@ -57,8 +57,8 @@ async function example() {
   const installOptions: InstallEngineOptions = {
     version: "1.3.0",
     installDir: "./bin",
-    releaseBaseUrl: "https://github.com/pazti/Rizz-Base/releases/download",
-    releaseApiUrl: "https://api.github.com/repos/pazti/Rizz-Base/releases/latest",
+    releaseBaseUrl: "https://github.com/Rizzbase/Rizzbase/releases/download",
+    releaseApiUrl: "https://api.github.com/repos/Rizzbase/Rizzbase/releases/latest",
   };
   const installedPath: string = await installEngine(installOptions);
 

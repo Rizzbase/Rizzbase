@@ -37,5 +37,5 @@ create, open, restore, or migrate real Projects.
 
 ## Development
 
-See the [Studio development and packaging guide](https://github.com/pazti/Rizz-Base/blob/main/studio/README.md)
+See the [Studio development and packaging guide](https://github.com/Rizzbase/Rizzbase/blob/main/studio/README.md)
 for prerequisites, local builds, and Windows Store packaging.

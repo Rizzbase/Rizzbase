@@ -78,7 +78,7 @@ use a usable index automatically with scan fallback.
 
 For the full API reference, query semantics, decrypted-backup safety, security
 guidance and V1 limits, see the
-[SDK guide](https://github.com/pazti/Rizz-Base/blob/main/docs/node-sdk.md). JSON
+[SDK guide](https://github.com/Rizzbase/node). JSON
 backups contain plaintext Project data: store them securely and never commit
 them. Get private passphrases from your own secure input flow; never commit or
 log them. This is a local file library, not a cloud or realtime database.

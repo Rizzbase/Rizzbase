@@ -19,8 +19,8 @@ import (
 )
 
 const (
-	defaultReleaseBaseURL = "https://github.com/pazti/Rizz-Base/releases/download"
-	defaultReleaseAPIURL  = "https://api.github.com/repos/pazti/Rizz-Base/releases/latest"
+	defaultReleaseBaseURL = "https://github.com/Rizzbase/Rizzbase/releases/download"
+	defaultReleaseAPIURL  = "https://api.github.com/repos/Rizzbase/Rizzbase/releases/latest"
 
 	maxInstallAPIResponseSize = 1 << 20
 	maxInstallChecksumSize    = 1 << 20
@@ -41,12 +41,12 @@ type InstallOptions struct {
 
 	// ReleaseBaseURL is the base under which release assets live at
 	// v<version>/<asset> and v<version>/SHA256SUMS. Empty means the
-	// pazti/Rizz-Base GitHub releases download base.
+	// Rizzbase/Rizzbase GitHub releases download base.
 	ReleaseBaseURL string
 
 	// ReleaseAPIURL is the endpoint queried for the latest release when
 	// Version is empty or "latest". It must return GitHub-style release
-	// JSON with a tag_name field. Empty means the pazti/Rizz-Base GitHub
+	// JSON with a tag_name field. Empty means the Rizzbase/Rizzbase GitHub
 	// API latest-release endpoint.
 	ReleaseAPIURL string
 

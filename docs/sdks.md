@@ -10,9 +10,9 @@ stdout. The CLI reference is the behavioral specification.
 
 | Language | Status | Notes |
 | --- | --- | --- |
-| Node.js / TypeScript | Stable V1; V2 preview | `npm install rizzbase`, see Node.js SDK page |
-| Python | Stable V1; V2 preview | Install from `python/`; Python 3.10+; explicit install helper only |
-| Go | Official V1; V2 preview | Process SDK, `go get github.com/pazti/Rizz-Base/sdk/go`; see [Go SDK](../sdk/go/README.md) |
+| Node.js / TypeScript | Stable V1; V2 preview | `npm install rizzbase`, [Node.js SDK](https://github.com/Rizzbase/node) |
+| Python | Stable V1; V2 preview | [Python SDK](https://github.com/Rizzbase/python); install from `python/`; Python 3.10+; explicit install helper only |
+| Go | Official V1; V2 preview | Process SDK, `go get github.com/pazti/Rizz-Base/sdk/go`; [Go SDK](https://github.com/Rizzbase/go) |
 
 The Python package is under [`python/`](../python/README.md). The Node.js,
 Python, and Go SDKs share the same engine protocol and offline fixtures in

@@ -89,7 +89,7 @@ class InstallEngineTests(unittest.TestCase):
         asset = _release_asset()
         payload = b"latest engine bytes"
         routes = _routes(asset, payload, version="1.4.2")
-        routes["/repos/pazti/Rizz-Base/releases/latest"] = json.dumps(
+        routes["/repos/Rizzbase/Rizzbase/releases/latest"] = json.dumps(
             {"tag_name": "v1.4.2"}
         ).encode()
         with tempfile.TemporaryDirectory() as directory:
@@ -98,9 +98,9 @@ class InstallEngineTests(unittest.TestCase):
                 installed = install_engine(
                     install_dir=install_dir,
                     release_base_url=f"{server.base_url}/releases/download",
-                    release_api_url=f"{server.base_url}/repos/pazti/Rizz-Base/releases/latest",
+                    release_api_url=f"{server.base_url}/repos/Rizzbase/Rizzbase/releases/latest",
                 )
-                self.assertIn("/repos/pazti/Rizz-Base/releases/latest", server.requests)
+                self.assertIn("/repos/Rizzbase/Rizzbase/releases/latest", server.requests)
             self.assertEqual(pathlib.Path(installed).read_bytes(), payload)
 
     def test_checksum_mismatch_preserves_existing_binary(self):

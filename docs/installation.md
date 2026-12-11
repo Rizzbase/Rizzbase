@@ -10,7 +10,7 @@ Download the installer, inspect it, then run it. Do not pipe a remote script
 directly into a shell:
 
 ```sh
-curl -fLO https://raw.githubusercontent.com/pazti/Rizz-Base/main/install.sh
+curl -fLO https://raw.githubusercontent.com/Rizzbase/Rizzbase/main/install.sh
 less install.sh
 chmod +x install.sh
 ./install.sh
@@ -34,7 +34,7 @@ rizzbase --version
 Download and inspect the installer before running it:
 
 ```powershell
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/pazti/Rizz-Base/main/install.ps1" -OutFile ".\install.ps1"
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/Rizzbase/Rizzbase/main/install.ps1" -OutFile ".\install.ps1"
 Get-Content .\install.ps1
 .\install.ps1
 ```
@@ -67,9 +67,9 @@ release workflow identity. Older releases may not have a signature bundle.
 For a signed release, verify that signature before trusting the checksums:
 
 ```text
-https://github.com/pazti/Rizz-Base/releases/download/<tag>/<asset>
-https://github.com/pazti/Rizz-Base/releases/download/<tag>/SHA256SUMS
-https://github.com/pazti/Rizz-Base/releases/download/<tag>/SHA256SUMS.sigstore.json
+https://github.com/Rizzbase/Rizzbase/releases/download/<tag>/<asset>
+https://github.com/Rizzbase/Rizzbase/releases/download/<tag>/SHA256SUMS
+https://github.com/Rizzbase/Rizzbase/releases/download/<tag>/SHA256SUMS.sigstore.json
 ```
 
 Install [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/)

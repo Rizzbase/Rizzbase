@@ -14,7 +14,7 @@ Rizzbase provides a Go engine with Node, Python and Go SDKs, plus Rizzbase Studi
 
 ## Project links
 
-- [GitHub](https://github.com/pazti/Rizzbase): Source code, specification, conformance suite, and benchmarks.
+- [GitHub](https://github.com/Rizzbase/Rizzbase): Source code, specification, conformance suite, and benchmarks.
 - [npm package](https://www.npmjs.com/package/rizzbase): Node SDK package.
 - [Microsoft Store](https://apps.microsoft.com/detail/9NQ8QR91VZ52): Rizzbase Studio for Windows.
 - Contact: hello@rizzbase.tech

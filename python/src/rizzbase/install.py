@@ -19,8 +19,8 @@ import urllib.request
 
 from .errors import ErrorCode, RizzbaseError
 
-DEFAULT_RELEASE_BASE_URL = "https://github.com/pazti/Rizz-Base/releases/download"
-DEFAULT_RELEASE_API_URL = "https://api.github.com/repos/pazti/Rizz-Base/releases/latest"
+DEFAULT_RELEASE_BASE_URL = "https://github.com/Rizzbase/Rizzbase/releases/download"
+DEFAULT_RELEASE_API_URL = "https://api.github.com/repos/Rizzbase/Rizzbase/releases/latest"
 
 _MAX_API_RESPONSE_SIZE = 1 << 20
 _MAX_CHECKSUM_SIZE = 1 << 20
@@ -236,7 +236,7 @@ def install_engine(
     ``version`` pins a stable semantic version such as ``"1.3.0"`` (a
     leading ``"v"`` is accepted). When it is ``None`` or ``"latest"``, the
     latest release is resolved through the GitHub API for
-    ``pazti/Rizz-Base``. ``install_dir`` defaults to ``~/.rizzbase/bin``.
+    ``Rizzbase/Rizzbase``. ``install_dir`` defaults to ``~/.rizzbase/bin``.
 
     The platform asset and its ``SHA256SUMS`` manifest are downloaded over
     HTTPS (plain HTTP is accepted only for localhost test servers), the
