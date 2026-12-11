@@ -65,7 +65,12 @@ Keys are managed with `cloud.listKeys()`, `cloud.createKey(name)`, and
 `cloud.revokeKey(keyId)`; a created key shows its plain value once, on the
 returned object, and never again. `cloud.usage()` reads account usage.
 Cloud keys are account keys, not project scoped keys, so keep them server
-side. See the Supabase auth bridge guide in `docs/supabase-auth-bridge.md`.
+side. Real time sync moves encrypted change packs with
+`cloud.pushPack(projectId, pack, expectedVersion, deviceId)`,
+`cloud.listPacks(projectId, sinceVersion)`, and
+`cloud.pullPack(projectId, packId)`. The caller seals each pack first, and a
+stale pack throws `VERSION_CONFLICT` without being stored. See the Supabase
+auth bridge guide in `docs/supabase-auth-bridge.md`.
 
 Indexes are managed with `createIndex(name, fieldPath)`, `listIndexes()`,
 and `dropIndex(name)`. They are stored in an encrypted sidecar, and queries

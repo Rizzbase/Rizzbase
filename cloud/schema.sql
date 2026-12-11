@@ -29,6 +29,22 @@ CREATE TABLE projects (
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Encrypted change packs for real time sync. Rows hold routing facts only:
+-- order, size and sender device label. Pack bytes live in R2 as ciphertext
+-- sealed on the device, so this table can never reveal record content.
+CREATE TABLE change_packs (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects (id),
+  user_id TEXT NOT NULL REFERENCES users (id),
+  base_version INTEGER NOT NULL,
+  version INTEGER NOT NULL,
+  device_id TEXT NOT NULL,
+  r2_key TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (project_id, version)
+);
+
 -- Auth looks keys up by hash; the UNIQUE constraint on key_hash covers that read.
 CREATE INDEX idx_api_keys_user_id ON api_keys (user_id);
 CREATE INDEX idx_projects_user_id ON projects (user_id);

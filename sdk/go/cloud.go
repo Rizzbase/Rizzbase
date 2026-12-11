@@ -60,6 +60,26 @@ type CloudUsage struct {
 	StorageLimitBytes int64 `json:"storageLimitBytes"`
 }
 
+// CloudPack is one encrypted change pack as the cloud orders it. The pack
+// bytes are ciphertext sealed on the sending device. The cloud holds
+// routing facts only and never record content.
+type CloudPack struct {
+	ID          string `json:"id"`
+	ProjectID   string `json:"projectId"`
+	BaseVersion int    `json:"baseVersion"`
+	Version     int    `json:"version"`
+	DeviceID    string `json:"deviceId"`
+	SizeBytes   int64  `json:"sizeBytes"`
+	CreatedAt   string `json:"createdAt"`
+}
+
+// CloudPackList holds packs newer than a version, oldest first, with the
+// current project version so a device knows when it has caught up.
+type CloudPackList struct {
+	CurrentVersion int         `json:"currentVersion"`
+	Packs          []CloudPack `json:"packs"`
+}
+
 // CloudSyncWork describes the local file handed to a sync callback.
 type CloudSyncWork struct {
 	Path    string
@@ -385,19 +405,102 @@ func (c *CloudClient) Sync(ctx context.Context, projectID, localPath string, wor
 	}
 	freshVersion, pullErr := c.Pull(ctx, projectID, target)
 	context := map[string]any{
-		"conflictPath": conflictPath,
-		"localPath": target,
+		"conflictPath":    conflictPath,
+		"localPath":       target,
 		"startingVersion": startingVersion,
 	}
 	if pullErr == nil {
 		context["freshVersion"] = freshVersion
 	}
 	return CloudSyncResult{}, &Error{
-		Code: CodeVersionConflict,
+		Code:    CodeVersionConflict,
 		Message: "The project changed while you worked. Your copy was saved aside and the fresh copy was pulled. Reapply your changes, then sync again.",
 		Context: context,
-		Cause: err,
+		Cause:   err,
 	}
+}
+
+func validDeviceID(deviceID string) bool {
+	if len(deviceID) < 1 || len(deviceID) > 64 {
+		return false
+	}
+	for _, r := range deviceID {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '.' && r != '_' && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// PushPack uploads one encrypted change pack for real time sync. The
+// caller seals the pack with the project key first; this client moves
+// ciphertext only. expectedVersion is the version the changes started
+// from. A stale start fails with CodeVersionConflict, the pack is not
+// stored, and the local copy stays untouched for reapply. It returns the
+// stored pack, whose version is the new project version.
+func (c *CloudClient) PushPack(ctx context.Context, projectID string, pack []byte, expectedVersion int, deviceID string) (CloudPack, error) {
+	if strings.TrimSpace(projectID) == "" {
+		return CloudPack{}, invalid("projectID must be a non empty string.")
+	}
+	if len(pack) == 0 {
+		return CloudPack{}, invalid("pack must be non empty ciphertext bytes.")
+	}
+	if expectedVersion < 1 {
+		return CloudPack{}, invalid("expectedVersion must be the integer version the work started from.")
+	}
+	if !validDeviceID(deviceID) {
+		return CloudPack{}, invalid("deviceID must be a plain label of letters, digits, dots, underscores or dashes.")
+	}
+	resp, err := c.request(ctx, http.MethodPost, "/projects/"+projectID+"/packs", bytes.NewReader(pack), map[string]string{
+		"X-Expected-Version": strconv.Itoa(expectedVersion),
+		"X-Device-Id":        deviceID,
+	})
+	if err != nil {
+		return CloudPack{}, err
+	}
+	defer resp.Body.Close()
+	var payload struct {
+		Pack CloudPack `json:"pack"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return CloudPack{}, sdkError(CodeCloudHTTPError, "The cloud answered with an unreadable pack result.", err)
+	}
+	return payload.Pack, nil
+}
+
+// ListPacks lists packs newer than sinceVersion, oldest first, so a
+// device can catch up in order. Metadata only; fetch bytes with PullPack.
+func (c *CloudClient) ListPacks(ctx context.Context, projectID string, sinceVersion int) (CloudPackList, error) {
+	if strings.TrimSpace(projectID) == "" {
+		return CloudPackList{}, invalid("projectID must be a non empty string.")
+	}
+	if sinceVersion < 0 {
+		return CloudPackList{}, invalid("sinceVersion must be a non negative integer.")
+	}
+	var payload CloudPackList
+	err := c.json(ctx, http.MethodGet, "/projects/"+projectID+"/packs?since="+strconv.Itoa(sinceVersion), nil, nil, &payload)
+	return payload, err
+}
+
+// PullPack downloads one pack as ciphertext bytes. Decrypt and apply
+// locally; the cloud never sees plain records.
+func (c *CloudClient) PullPack(ctx context.Context, projectID, packID string) ([]byte, error) {
+	if strings.TrimSpace(projectID) == "" {
+		return nil, invalid("projectID must be a non empty string.")
+	}
+	if strings.TrimSpace(packID) == "" {
+		return nil, invalid("packID must be a non empty string.")
+	}
+	resp, err := c.request(ctx, http.MethodGet, "/projects/"+projectID+"/packs/"+packID, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, sdkError(CodeCloudUnreachable, "The download broke partway.", err)
+	}
+	return data, nil
 }
 
 func isErrorCode(err error, code ErrorCode) bool {

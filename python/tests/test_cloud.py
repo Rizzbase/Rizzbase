@@ -21,6 +21,7 @@ class _FakeCloud:
         self.keys = {"key-seed": {"user": "user-1", "hash": SEED_KEY, "revoked": False, "name": "Seed"}}
         self.projects = {}
         self.files = {}
+        self.packs = {}
         self.counter = 0
 
     def next_id(self, prefix):
@@ -96,7 +97,34 @@ def _make_handler(cloud):
                     return
                 mine = [p for p in cloud.projects.values() if p["user"] == user]
                 return self._send(200, {"projectCount": len(mine), "projectLimit": 3, "storageBytes": sum(len(cloud.files.get(p["id"], b"")) for p in mine), "storageLimitBytes": 100 * 1024 * 1024})
-            parts = self.path.strip("/").split("/")
+            path, _, query = self.path.partition("?")
+            parts = path.strip("/").split("/")
+            if len(parts) in (3, 4) and parts[0] == "projects" and parts[2] == "packs":
+                user = self._auth()
+                if user is None:
+                    return
+                project = self._project(user, parts[1])
+                if project is None:
+                    return self._error(404, "NOT_FOUND", "That project does not exist.")
+                records = cloud.packs.get(project["id"], [])
+                if len(parts) == 3:
+                    since = 0
+                    for pair in query.split("&"):
+                        if pair.startswith("since="):
+                            since = int(pair.split("=", 1)[1])
+                    listed = [
+                        {key: record[key] for key in ("id", "projectId", "baseVersion", "version", "deviceId", "sizeBytes", "createdAt")}
+                        for record in records if record["version"] > since
+                    ]
+                    return self._send(200, {"currentVersion": project["version"], "packs": listed})
+                for record in records:
+                    if record["id"] == parts[3]:
+                        return self._send(
+                            200,
+                            record["bytes"],
+                            headers={"X-Pack-Version": str(record["version"]), "X-Base-Version": str(record["baseVersion"])},
+                        )
+                return self._error(404, "NOT_FOUND", "That pack does not exist.")
             if len(parts) == 3 and parts[0] == "projects" and parts[2] == "file":
                 user = self._auth()
                 if user is None:
@@ -116,6 +144,30 @@ def _make_handler(cloud):
             if user is None:
                 return
             length = int(self.headers.get("content-length") or 0)
+            parts = self.path.strip("/").split("/")
+            if len(parts) == 3 and parts[0] == "projects" and parts[2] == "packs":
+                project = self._project(user, parts[1])
+                if project is None:
+                    self.rfile.read(length)
+                    return self._error(404, "NOT_FOUND", "That project does not exist.")
+                data = self.rfile.read(length)
+                expected = self.headers.get("X-Expected-Version")
+                if expected is None or not expected.isdigit() or int(expected) != project["version"]:
+                    return self._send(409, {"error": {"code": "VERSION_CONFLICT", "message": "The project changed since you pulled it.", "currentVersion": project["version"]}})
+                record = {
+                    "id": cloud.next_id("pack"),
+                    "projectId": project["id"],
+                    "baseVersion": project["version"],
+                    "version": project["version"] + 1,
+                    "deviceId": self.headers.get("X-Device-Id"),
+                    "sizeBytes": len(data),
+                    "createdAt": "2026-12-11 00:00:00",
+                    "bytes": data,
+                }
+                project["version"] += 1
+                cloud.packs.setdefault(project["id"], []).append(record)
+                listed = {key: record[key] for key in ("id", "projectId", "baseVersion", "version", "deviceId", "sizeBytes", "createdAt")}
+                return self._send(201, {"pack": listed})
             body = json.loads(self.rfile.read(length) or b"{}")
             if self.path == "/projects":
                 project = {"id": cloud.next_id("project"), "user": user, "name": body["name"], "version": 1}
@@ -289,6 +341,35 @@ class CloudClientTests(unittest.TestCase):
         self.assertEqual(caught.exception.context["fresh_version"], 3)
         self.assertEqual(pathlib.Path(caught.exception.context["conflict_path"]).read_bytes(), b"my-change")
         self.assertEqual(self.local.read_bytes(), b"fresh-change")
+
+    def test_pack_push_list_pull_and_stale_conflict(self):
+        project = self.client.create_project("Live Notes")
+        first = self.client.push_pack(project.id, b"sealed-one", expected_version=1, device_id="phone-1")
+        self.assertEqual((first.base_version, first.version, first.device_id, first.size_bytes), (1, 2, "phone-1", 10))
+        second = self.client.push_pack(project.id, b"sealed-two", expected_version=2, device_id="laptop.2")
+        self.assertEqual(second.version, 3)
+
+        listed = self.client.list_packs(project.id, since_version=1)
+        self.assertEqual(listed.current_version, 3)
+        self.assertEqual([pack.id for pack in listed.packs], [first.id, second.id])
+        self.assertEqual(self.client.pull_pack(project.id, first.id), b"sealed-one")
+        self.assertEqual(self.client.pull_pack(project.id, second.id), b"sealed-two")
+
+        with self.assertRaises(RizzbaseError) as caught:
+            self.client.push_pack(project.id, b"sealed-stale", expected_version=1, device_id="phone-1")
+        self.assertEqual(caught.exception.code, ErrorCode.VERSION_CONFLICT)
+        self.assertEqual(len(self.client.list_packs(project.id).packs), 2)
+
+        for bad_call in (
+            lambda: self.client.push_pack(project.id, b"", expected_version=3, device_id="phone-1"),
+            lambda: self.client.push_pack(project.id, b"x", expected_version=0, device_id="phone-1"),
+            lambda: self.client.push_pack(project.id, b"x", expected_version=3, device_id="bad device"),
+            lambda: self.client.list_packs(project.id, since_version=-1),
+            lambda: self.client.pull_pack(project.id, ""),
+        ):
+            with self.assertRaises(RizzbaseError) as caught:
+                bad_call()
+            self.assertEqual(caught.exception.code, ErrorCode.INVALID_ARGUMENT)
 
 
 if __name__ == "__main__":

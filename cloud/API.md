@@ -34,6 +34,12 @@ Browser pages on `rizzbase.tech` call this API cross origin, so the Worker answe
 9. `POST /auth/login`. Log in. Public. The body carries `email` and `password`. On success the answer carries the user and a fresh API key named `Dashboard`, in the same shape as sign up. Every earlier key named `Dashboard` for that account is revoked in the same request, so one live dashboard credential exists per account; keys with other names are untouched. An unknown email and a wrong password get the identical answer: 401 with the code `INVALID_CREDENTIALS` and the same message, and the unknown email path runs a dummy PBKDF2 verification so timing does not reveal which emails hold accounts.
 10. `GET /keys`. List the API keys of the caller: id, name, created at, last used at, and revoked at for each. Hash material is never returned, and a plain key is never shown again after creation.
 11. `GET /usage`. Read the account usage against the Free allowance: `{ projectCount, projectLimit, storageBytes, storageLimitBytes }`. The limits come from the same constants the create and upload routes enforce (3 projects, 100 MB in version one).
+12. `POST /projects/:id/packs`. Upload one encrypted change pack for real time sync. The body is ciphertext sealed on the device, at most 5 MB. Headers carry `X-Expected-Version` (the version the changes started from) and `X-Device-Id` (a plain routing label). A match stores the pack as the next project version and answers 201 with the pack record. A mismatch answers 409 `VERSION_CONFLICT` with `currentVersion`, stores nothing, and leaves the local copy with the caller to reapply. Silent overwrite never happens.
+13. `GET /projects/:id/packs?since=N`. List pack records newer than version N, oldest first, at most 100, with `currentVersion`. Metadata only.
+14. `GET /projects/:id/packs/:packId`. Download one pack as ciphertext bytes, with `X-Pack-Version` and `X-Base-Version` headers. The caller decrypts and applies locally.
+15. `GET /projects/:id/live`. WebSocket room for one project. Auth uses the same `X-Api-Key` header, so SDK clients set it on the upgrade request. Frames are content free: `{ type: "pack", projectId, packId, baseVersion, version, deviceId }` on each stored pack, and `{ type: "presence", devices }` on join and on a `presence` ask. A missed notice is never data loss; devices catch up with the pack list.
+
+Deploy note for packs: apply `cloud/migrations/0002_change_packs.sql` to D1 before deploying these routes. The room binding in `wrangler.toml` ships with the same deploy.
 
 ## Errors
 
