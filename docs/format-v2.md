@@ -116,5 +116,5 @@ Rizzbase Studio can create and restore V2 Projects, open a V2 directory, and
 copy a V1 Project to a new V2 destination.
 
 The current page-encryption vector is
-[conformance/format-v2-page.json](https://github.com/pazti/Rizz-Base/blob/main/conformance/format-v2-page.json).
+[conformance/format-v2-page.json](https://github.com/Rizzbase/Rizzbase/blob/main/conformance/format-v2-page.json).
 Implementations SHOULD run the V2 vector and the shared SDK behavior fixtures.

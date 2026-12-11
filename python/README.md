@@ -9,7 +9,7 @@ checksum before installing and returns the path without executing it.
 
 Install the engine using the Linux/macOS or Windows PowerShell installer, or a
 verified release binary, following the
-[engine installation guide](https://github.com/pazti/Rizz-Base/blob/main/docs/installation.md).
+[engine installation guide](https://github.com/Rizzbase/Rizzbase/blob/main/docs/installation.md).
 Then install the Python package from PyPI:
 
 ```sh
@@ -46,9 +46,9 @@ page = db.query_collection(collection["id"]).limit(10).execute_page()
 ```
 
 For SDK binary selection and compatibility requirements, see the
-[engine installation guide](https://github.com/pazti/Rizz-Base/blob/main/docs/installation.md)
-and [Node.js SDK guide](https://github.com/pazti/Rizz-Base/blob/main/docs/node-sdk.md).
-The [official Go SDK](https://github.com/pazti/Rizz-Base/blob/main/docs/go-sdk.md)
+[engine installation guide](https://github.com/Rizzbase/Rizzbase/blob/main/docs/installation.md)
+and [Node.js SDK guide](https://github.com/Rizzbase/node).
+The [official Go SDK](https://github.com/Rizzbase/go)
 is also available.
 
 The synchronous API includes project creation/open, paged-project creation
@@ -157,8 +157,8 @@ side. Real time sync moves encrypted change packs with
 a stale pack raises `VERSION_CONFLICT` without being stored. See the
 Supabase auth bridge guide in `docs/supabase-auth-bridge.md`.
 
-See the [SDK overview](https://github.com/pazti/Rizz-Base/blob/main/docs/sdks.md),
-[conformance fixtures](https://github.com/pazti/Rizz-Base/blob/main/conformance/README.md),
-and [runnable Node examples](https://github.com/pazti/Rizz-Base/blob/main/examples/README.md).
+See the [SDK overview](https://github.com/Rizzbase/Rizzbase/blob/main/docs/sdks.md),
+[conformance fixtures](https://github.com/Rizzbase/Rizzbase/blob/main/conformance/README.md),
+and [runnable Node examples](https://github.com/Rizzbase/Rizzbase/blob/main/examples/README.md).
 Protocol, query, security, and limit details are also covered in the
-[Node.js SDK guide](https://github.com/pazti/Rizz-Base/blob/main/docs/node-sdk.md).
+[Node.js SDK guide](https://github.com/Rizzbase/node).

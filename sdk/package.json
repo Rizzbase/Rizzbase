@@ -18,11 +18,10 @@
   "publishConfig": { "access": "public" },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/pazti/Rizz-Base.git",
-    "directory": "sdk"
+    "url": "git+https://github.com/Rizzbase/node.git"
   },
-  "homepage": "https://github.com/pazti/Rizz-Base/blob/main/docs/node-sdk.md",
-  "bugs": { "url": "https://github.com/pazti/Rizz-Base/issues" },
+  "homepage": "https://github.com/Rizzbase/node",
+  "bugs": { "url": "https://github.com/Rizzbase/node/issues" },
   "keywords": ["database", "local-first", "encrypted", "rizzbase"],
   "scripts": {
     "build": "tsc -p tsconfig.json",

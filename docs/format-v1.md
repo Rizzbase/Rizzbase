@@ -134,8 +134,8 @@ ciphertext. Brainrot encoding is only a reversible representation.
 ## Conformance
 
 The deterministic container vector is
-[conformance/format-v1.json](https://github.com/pazti/Rizz-Base/blob/main/conformance/format-v1.json).
+[conformance/format-v1.json](https://github.com/Rizzbase/Rizzbase/blob/main/conformance/format-v1.json).
 SDK behavior fixtures and their adapter contract are documented in the
-[conformance guide](https://github.com/pazti/Rizz-Base/blob/main/conformance/README.md).
+[conformance guide](https://github.com/Rizzbase/Rizzbase/blob/main/conformance/README.md).
 Implementations SHOULD
 run the format vector and every behavioral fixture they claim to support.

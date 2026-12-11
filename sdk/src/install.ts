@@ -13,15 +13,15 @@ export interface InstallEngineOptions {
   installDir?: string;
   /** Base URL release assets are downloaded from. The version tag and asset
    * name are appended to it.
-   * Default: https://github.com/pazti/Rizz-Base/releases/download */
+   * Default: https://github.com/Rizzbase/Rizzbase/releases/download */
   releaseBaseUrl?: string;
   /** URL used to resolve the latest release when no version is pinned.
-   * Default: https://api.github.com/repos/pazti/Rizz-Base/releases/latest */
+   * Default: https://api.github.com/repos/Rizzbase/Rizzbase/releases/latest */
   releaseApiUrl?: string;
 }
 
-const DEFAULT_RELEASE_BASE_URL = "https://github.com/pazti/Rizz-Base/releases/download";
-const DEFAULT_RELEASE_API_URL = "https://api.github.com/repos/pazti/Rizz-Base/releases/latest";
+const DEFAULT_RELEASE_BASE_URL = "https://github.com/Rizzbase/Rizzbase/releases/download";
+const DEFAULT_RELEASE_API_URL = "https://api.github.com/repos/Rizzbase/Rizzbase/releases/latest";
 const USER_AGENT = "rizzbase-node/1.3.0";
 const MAX_ASSET_SIZE = 128 << 20;
 const MAX_CHECKSUM_SIZE = 1 << 20;

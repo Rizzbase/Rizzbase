@@ -2,10 +2,10 @@
 param()
 
 $ErrorActionPreference = "Stop"
-$ReleaseApiBase = if ($env:RIZZBASE_RELEASE_API_URL) { $env:RIZZBASE_RELEASE_API_URL.TrimEnd("/") } else { "https://api.github.com/repos/pazti/Rizz-Base" }
+$ReleaseApiBase = if ($env:RIZZBASE_RELEASE_API_URL) { $env:RIZZBASE_RELEASE_API_URL.TrimEnd("/") } else { "https://api.github.com/repos/Rizzbase/Rizzbase" }
 $Version = if ($env:RIZZBASE_VERSION) { $env:RIZZBASE_VERSION } else { "latest" }
 $InstallDir = if ($env:RIZZBASE_INSTALL_DIR) { $env:RIZZBASE_INSTALL_DIR } else { Join-Path $HOME ".rizzbase\bin" }
-$ReleaseBase = if ($env:RIZZBASE_RELEASE_BASE_URL) { $env:RIZZBASE_RELEASE_BASE_URL.TrimEnd("/") } else { "https://github.com/pazti/Rizz-Base/releases/download" }
+$ReleaseBase = if ($env:RIZZBASE_RELEASE_BASE_URL) { $env:RIZZBASE_RELEASE_BASE_URL.TrimEnd("/") } else { "https://github.com/Rizzbase/Rizzbase/releases/download" }
 
 if ($Version -eq "latest") {
   $Latest = Invoke-RestMethod -Uri "$ReleaseApiBase/releases/latest" -Headers @{ Accept = "application/vnd.github+json" }

@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://github.com/pazti/Rizz-Base">
+  <a href="https://github.com/Rizzbase/Rizzbase">
     <img src="public/brand/rizzbase-wordmark-on-dark.svg" alt="Rizzbase" width="270" />
   </a>
 </p>
@@ -12,7 +12,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/LOCAL--FIRST-PRIVATE%20BY%20DESIGN-0B0F0E?style=for-the-badge&labelColor=0B0F0E&color=38BFA2" alt="Local-first, private by design" />
   <img src="https://img.shields.io/badge/ENCRYPTION-AES--256--GCM-0B0F0E?style=for-the-badge&labelColor=0B0F0E&color=38BFA2" alt="AES-256-GCM encryption" />
-  <a href="https://github.com/pazti/Rizz-Base/releases/tag/studio-v1.0.0">
+  <a href="https://github.com/Rizzbase/Rizzbase/releases/tag/studio-v1.0.0">
     <img src="https://img.shields.io/badge/STUDIO-WINDOWS%20APP-0B0F0E?style=for-the-badge&labelColor=0B0F0E&color=38BFA2" alt="Download Rizzbase Studio for Windows" />
   </a>
 </p>
@@ -87,21 +87,21 @@ SDKs or a hosted service. See the [cloud overview](cloud/README.md) and
 ### 1. Install the engine
 
 On Linux or macOS, download and inspect the
-[installer script](https://github.com/pazti/Rizz-Base/blob/main/install.sh),
+[installer script](https://github.com/Rizzbase/Rizzbase/blob/main/install.sh),
 then run it:
 
 ```sh
-curl -fLO https://raw.githubusercontent.com/pazti/Rizz-Base/main/install.sh
+curl -fLO https://raw.githubusercontent.com/Rizzbase/Rizzbase/main/install.sh
 less install.sh
 chmod +x install.sh
 ./install.sh
 ```
 
-On Windows, inspect the [PowerShell installer](https://github.com/pazti/Rizz-Base/blob/main/install.ps1)
+On Windows, inspect the [PowerShell installer](https://github.com/Rizzbase/Rizzbase/blob/main/install.ps1)
 before running it:
 
 ```powershell
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/pazti/Rizz-Base/main/install.ps1" -OutFile ".\install.ps1"
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/Rizzbase/Rizzbase/main/install.ps1" -OutFile ".\install.ps1"
 Get-Content .\install.ps1
 .\install.ps1
 ```

@@ -28,7 +28,7 @@ async function startReleaseServer({ asset, manifest, tag = "v1.2.3" }) {
   const requests = [];
   const server = createServer((request, response) => {
     requests.push(request.url);
-    if (request.url === "/repos/pazti/Rizz-Base/releases/latest") {
+    if (request.url === "/repos/Rizzbase/Rizzbase/releases/latest") {
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify({ tag_name: tag }));
     } else if (request.url === `/releases/download/${tag}/${assetName}`) {
@@ -48,7 +48,7 @@ async function startReleaseServer({ asset, manifest, tag = "v1.2.3" }) {
   return {
     requests,
     releaseBaseUrl: `${origin}/releases/download`,
-    releaseApiUrl: `${origin}/repos/pazti/Rizz-Base/releases/latest`,
+    releaseApiUrl: `${origin}/repos/Rizzbase/Rizzbase/releases/latest`,
   };
 }
 
@@ -99,7 +99,7 @@ test("installEngine resolves the latest release when no version is pinned", { sk
   });
 
   assert.deepEqual(await readFile(installed), asset);
-  assert.ok(server.requests.includes("/repos/pazti/Rizz-Base/releases/latest"));
+  assert.ok(server.requests.includes("/repos/Rizzbase/Rizzbase/releases/latest"));
   assert.ok(server.requests.includes(`/releases/download/v2.0.1/${assetName}`));
 });
 

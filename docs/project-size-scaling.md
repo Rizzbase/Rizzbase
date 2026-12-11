@@ -111,7 +111,7 @@ not capacity guarantees.
    migration; no 4 GiB payload was allocated, so this is not an end-to-end
    maximum-size operation test. Backup/export remains limited to 64 MiB.
 5. V1/V2 byte-level vectors and current shared SDK fixture results are recorded
-   in the [conformance guide](https://github.com/pazti/Rizz-Base/blob/main/conformance/README.md).
+   in the [conformance guide](https://github.com/Rizzbase/Rizzbase/blob/main/conformance/README.md).
 
 ## Benchmark matrix
 

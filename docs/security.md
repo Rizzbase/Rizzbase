@@ -15,7 +15,7 @@ been lost.
   independently encrypted 64 KiB pages.
 - V2 page authentication binds the store ID, page ID, and page position. The
   page-encryption vector and V1 envelope vector are in
-  [conformance guide](https://github.com/pazti/Rizz-Base/blob/main/conformance/README.md).
+  [conformance guide](https://github.com/Rizzbase/Rizzbase/blob/main/conformance/README.md).
 - Brainrot word-pair encoding is only a reversible representation; it adds no
   secrecy. Envelope metadata needed for decryption is public.
 - There are no key slots and no in-place passphrase rotation. To change a

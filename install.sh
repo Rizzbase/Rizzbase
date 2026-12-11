@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-release_api_base="${RIZZBASE_RELEASE_API_URL:-https://api.github.com/repos/pazti/Rizz-Base}"
+release_api_base="${RIZZBASE_RELEASE_API_URL:-https://api.github.com/repos/Rizzbase/Rizzbase}"
 version="${RIZZBASE_VERSION:-latest}"
 install_dir="${RIZZBASE_INSTALL_DIR:-$HOME/.rizzbase/bin}"
-release_base="${RIZZBASE_RELEASE_BASE_URL:-https://github.com/pazti/Rizz-Base/releases/download}"
+release_base="${RIZZBASE_RELEASE_BASE_URL:-https://github.com/Rizzbase/Rizzbase/releases/download}"
 
 if [[ "$version" == "latest" ]]; then
   latest_response="$(curl --fail --location --silent --show-error "$release_api_base/releases/latest")" || {
