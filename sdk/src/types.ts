@@ -168,6 +168,18 @@ export interface CloudSyncResult {
   pulled: boolean;
   version: number;
 }
+/** One encrypted change pack as the cloud orders it. The pack bytes are
+ * ciphertext sealed on the sending device. The cloud holds routing facts
+ * only and never record content. */
+export interface CloudPack {
+  id: string;
+  projectId: string;
+  baseVersion: number;
+  version: number;
+  deviceId: string;
+  sizeBytes: number;
+  createdAt?: string;
+}
 export interface RizzbaseCloudOptions {
   /** API key for the cloud account. Takes precedence over RIZZBASE_CLOUD_API_KEY. */
   apiKey?: string;

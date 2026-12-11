@@ -182,7 +182,12 @@ aside, pulls the fresh copy, and returns `CodeVersionConflict` with
 `cloud.RevokeKey(ctx, keyID)`; a created key shows its plain value once, on
 the returned value, and never again. `cloud.Usage(ctx)` reads account usage.
 Cloud keys are account keys, not project scoped keys, so keep them server
-side. See the Supabase auth bridge guide in `docs/supabase-auth-bridge.md`.
+side. Real time sync moves encrypted change packs with
+`cloud.PushPack(ctx, projectID, pack, expectedVersion, deviceID)`,
+`cloud.ListPacks(ctx, projectID, sinceVersion)`, and
+`cloud.PullPack(ctx, projectID, packID)`. The caller seals each pack first,
+and a stale pack fails with `CodeVersionConflict` without being stored. See
+the Supabase auth bridge guide in `docs/supabase-auth-bridge.md`.
 
 From the repository root, build the test engines and run the shared fixture
 adapters as described in [`conformance/README.md`](../../conformance/README.md).

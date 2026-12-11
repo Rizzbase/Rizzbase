@@ -3,9 +3,21 @@
 // A thin gate in front of R2 and D1. Project files pass through as the same
 // encrypted bytes the SDK wrote, so this Worker never sees plain data.
 
+import {
+  cleanDeviceId,
+  decidePack,
+  packNotice,
+  packR2Key,
+  parseSince,
+} from "./realtime.ts";
+
 export interface Env {
   PROJECTS: R2Bucket;
   DB: D1Database;
+  // One live room per project for real time change notices. Optional so
+  // older deploys and local runs without the binding keep serving packs;
+  // notices simply wait for the next pull when no room is bound.
+  ROOMS?: DurableObjectNamespace;
   ENVIRONMENT: string;
   // Optional. When set, POST /auth/signup requires a Turnstile token in the
   // request body and verifies it with Cloudflare before creating the
@@ -70,8 +82,8 @@ const ALLOWED_ORIGINS = [
   "http://127.0.0.1:5173",
 ];
 const CORS_ALLOW_METHODS = "GET, POST, PUT, DELETE, OPTIONS";
-const CORS_ALLOW_HEADERS = "Content-Type, X-Api-Key, X-Expected-Version";
-const CORS_EXPOSE_HEADERS = "X-Project-Version";
+const CORS_ALLOW_HEADERS = "Content-Type, X-Api-Key, X-Expected-Version, X-Device-Id";
+const CORS_EXPOSE_HEADERS = "X-Project-Version, X-Pack-Version, X-Base-Version";
 
 interface ProjectRow {
   id: string;
@@ -465,6 +477,302 @@ async function uploadProjectFile(
   });
 }
 
+// --- Real time sync: encrypted change packs --------------------------------
+// A device seals its changes with the project key and uploads the pack
+// against the version it started from. The pack becomes the next project
+// version, other devices hear a content free notice in the project room,
+// then pull the pack and apply it locally. A stale writer gets a visible
+// VERSION_CONFLICT and keeps its local copy. Nothing is overwritten.
+
+interface PackRow {
+  id: string;
+  project_id: string;
+  base_version: number;
+  version: number;
+  device_id: string;
+  r2_key: string;
+  size_bytes: number;
+  created_at: string;
+}
+
+function packJson(row: PackRow): Record<string, unknown> {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    baseVersion: row.base_version,
+    version: row.version,
+    deviceId: row.device_id,
+    sizeBytes: row.size_bytes,
+    createdAt: row.created_at,
+  };
+}
+
+async function notifyRoom(
+  env: Env,
+  notice: ReturnType<typeof packNotice>
+): Promise<void> {
+  if (!env.ROOMS) return;
+  try {
+    const stub = env.ROOMS.get(env.ROOMS.idFromName(notice.projectId));
+    await stub.fetch("https://room/notify", {
+      method: "POST",
+      body: JSON.stringify(notice),
+      headers: { "content-type": "application/json" },
+    });
+  } catch {
+    // A missed notice is never data loss. The pack is stored and ordered,
+    // and devices catch up on their next pull.
+  }
+}
+
+async function uploadPack(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const { userId } = auth!;
+  const row = await loadProject(env, userId, params.id);
+  if (!row) {
+    return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  }
+  const deviceId = cleanDeviceId(request.headers.get("X-Device-Id"));
+  if (!deviceId) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "Send a plain device label in the X-Device-Id header."
+    );
+  }
+  const expectedHeader = request.headers.get("X-Expected-Version");
+  const expected =
+    expectedHeader === null ? NaN : Number.parseInt(expectedHeader, 10);
+
+  const bytes = await request.arrayBuffer();
+  const decision = decidePack(row.version, expected, bytes.byteLength);
+  if (!decision.ok) {
+    if (decision.code === "VERSION_CONFLICT") {
+      return json(
+        {
+          error: {
+            code: "VERSION_CONFLICT",
+            message:
+              "The project changed since you pulled it. Your pack was not stored. Pull the fresh packs, reapply, then push again.",
+            currentVersion: decision.currentVersion,
+          },
+        },
+        409
+      );
+    }
+    return jsonError(400, decision.code, decision.message);
+  }
+
+  const packId = crypto.randomUUID();
+  const r2Key = packR2Key(row.id, decision.version, packId);
+
+  // Store the ciphertext first under its own key. If the version claim
+  // below loses a race, the object is removed and no reader ever saw it.
+  await env.PROJECTS.put(r2Key, bytes);
+  const claim = await env.DB.prepare(
+    "UPDATE projects SET version = version + 1, updated_at = datetime('now') WHERE id = ? AND user_id = ? AND version = ?"
+  )
+    .bind(row.id, userId, row.version)
+    .run();
+  if ((claim.meta.changes ?? 0) === 0) {
+    await env.PROJECTS.delete(r2Key).catch(() => {});
+    return jsonError(
+      409,
+      "VERSION_CONFLICT",
+      "The project changed since you pulled it. Your pack was not stored. Pull the fresh packs, reapply, then push again."
+    );
+  }
+
+  await env.DB.prepare(
+    "INSERT INTO change_packs (id, project_id, user_id, base_version, version, device_id, r2_key, size_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+  )
+    .bind(
+      packId,
+      row.id,
+      userId,
+      row.version,
+      decision.version,
+      deviceId,
+      r2Key,
+      bytes.byteLength
+    )
+    .run();
+
+  await notifyRoom(
+    env,
+    packNotice({
+      projectId: row.id,
+      packId,
+      baseVersion: row.version,
+      version: decision.version,
+      deviceId,
+    })
+  );
+
+  return json(
+    {
+      pack: {
+        id: packId,
+        projectId: row.id,
+        baseVersion: row.version,
+        version: decision.version,
+        deviceId,
+        sizeBytes: bytes.byteLength,
+      },
+    },
+    201
+  );
+}
+
+async function listPacks(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const { userId } = auth!;
+  const row = await loadProject(env, userId, params.id);
+  if (!row) {
+    return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  }
+  const since = parseSince(new URL(request.url).searchParams.get("since"));
+  if (since === null) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "Send since as a plain version number."
+    );
+  }
+  const result = await env.DB.prepare(
+    "SELECT id, project_id, base_version, version, device_id, r2_key, size_bytes, created_at FROM change_packs WHERE project_id = ? AND user_id = ? AND version > ? ORDER BY version ASC LIMIT 100"
+  )
+    .bind(row.id, userId, since)
+    .all<PackRow>();
+  return json({
+    projectId: row.id,
+    currentVersion: row.version,
+    packs: (result.results ?? []).map(packJson),
+  });
+}
+
+async function downloadPack(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const { userId } = auth!;
+  const row = await loadProject(env, userId, params.id);
+  if (!row) {
+    return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  }
+  const pack = await env.DB.prepare(
+    "SELECT id, project_id, base_version, version, device_id, r2_key, size_bytes, created_at FROM change_packs WHERE id = ? AND project_id = ? AND user_id = ?"
+  )
+    .bind(params.packId, row.id, userId)
+    .first<PackRow>();
+  if (!pack) {
+    return jsonError(404, "NOT_FOUND", "That change pack does not exist.");
+  }
+  const object = await env.PROJECTS.get(pack.r2_key);
+  if (!object) {
+    return jsonError(
+      404,
+      "NOT_FOUND",
+      "The change pack is missing from storage."
+    );
+  }
+  return new Response(object.body, {
+    status: 200,
+    headers: {
+      "content-type": "application/octet-stream",
+      "content-length": String(object.size),
+      "X-Pack-Version": String(pack.version),
+      "X-Base-Version": String(pack.base_version),
+    },
+  });
+}
+
+// Live notices for one project. The room holds sockets and presence only.
+// It forwards pack notices built by the Worker and answers presence asks.
+// It stores no pack bytes and no record content, ever.
+export class ProjectRoom {
+  #sockets = new Set<WebSocket>();
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname === "/notify" && request.method === "POST") {
+      const notice = (await request.json()) as Record<string, unknown>;
+      const frame = JSON.stringify(notice);
+      for (const socket of this.#sockets) {
+        try {
+          socket.send(frame);
+        } catch {
+          this.#sockets.delete(socket);
+        }
+      }
+      return json({ delivered: this.#sockets.size });
+    }
+    if (request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
+      const pair = new WebSocketPair();
+      const client = pair[0];
+      const server = pair[1];
+      server.accept();
+      this.#sockets.add(server);
+      server.send(
+        JSON.stringify({ type: "presence", devices: this.#sockets.size })
+      );
+      const drop = () => this.#sockets.delete(server);
+      server.addEventListener("close", drop);
+      server.addEventListener("error", drop);
+      server.addEventListener("message", (event) => {
+        // The only client frame is a presence ask. Anything else is
+        // ignored, so the room can never become a data channel.
+        if (event.data === "presence") {
+          server.send(
+            JSON.stringify({ type: "presence", devices: this.#sockets.size })
+          );
+        }
+      });
+      return new Response(null, { status: 101, webSocket: client });
+    }
+    return jsonError(404, "NOT_FOUND", "No room route matches that path.");
+  }
+}
+
+async function liveRoom(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const { userId } = auth!;
+  const row = await loadProject(env, userId, params.id);
+  if (!row) {
+    return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  }
+  if (!env.ROOMS) {
+    return jsonError(
+      503,
+      "NOT_FOUND",
+      "Live notices are not bound on this deploy yet. Pull packs to catch up."
+    );
+  }
+  if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "Open this route as a WebSocket to receive live notices."
+    );
+  }
+  const stub = env.ROOMS.get(env.ROOMS.idFromName(row.id));
+  return stub.fetch(request);
+}
+
 interface IssuedKey {
   id: string;
   name: string;
@@ -813,6 +1121,10 @@ const routes: Route[] = [
   { method: "GET", segments: ["projects"], requiresAuth: true, handler: listProjects },
   { method: "GET", segments: ["projects", ":id", "file"], requiresAuth: true, handler: downloadProjectFile },
   { method: "PUT", segments: ["projects", ":id", "file"], requiresAuth: true, handler: uploadProjectFile },
+  { method: "POST", segments: ["projects", ":id", "packs"], requiresAuth: true, handler: uploadPack },
+  { method: "GET", segments: ["projects", ":id", "packs"], requiresAuth: true, handler: listPacks },
+  { method: "GET", segments: ["projects", ":id", "packs", ":packId"], requiresAuth: true, handler: downloadPack },
+  { method: "GET", segments: ["projects", ":id", "live"], requiresAuth: true, handler: liveRoom },
   { method: "POST", segments: ["keys"], requiresAuth: true, handler: createApiKey },
   { method: "GET", segments: ["keys"], requiresAuth: true, handler: listApiKeys },
   { method: "DELETE", segments: ["keys", ":id"], requiresAuth: true, handler: revokeApiKey },

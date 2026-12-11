@@ -150,7 +150,12 @@ Keys are managed with `cloud.list_keys()`, `cloud.create_key(name)`, and
 `cloud.revoke_key(key_id)`; a created key shows its plain value once, on the
 returned object, and never again. `cloud.usage()` reads account usage.
 Cloud keys are account keys, not project scoped keys, so keep them server
-side. See the Supabase auth bridge guide in `docs/supabase-auth-bridge.md`.
+side. Real time sync moves encrypted change packs with
+`cloud.push_pack(project_id, pack, expected_version, device_id)`,
+`cloud.list_packs(project_id, since_version)`, and
+`cloud.pull_pack(project_id, pack_id)`. The caller seals each pack first, and
+a stale pack raises `VERSION_CONFLICT` without being stored. See the
+Supabase auth bridge guide in `docs/supabase-auth-bridge.md`.
 
 See the [SDK overview](https://github.com/pazti/Rizz-Base/blob/main/docs/sdks.md),
 [conformance fixtures](https://github.com/pazti/Rizz-Base/blob/main/conformance/README.md),

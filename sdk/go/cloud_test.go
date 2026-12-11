@@ -25,6 +25,7 @@ type fakeCloud struct {
 	keys          map[string]*fakeKey
 	projects      map[string]*fakeProject
 	files         map[string][]byte
+	packs         map[string][]*fakePack
 	counter       int
 	lastUserAgent string
 }
@@ -34,6 +35,15 @@ type fakeKey struct {
 	plain   string
 	revoked bool
 	name    string
+}
+
+type fakePack struct {
+	id          string
+	projectID   string
+	baseVersion int
+	version     int
+	deviceID    string
+	data        []byte
 }
 
 type fakeProject struct {
@@ -48,6 +58,7 @@ func newFakeCloud() *fakeCloud {
 		keys:     map[string]*fakeKey{"key-seed": {user: "user-1", plain: cloudSeedKey, name: "Seed"}},
 		projects: map[string]*fakeProject{},
 		files:    map[string][]byte{},
+		packs:    map[string][]*fakePack{},
 	}
 }
 
@@ -139,6 +150,57 @@ func (f *fakeCloud) handler() http.Handler {
 		user, ok := f.auth(w, r)
 		if !ok {
 			return
+		}
+		if (len(parts) == 3 || len(parts) == 4) && parts[2] == "packs" {
+			p := f.owned(user, parts[1])
+			if p == nil {
+				writeError(w, 404, "NOT_FOUND", "That project does not exist.")
+				return
+			}
+			packJSON := func(pack *fakePack) map[string]any {
+				return map[string]any{
+					"id": pack.id, "projectId": pack.projectID, "baseVersion": pack.baseVersion,
+					"version": pack.version, "deviceId": pack.deviceID, "sizeBytes": len(pack.data),
+					"createdAt": "2026-12-11 00:00:00",
+				}
+			}
+			if len(parts) == 3 && r.Method == http.MethodPost {
+				data, _ := io.ReadAll(r.Body)
+				expected, err := strconv.Atoi(r.Header.Get("X-Expected-Version"))
+				if err != nil || expected != p.version {
+					writeJSON(w, 409, map[string]any{"error": map[string]any{"code": "VERSION_CONFLICT", "message": "The project changed since you pulled it.", "currentVersion": p.version}})
+					return
+				}
+				pack := &fakePack{id: f.nextID("pack"), projectID: p.id, baseVersion: p.version, version: p.version + 1, deviceID: r.Header.Get("X-Device-Id"), data: data}
+				p.version++
+				f.packs[p.id] = append(f.packs[p.id], pack)
+				writeJSON(w, 201, map[string]any{"pack": packJSON(pack)})
+				return
+			}
+			if len(parts) == 3 && r.Method == http.MethodGet {
+				since, _ := strconv.Atoi(r.URL.Query().Get("since"))
+				listed := []map[string]any{}
+				for _, pack := range f.packs[p.id] {
+					if pack.version > since {
+						listed = append(listed, packJSON(pack))
+					}
+				}
+				writeJSON(w, 200, map[string]any{"currentVersion": p.version, "packs": listed})
+				return
+			}
+			if len(parts) == 4 && r.Method == http.MethodGet {
+				for _, pack := range f.packs[p.id] {
+					if pack.id == parts[3] {
+						w.Header().Set("X-Pack-Version", strconv.Itoa(pack.version))
+						w.Header().Set("X-Base-Version", strconv.Itoa(pack.baseVersion))
+						w.WriteHeader(200)
+						w.Write(pack.data)
+						return
+					}
+				}
+				writeError(w, 404, "NOT_FOUND", "That pack does not exist.")
+				return
+			}
 		}
 		if len(parts) == 3 && parts[2] == "file" && r.Method == http.MethodGet {
 			p := f.owned(user, parts[1])
@@ -450,7 +512,6 @@ func TestCloudKeyCreateAndRevoke(t *testing.T) {
 	expectCloudCode(t, err, CodeInvalidAPIKey)
 }
 
-
 func TestCloudKeyListingUsageAndSync(t *testing.T) {
 	ctx := context.Background()
 	client, _ := cloudTestClient(t)
@@ -528,4 +589,49 @@ func TestCloudSyncConflictSavesLocalCopyAndPullsFresh(t *testing.T) {
 	if string(data) != "fresh-change" {
 		t.Fatalf("local data = %q", data)
 	}
+}
+
+func TestCloudPackPushListPullAndStaleConflict(t *testing.T) {
+	ctx := context.Background()
+	client, _ := cloudTestClient(t)
+	project, err := client.CreateProject(ctx, "Live Notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := client.PushPack(ctx, project.ID, []byte("sealed-one"), 1, "phone-1")
+	if err != nil || first.BaseVersion != 1 || first.Version != 2 || first.DeviceID != "phone-1" || first.SizeBytes != 10 {
+		t.Fatalf("first = %+v, %v", first, err)
+	}
+	second, err := client.PushPack(ctx, project.ID, []byte("sealed-two"), 2, "laptop.2")
+	if err != nil || second.Version != 3 {
+		t.Fatalf("second = %+v, %v", second, err)
+	}
+	listed, err := client.ListPacks(ctx, project.ID, 1)
+	if err != nil || listed.CurrentVersion != 3 || len(listed.Packs) != 2 || listed.Packs[0].ID != first.ID || listed.Packs[1].ID != second.ID {
+		t.Fatalf("listed = %+v, %v", listed, err)
+	}
+	data, err := client.PullPack(ctx, project.ID, first.ID)
+	if err != nil || string(data) != "sealed-one" {
+		t.Fatalf("data = %q, %v", data, err)
+	}
+	data, err = client.PullPack(ctx, project.ID, second.ID)
+	if err != nil || string(data) != "sealed-two" {
+		t.Fatalf("data = %q, %v", data, err)
+	}
+	_, err = client.PushPack(ctx, project.ID, []byte("sealed-stale"), 1, "phone-1")
+	expectCloudCode(t, err, CodeVersionConflict)
+	listed, err = client.ListPacks(ctx, project.ID, 0)
+	if err != nil || len(listed.Packs) != 2 {
+		t.Fatalf("listed after conflict = %+v, %v", listed, err)
+	}
+	_, err = client.PushPack(ctx, project.ID, nil, 3, "phone-1")
+	expectCloudCode(t, err, CodeInvalidArgument)
+	_, err = client.PushPack(ctx, project.ID, []byte("x"), 0, "phone-1")
+	expectCloudCode(t, err, CodeInvalidArgument)
+	_, err = client.PushPack(ctx, project.ID, []byte("x"), 3, "bad device")
+	expectCloudCode(t, err, CodeInvalidArgument)
+	_, err = client.ListPacks(ctx, project.ID, -1)
+	expectCloudCode(t, err, CodeInvalidArgument)
+	_, err = client.PullPack(ctx, project.ID, "")
+	expectCloudCode(t, err, CodeInvalidArgument)
 }

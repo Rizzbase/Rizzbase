@@ -17,6 +17,7 @@ writer started from, so a stale copy can never overwrite fresh work.
 import json
 import os
 import pathlib
+import re
 import shutil
 import time
 import tempfile
@@ -115,6 +116,48 @@ class CloudUsage:
             storage_bytes=payload["storageBytes"],
             storage_limit_bytes=payload["storageLimitBytes"],
         )
+
+
+class CloudPack:
+    """One encrypted change pack as the cloud orders it. The pack bytes are
+    ciphertext sealed on the sending device. The cloud holds routing facts
+    only and never record content."""
+
+    def __init__(self, id, project_id, base_version, version, device_id, size_bytes, created_at=None):
+        self.id = id
+        self.project_id = project_id
+        self.base_version = base_version
+        self.version = version
+        self.device_id = device_id
+        self.size_bytes = size_bytes
+        self.created_at = created_at
+
+    @classmethod
+    def from_api(cls, payload):
+        return cls(
+            id=payload["id"],
+            project_id=payload["projectId"],
+            base_version=payload["baseVersion"],
+            version=payload["version"],
+            device_id=payload["deviceId"],
+            size_bytes=payload["sizeBytes"],
+            created_at=payload.get("createdAt"),
+        )
+
+    def __repr__(self):
+        return (
+            f"CloudPack(id={self.id!r}, project_id={self.project_id!r}, "
+            f"base_version={self.base_version!r}, version={self.version!r})"
+        )
+
+
+class CloudPackList:
+    """Packs newer than a version, oldest first, with the current project
+    version so a device knows when it has caught up."""
+
+    def __init__(self, current_version, packs):
+        self.current_version = current_version
+        self.packs = packs
 
 
 class CloudSyncResult:
@@ -304,6 +347,59 @@ class RizzbaseCloud:
                     "starting_version": starting_version,
                 },
             ) from error
+
+    def push_pack(self, project_id, pack, expected_version, device_id):
+        """Upload one encrypted change pack for real time sync. The caller
+        seals the pack with the project key first; this client moves
+        ciphertext only. expected_version is the version the changes
+        started from. A stale start raises VERSION_CONFLICT, the pack is
+        not stored, and the local copy stays untouched for reapply.
+        Returns the stored pack, whose version is the new project
+        version."""
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise RizzbaseError("project_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
+        if not isinstance(pack, (bytes, bytearray, memoryview)) or len(pack) == 0:
+            raise RizzbaseError("pack must be non empty ciphertext bytes.", ErrorCode.INVALID_ARGUMENT)
+        if not isinstance(expected_version, int) or isinstance(expected_version, bool) or expected_version < 1:
+            raise RizzbaseError(
+                "expected_version must be the integer version the work started from.",
+                ErrorCode.INVALID_ARGUMENT,
+            )
+        if not isinstance(device_id, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", device_id):
+            raise RizzbaseError(
+                "device_id must be a plain label of letters, digits, dots, underscores or dashes.",
+                ErrorCode.INVALID_ARGUMENT,
+            )
+        payload, _ = self._request(
+            "POST",
+            f"/projects/{project_id}/packs",
+            body=bytes(pack),
+            headers={"X-Expected-Version": str(expected_version), "X-Device-Id": device_id},
+        )
+        return CloudPack.from_api(payload["pack"])
+
+    def list_packs(self, project_id, since_version=0):
+        """List packs newer than since_version, oldest first, so a device
+        can catch up in order. Metadata only; fetch bytes with pull_pack."""
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise RizzbaseError("project_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
+        if not isinstance(since_version, int) or isinstance(since_version, bool) or since_version < 0:
+            raise RizzbaseError("since_version must be a non negative integer.", ErrorCode.INVALID_ARGUMENT)
+        payload, _ = self._request("GET", f"/projects/{project_id}/packs?since={since_version}")
+        return CloudPackList(
+            current_version=payload["currentVersion"],
+            packs=[CloudPack.from_api(item) for item in payload["packs"]],
+        )
+
+    def pull_pack(self, project_id, pack_id):
+        """Download one pack as ciphertext bytes. Decrypt and apply
+        locally; the cloud never sees plain records."""
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise RizzbaseError("project_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
+        if not isinstance(pack_id, str) or not pack_id.strip():
+            raise RizzbaseError("pack_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
+        payload, _ = self._request("GET", f"/projects/{project_id}/packs/{pack_id}", raw=True)
+        return payload
 
     def list_keys(self):
         payload, _ = self._request("GET", "/keys")

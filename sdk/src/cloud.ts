@@ -3,7 +3,7 @@ import { copyFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promis
 import { dirname, resolve } from "node:path";
 import { RizzbaseError } from "./errors.js";
 import type { ErrorCode } from "./errors.js";
-import type { CloudKey, CloudProject, CloudSyncResult, CloudSyncWork, CloudUsage, RizzbaseCloudOptions } from "./types.js";
+import type { CloudKey, CloudPack, CloudProject, CloudSyncResult, CloudSyncWork, CloudUsage, RizzbaseCloudOptions } from "./types.js";
 
 const DEFAULT_CLOUD_URL = "https://api.rizzbase.tech";
 // Cloudflare refuses unsigned script signatures at the edge, so the SDK
@@ -230,6 +230,58 @@ export class RizzbaseCloud {
         { conflictPath, freshVersion, localPath: target, startingVersion },
       );
     }
+  }
+
+  /**
+   * Upload one encrypted change pack for real time sync. The caller seals
+   * the pack with the project key first; this client moves ciphertext
+   * only. expectedVersion is the version the changes started from. A
+   * stale start throws VERSION_CONFLICT, the pack is not stored, and the
+   * local copy stays untouched for reapply. Returns the stored pack,
+   * whose version is the new project version.
+   */
+  async pushPack(
+    projectId: string,
+    pack: Uint8Array,
+    expectedVersion: number,
+    deviceId: string,
+  ): Promise<CloudPack> {
+    if (typeof projectId !== "string" || !projectId.trim()) invalid("projectId must be a non empty string.");
+    if (!(pack instanceof Uint8Array) || pack.byteLength === 0) invalid("pack must be non empty ciphertext bytes.");
+    if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
+      invalid("expectedVersion must be the integer version the work started from.");
+    }
+    if (typeof deviceId !== "string" || !/^[A-Za-z0-9._-]{1,64}$/.test(deviceId)) {
+      invalid("deviceId must be a plain label of letters, digits, dots, underscores or dashes.");
+    }
+    const payload = await this.#json<{ pack: CloudPack }>("POST", `/projects/${projectId}/packs`, {
+      body: new Uint8Array(pack),
+      headers: { "X-Expected-Version": String(expectedVersion), "X-Device-Id": deviceId },
+    });
+    return payload.pack;
+  }
+
+  /** List packs newer than sinceVersion, oldest first, so a device can
+   * catch up in order. Metadata only; fetch bytes with pullPack. */
+  async listPacks(
+    projectId: string,
+    sinceVersion = 0,
+  ): Promise<{ currentVersion: number; packs: CloudPack[] }> {
+    if (typeof projectId !== "string" || !projectId.trim()) invalid("projectId must be a non empty string.");
+    if (!Number.isSafeInteger(sinceVersion) || sinceVersion < 0) invalid("sinceVersion must be a non negative integer.");
+    return this.#json<{ currentVersion: number; packs: CloudPack[] }>(
+      "GET",
+      `/projects/${projectId}/packs?since=${sinceVersion}`,
+    );
+  }
+
+  /** Download one pack as ciphertext bytes. Decrypt and apply locally;
+   * the cloud never sees plain records. */
+  async pullPack(projectId: string, packId: string): Promise<Uint8Array> {
+    if (typeof projectId !== "string" || !projectId.trim()) invalid("projectId must be a non empty string.");
+    if (typeof packId !== "string" || !packId.trim()) invalid("packId must be a non empty string.");
+    const response = await this.#request("GET", `/projects/${projectId}/packs/${packId}`);
+    return new Uint8Array(await response.arrayBuffer());
   }
 
   async listKeys(): Promise<CloudKey[]> {
