@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import test from "node:test";
 import worker from "../src/index.ts";
 
@@ -10,7 +10,9 @@ import worker from "../src/index.ts";
 // Random 32 byte key, same shape as production keys, so the SHA 256
 // lookup hash in this test carries full entropy like the real one.
 const API_KEY = `rzb_${randomBytes(32).toString("hex")}`;
-const KEY_HASH = createHash("sha256").update(API_KEY).digest("hex");
+const KEY_HASH = [...new Uint8Array(
+  await crypto.subtle.digest("SHA-256", new TextEncoder().encode(API_KEY))
+)].map((b) => b.toString(16).padStart(2, "0")).join("");
 
 function fakeEnv() {
   const project = {
