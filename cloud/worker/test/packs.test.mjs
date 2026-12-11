@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import test from "node:test";
 import worker from "../src/index.ts";
 
@@ -7,7 +7,9 @@ import worker from "../src/index.ts";
 // only the statements the pack routes issue, so the test proves route
 // behaviour: order, conflict refusal and content free notices.
 
-const API_KEY = "rzb_testkey";
+// Random 32 byte key, same shape as production keys, so the SHA 256
+// lookup hash in this test carries full entropy like the real one.
+const API_KEY = `rzb_${randomBytes(32).toString("hex")}`;
 const KEY_HASH = createHash("sha256").update(API_KEY).digest("hex");
 
 function fakeEnv() {
