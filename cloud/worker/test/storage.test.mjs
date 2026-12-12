@@ -48,7 +48,7 @@ function fakeEnv() {
                 );
               }
               if (sql.includes("FROM projects")) {
-                return args[0] === project.id && args[1] === "u1"
+                return args[0] === project.id
                   ? { ...project }
                   : null;
               }

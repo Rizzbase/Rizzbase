@@ -140,6 +140,7 @@ export interface CloudProject {
   version: number;
   createdAt: string;
   updatedAt: string;
+  role?: CloudRole;
 }
 export interface CloudKey {
   id: string;
@@ -186,6 +187,13 @@ export interface CloudObject {
   sizeBytes: number;
   createdAt?: string;
   updatedAt?: string;
+}
+export type CloudRole = "owner" | "editor" | "viewer";
+export interface CloudMember {
+  userId: string;
+  email: string;
+  role: CloudRole;
+  createdAt?: string;
 }
 export interface RizzbaseCloudOptions {
   /** API key for the cloud account. Takes precedence over RIZZBASE_CLOUD_API_KEY. */

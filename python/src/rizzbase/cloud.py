@@ -38,13 +38,14 @@ class CloudProject:
     """One project record as the cloud knows it. The file itself stays local
     or in cloud storage; this is only the record."""
 
-    def __init__(self, id, name, size_bytes, version, created_at, updated_at):
+    def __init__(self, id, name, size_bytes, version, created_at, updated_at, role=None):
         self.id = id
         self.name = name
         self.size_bytes = size_bytes
         self.version = version
         self.created_at = created_at
         self.updated_at = updated_at
+        self.role = role
 
     @classmethod
     def from_api(cls, payload):
@@ -55,6 +56,7 @@ class CloudProject:
             version=payload["version"],
             created_at=payload.get("createdAt"),
             updated_at=payload.get("updatedAt"),
+            role=payload.get("role"),
         )
 
     def __eq__(self, other):
@@ -174,6 +176,28 @@ class CloudObject:
 
     def __repr__(self):
         return f"CloudObject(id={self.id!r}, size_bytes={self.size_bytes!r})"
+
+
+class CloudMember:
+    """One project member. Role is owner, editor or viewer."""
+
+    def __init__(self, user_id, email, role, created_at=None):
+        self.user_id = user_id
+        self.email = email
+        self.role = role
+        self.created_at = created_at
+
+    @classmethod
+    def from_api(cls, payload):
+        return cls(
+            user_id=payload["userId"],
+            email=payload["email"],
+            role=payload["role"],
+            created_at=payload.get("createdAt"),
+        )
+
+    def __repr__(self):
+        return f"CloudMember(email={self.email!r}, role={self.role!r})"
 
 
 class CloudPackList:
@@ -469,6 +493,33 @@ class RizzbaseCloud:
         if not isinstance(object_id, str) or not object_id.strip():
             raise RizzbaseError("object_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
         self._request("DELETE", f"/projects/{project_id}/objects/{object_id}")
+        return True
+
+    def list_members(self, project_id):
+        """List project members. Any member may read the list."""
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise RizzbaseError("project_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
+        payload, _ = self._request("GET", f"/projects/{project_id}/members")
+        return [CloudMember.from_api(item) for item in payload["members"]]
+
+    def add_member(self, project_id, email, role):
+        """Add or update a member by email. Owner only."""
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise RizzbaseError("project_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
+        if role not in ("editor", "viewer"):
+            raise RizzbaseError("role must be editor or viewer.", ErrorCode.INVALID_ARGUMENT)
+        payload, _ = self._request(
+            "POST", f"/projects/{project_id}/members", body={"email": email, "role": role}
+        )
+        return CloudMember.from_api(payload["member"])
+
+    def remove_member(self, project_id, user_id):
+        """Remove a member at once. Owner only."""
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise RizzbaseError("project_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
+        if not isinstance(user_id, str) or not user_id.strip():
+            raise RizzbaseError("user_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
+        self._request("DELETE", f"/projects/{project_id}/members/{user_id}")
         return True
 
     def list_keys(self):

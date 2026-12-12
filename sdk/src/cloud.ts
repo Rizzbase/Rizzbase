@@ -3,7 +3,7 @@ import { copyFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promis
 import { dirname, resolve } from "node:path";
 import { RizzbaseError } from "./errors.js";
 import type { ErrorCode } from "./errors.js";
-import type { CloudKey, CloudObject, CloudPack, CloudProject, CloudSyncResult, CloudSyncWork, CloudUsage, RizzbaseCloudOptions } from "./types.js";
+import type { CloudKey, CloudMember, CloudObject, CloudPack, CloudProject, CloudRole, CloudSyncResult, CloudSyncWork, CloudUsage, RizzbaseCloudOptions } from "./types.js";
 
 const DEFAULT_CLOUD_URL = "https://api.rizzbase.tech";
 // Cloudflare refuses unsigned script signatures at the edge, so the SDK
@@ -331,6 +331,32 @@ export class RizzbaseCloud {
     if (typeof projectId !== "string" || !projectId.trim()) invalid("projectId must be a non empty string.");
     if (typeof objectId !== "string" || !objectId.trim()) invalid("objectId must be a non empty string.");
     await this.#json("DELETE", `/projects/${projectId}/objects/${objectId}`);
+    return true;
+  }
+
+  /** List project members. Any member may read the list. */
+  async listMembers(projectId: string): Promise<CloudMember[]> {
+    if (typeof projectId !== "string" || !projectId.trim()) invalid("projectId must be a non empty string.");
+    const payload = await this.#json<{ members: CloudMember[] }>("GET", `/projects/${projectId}/members`);
+    return payload.members;
+  }
+
+  /** Add or update a member by email. Owner only. Role is editor or viewer. */
+  async addMember(projectId: string, email: string, role: Exclude<CloudRole, "owner">): Promise<CloudMember> {
+    if (typeof projectId !== "string" || !projectId.trim()) invalid("projectId must be a non empty string.");
+    if (role !== "editor" && role !== "viewer") invalid("role must be editor or viewer.");
+    const payload = await this.#json<{ member: CloudMember }>("POST", `/projects/${projectId}/members`, {
+      body: JSON.stringify({ email, role }),
+      headers: { "content-type": "application/json" },
+    });
+    return payload.member;
+  }
+
+  /** Remove a member at once. Owner only. */
+  async removeMember(projectId: string, userId: string): Promise<true> {
+    if (typeof projectId !== "string" || !projectId.trim()) invalid("projectId must be a non empty string.");
+    if (typeof userId !== "string" || !userId.trim()) invalid("userId must be a non empty string.");
+    await this.#json("DELETE", `/projects/${projectId}/members/${userId}`);
     return true;
   }
 

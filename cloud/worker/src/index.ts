@@ -11,6 +11,11 @@ import {
   parseSince,
 } from "./realtime.ts";
 import {
+  cleanInviteRole,
+  roleAllows,
+  type ProjectRole,
+} from "./roles.ts";
+import {
   cleanObjectId,
   decideObjectPut,
   objectR2Key,
@@ -35,6 +40,7 @@ export interface Env {
 interface AuthContext {
   userId: string;
   keyId: string;
+  sessionId?: string;
 }
 
 type Handler = (
@@ -92,6 +98,7 @@ const CORS_EXPOSE_HEADERS =
   "X-Project-Version, X-Pack-Version, X-Base-Version, X-Object-Size";
 
 interface ProjectRow {
+  role?: ProjectRole;
   id: string;
   user_id: string;
   name: string;
@@ -121,6 +128,7 @@ function projectJson(row: ProjectRow): Record<string, unknown> {
     version: row.version,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    ...(row.role ? { role: row.role } : {}),
   };
 }
 
@@ -145,17 +153,53 @@ function cleanName(value: unknown, maxLength: number): string | null {
   return name;
 }
 
+// Access reads membership, not ownership alone. The owner row is
+// backfilled by migration 0004 and written at project creation, so one
+// check serves owner, editor and viewer. A non member gets the same
+// null as a missing project, so project ids never leak existence.
 async function loadProject(
   env: Env,
   userId: string,
   projectId: string
 ): Promise<ProjectRow | null> {
   const row = await env.DB.prepare(
-    "SELECT id, user_id, name, r2_key, size_bytes, version, created_at, updated_at FROM projects WHERE id = ? AND user_id = ?"
+    "SELECT id, user_id, name, r2_key, size_bytes, version, created_at, updated_at FROM projects WHERE id = ?"
+  )
+    .bind(projectId)
+    .first<ProjectRow>();
+  if (!row) return null;
+  if (row.user_id === userId) return { ...row, role: "owner" };
+  const member = await env.DB.prepare(
+    "SELECT role FROM project_members WHERE project_id = ? AND user_id = ?"
   )
     .bind(projectId, userId)
-    .first<ProjectRow>();
-  return row ?? null;
+    .first<{ role: ProjectRole }>();
+  if (!member) return null;
+  return { ...row, role: member.role };
+}
+
+function forbidden(): Response {
+  return jsonError(
+    403,
+    "FORBIDDEN",
+    "Your role on this project does not allow that action."
+  );
+}
+
+async function audit(
+  env: Env,
+  projectId: string | null,
+  actorUserId: string,
+  action: string,
+  targetUserId: string | null,
+  detail: string | null
+): Promise<void> {
+  await env.DB.prepare(
+    "INSERT INTO audit_events (id, project_id, actor_user_id, action, target_user_id, detail) VALUES (?, ?, ?, ?, ?, ?)"
+  )
+    .bind(crypto.randomUUID(), projectId, actorUserId, action, targetUserId, detail)
+    .run()
+    .catch(() => {});
 }
 
 // --- Auth -----------------------------------------------------------------
@@ -186,6 +230,19 @@ async function authenticate(
   }
 
   const keyHash = await hashApiKey(rawKey);
+  // Dashboard session tokens carry their own prefix and live in the
+  // sessions table, never in api_keys, so logins cannot pile up keys.
+  if (rawKey.startsWith("rzb_sess_")) {
+    const session = await env.DB.prepare(
+      "SELECT id, user_id FROM sessions WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > datetime('now')"
+    )
+      .bind(keyHash)
+      .first<{ id: string; user_id: string }>();
+    if (!session) {
+      return jsonError(401, "INVALID_API_KEY", "That session is not active.");
+    }
+    return { userId: session.user_id, keyId: session.id, sessionId: session.id };
+  }
   const row = await env.DB.prepare(
     "SELECT id, user_id FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL"
   )
@@ -338,6 +395,11 @@ async function createProject(
     .bind(id, userId, name, r2Key)
     .run();
 
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO project_members (project_id, user_id, role) VALUES (?, ?, 'owner')"
+  )
+    .bind(id, userId)
+    .run();
   const row = await loadProject(env, userId, id);
   return json({ project: projectJson(row!) }, 201);
 }
@@ -350,7 +412,7 @@ async function listProjects(
 ): Promise<Response> {
   const { userId } = auth!;
   const result = await env.DB.prepare(
-    "SELECT id, user_id, name, r2_key, size_bytes, version, created_at, updated_at FROM projects WHERE user_id = ? ORDER BY updated_at DESC"
+    "SELECT p.id, p.user_id, p.name, p.r2_key, p.size_bytes, p.version, p.created_at, p.updated_at, m.role AS role FROM projects p JOIN project_members m ON m.project_id = p.id AND m.user_id = ? ORDER BY p.updated_at DESC"
   )
     .bind(userId)
     .all<ProjectRow>();
@@ -406,6 +468,7 @@ async function uploadProjectFile(
   if (!row) {
     return jsonError(404, "NOT_FOUND", "That project does not exist.");
   }
+  if (!roleAllows(row.role ?? null, "write")) return forbidden();
 
   const expectedHeader = request.headers.get("X-Expected-Version");
   const expected =
@@ -439,7 +502,7 @@ async function uploadProjectFile(
   const totalRow = await env.DB.prepare(
     "SELECT COALESCE(SUM(size_bytes), 0) AS total FROM projects WHERE user_id = ?"
   )
-    .bind(userId)
+    .bind(row.user_id)
     .first<{ total: number }>();
   const projectedTotal =
     (totalRow?.total ?? 0) - row.size_bytes + bytes.byteLength;
@@ -455,9 +518,9 @@ async function uploadProjectFile(
   // second writer won the race, this update touches no row and nothing is
   // written to storage, so a stale copy can never overwrite fresh work.
   const claim = await env.DB.prepare(
-    "UPDATE projects SET version = version + 1, updated_at = datetime('now') WHERE id = ? AND user_id = ? AND version = ?"
+    "UPDATE projects SET version = version + 1, updated_at = datetime('now') WHERE id = ? AND version = ?"
   )
-    .bind(row.id, userId, row.version)
+    .bind(row.id, row.version)
     .run();
   if ((claim.meta.changes ?? 0) === 0) {
     return jsonError(
@@ -469,9 +532,9 @@ async function uploadProjectFile(
 
   await env.PROJECTS.put(row.r2_key, bytes);
   await env.DB.prepare(
-    "UPDATE projects SET size_bytes = ? WHERE id = ? AND user_id = ?"
+    "UPDATE projects SET size_bytes = ? WHERE id = ?"
   )
-    .bind(bytes.byteLength, row.id, userId)
+    .bind(bytes.byteLength, row.id)
     .run();
 
   return json({
@@ -542,6 +605,7 @@ async function uploadPack(
   if (!row) {
     return jsonError(404, "NOT_FOUND", "That project does not exist.");
   }
+  if (!roleAllows(row.role ?? null, "write")) return forbidden();
   const deviceId = cleanDeviceId(request.headers.get("X-Device-Id"));
   if (!deviceId) {
     return jsonError(
@@ -580,9 +644,9 @@ async function uploadPack(
   // below loses a race, the object is removed and no reader ever saw it.
   await env.PROJECTS.put(r2Key, bytes);
   const claim = await env.DB.prepare(
-    "UPDATE projects SET version = version + 1, updated_at = datetime('now') WHERE id = ? AND user_id = ? AND version = ?"
+    "UPDATE projects SET version = version + 1, updated_at = datetime('now') WHERE id = ? AND version = ?"
   )
-    .bind(row.id, userId, row.version)
+    .bind(row.id, row.version)
     .run();
   if ((claim.meta.changes ?? 0) === 0) {
     await env.PROJECTS.delete(r2Key).catch(() => {});
@@ -654,9 +718,9 @@ async function listPacks(
     );
   }
   const result = await env.DB.prepare(
-    "SELECT id, project_id, base_version, version, device_id, r2_key, size_bytes, created_at FROM change_packs WHERE project_id = ? AND user_id = ? AND version > ? ORDER BY version ASC LIMIT 100"
+    "SELECT id, project_id, base_version, version, device_id, r2_key, size_bytes, created_at FROM change_packs WHERE project_id = ? AND version > ? ORDER BY version ASC LIMIT 100"
   )
-    .bind(row.id, userId, since)
+    .bind(row.id, since)
     .all<PackRow>();
   return json({
     projectId: row.id,
@@ -677,9 +741,9 @@ async function downloadPack(
     return jsonError(404, "NOT_FOUND", "That project does not exist.");
   }
   const pack = await env.DB.prepare(
-    "SELECT id, project_id, base_version, version, device_id, r2_key, size_bytes, created_at FROM change_packs WHERE id = ? AND project_id = ? AND user_id = ?"
+    "SELECT id, project_id, base_version, version, device_id, r2_key, size_bytes, created_at FROM change_packs WHERE id = ? AND project_id = ?"
   )
-    .bind(params.packId, row.id, userId)
+    .bind(params.packId, row.id)
     .first<PackRow>();
   if (!pack) {
     return jsonError(404, "NOT_FOUND", "That change pack does not exist.");
@@ -731,14 +795,14 @@ function objectJson(row: ObjectRow): Record<string, unknown> {
 
 async function loadObject(
   env: Env,
-  userId: string,
+  _userId: string,
   projectId: string,
   objectId: string
 ): Promise<ObjectRow | null> {
   const row = await env.DB.prepare(
-    "SELECT object_id, project_id, user_id, r2_key, size_bytes, created_at, updated_at FROM storage_objects WHERE project_id = ? AND object_id = ? AND user_id = ?"
+    "SELECT object_id, project_id, user_id, r2_key, size_bytes, created_at, updated_at FROM storage_objects WHERE project_id = ? AND object_id = ?"
   )
-    .bind(projectId, objectId, userId)
+    .bind(projectId, objectId)
     .first<ObjectRow>();
   return row ?? null;
 }
@@ -768,6 +832,7 @@ async function putObject(
   if (!project) {
     return jsonError(404, "NOT_FOUND", "That project does not exist.");
   }
+  if (!roleAllows(project.role ?? null, "write")) return forbidden();
   const objectId = cleanObjectId(params.objectId);
   if (!objectId) {
     return jsonError(
@@ -778,7 +843,7 @@ async function putObject(
   }
   const bytes = await request.arrayBuffer();
   const existing = await loadObject(env, userId, project.id, objectId);
-  const used = await storageUsedBytes(env, userId);
+  const used = await storageUsedBytes(env, project.user_id);
   const decision = decideObjectPut(
     bytes.byteLength,
     existing?.size_bytes ?? 0,
@@ -788,12 +853,12 @@ async function putObject(
   if (!decision.ok) {
     return jsonError(decision.status, decision.code, decision.message);
   }
-  const r2Key = objectR2Key(userId, project.id, objectId);
+  const r2Key = objectR2Key(project.user_id, project.id, objectId);
   await env.PROJECTS.put(r2Key, bytes);
   await env.DB.prepare(
     "INSERT INTO storage_objects (object_id, project_id, user_id, r2_key, size_bytes) VALUES (?, ?, ?, ?, ?) ON CONFLICT (project_id, object_id) DO UPDATE SET size_bytes = excluded.size_bytes, updated_at = datetime('now')"
   )
-    .bind(objectId, project.id, userId, r2Key, bytes.byteLength)
+    .bind(objectId, project.id, project.user_id, r2Key, bytes.byteLength)
     .run();
   const row = await loadObject(env, userId, project.id, objectId);
   return json(
@@ -818,9 +883,9 @@ async function listObjects(
     return jsonError(404, "NOT_FOUND", "That project does not exist.");
   }
   const result = await env.DB.prepare(
-    "SELECT object_id, project_id, user_id, r2_key, size_bytes, created_at, updated_at FROM storage_objects WHERE project_id = ? AND user_id = ? ORDER BY object_id ASC LIMIT 500"
+    "SELECT object_id, project_id, user_id, r2_key, size_bytes, created_at, updated_at FROM storage_objects WHERE project_id = ? ORDER BY object_id ASC LIMIT 500"
   )
-    .bind(project.id, userId)
+    .bind(project.id)
     .all<ObjectRow>();
   return json({
     projectId: project.id,
@@ -875,6 +940,7 @@ async function deleteObject(
   if (!project) {
     return jsonError(404, "NOT_FOUND", "That project does not exist.");
   }
+  if (!roleAllows(project.role ?? null, "write")) return forbidden();
   const objectId = cleanObjectId(params.objectId);
   const row = objectId
     ? await loadObject(env, userId, project.id, objectId)
@@ -883,12 +949,177 @@ async function deleteObject(
     return jsonError(404, "NOT_FOUND", "That storage object does not exist.");
   }
   await env.DB.prepare(
-    "DELETE FROM storage_objects WHERE project_id = ? AND object_id = ? AND user_id = ?"
+    "DELETE FROM storage_objects WHERE project_id = ? AND object_id = ?"
   )
-    .bind(project.id, row.object_id, userId)
+    .bind(project.id, row.object_id)
     .run();
   await env.PROJECTS.delete(row.r2_key).catch(() => {});
   return json({ object: { id: row.object_id, deleted: true } });
+}
+
+
+// --- Project members and roles -------------------------------------------
+// Owner manages members. Editor writes packs, files and objects. Viewer
+// reads. Invites name an existing account by email and grant editor or
+// viewer at once; email invite links with expiry come with auth email.
+
+interface MemberRow {
+  user_id: string;
+  email: string;
+  role: ProjectRole;
+  created_at: string;
+}
+
+function memberJson(row: MemberRow): Record<string, unknown> {
+  return {
+    userId: row.user_id,
+    email: row.email,
+    role: row.role,
+    createdAt: row.created_at,
+  };
+}
+
+async function listMembers(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const { userId } = auth!;
+  const project = await loadProject(env, userId, params.id);
+  if (!project) {
+    return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  }
+  const result = await env.DB.prepare(
+    "SELECT m.user_id AS user_id, u.email AS email, m.role AS role, m.created_at AS created_at FROM project_members m JOIN users u ON u.id = m.user_id WHERE m.project_id = ? ORDER BY m.created_at ASC"
+  )
+    .bind(project.id)
+    .all<MemberRow>();
+  return json({
+    projectId: project.id,
+    members: (result.results ?? []).map(memberJson),
+  });
+}
+
+async function addMember(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const { userId } = auth!;
+  const project = await loadProject(env, userId, params.id);
+  if (!project) {
+    return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  }
+  if (!roleAllows(project.role ?? null, "manage")) return forbidden();
+  const body = await readJsonBody(request);
+  const email = body ? cleanEmail(body.email) : null;
+  const role = body ? cleanInviteRole(body.role) : null;
+  if (!email || !role) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "Send the member email and a role of editor or viewer."
+    );
+  }
+  const target = await env.DB.prepare(
+    "SELECT id, email FROM users WHERE email = ?"
+  )
+    .bind(email)
+    .first<{ id: string; email: string }>();
+  if (!target) {
+    return jsonError(
+      404,
+      "NOT_FOUND",
+      "No account holds that email yet. Ask them to sign up first."
+    );
+  }
+  if (target.id === project.user_id) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "The project owner already holds the owner role."
+    );
+  }
+  await env.DB.prepare(
+    "INSERT INTO project_members (project_id, user_id, role, invited_by) VALUES (?, ?, ?, ?) ON CONFLICT (project_id, user_id) DO UPDATE SET role = excluded.role, invited_by = excluded.invited_by, updated_at = datetime('now')"
+  )
+    .bind(project.id, target.id, role, userId)
+    .run();
+  await audit(env, project.id, userId, "member.add", target.id, role);
+  return json(
+    { member: { userId: target.id, email: target.email, role } },
+    201
+  );
+}
+
+async function removeMember(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const { userId } = auth!;
+  const project = await loadProject(env, userId, params.id);
+  if (!project) {
+    return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  }
+  if (!roleAllows(project.role ?? null, "manage")) return forbidden();
+  if (params.userId === project.user_id) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "The project owner cannot be removed."
+    );
+  }
+  const result = await env.DB.prepare(
+    "DELETE FROM project_members WHERE project_id = ? AND user_id = ?"
+  )
+    .bind(project.id, params.userId)
+    .run();
+  if ((result.meta.changes ?? 0) === 0) {
+    return jsonError(404, "NOT_FOUND", "That member does not exist.");
+  }
+  await audit(env, project.id, userId, "member.remove", params.userId, null);
+  return json({ member: { userId: params.userId, removed: true } });
+}
+
+async function listAuditEvents(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const { userId } = auth!;
+  const project = await loadProject(env, userId, params.id);
+  if (!project) {
+    return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  }
+  if (!roleAllows(project.role ?? null, "manage")) return forbidden();
+  const result = await env.DB.prepare(
+    "SELECT id, actor_user_id, action, target_user_id, detail, created_at FROM audit_events WHERE project_id = ? ORDER BY created_at DESC LIMIT 100"
+  )
+    .bind(project.id)
+    .all<{
+      id: string;
+      actor_user_id: string;
+      action: string;
+      target_user_id: string | null;
+      detail: string | null;
+      created_at: string;
+    }>();
+  return json({
+    projectId: project.id,
+    events: (result.results ?? []).map((row) => ({
+      id: row.id,
+      actorUserId: row.actor_user_id,
+      action: row.action,
+      targetUserId: row.target_user_id,
+      detail: row.detail,
+      createdAt: row.created_at,
+    })),
+  });
 }
 
 // Live notices for one project. The room holds sockets and presence only.
@@ -1292,17 +1523,52 @@ async function login(
     return invalid();
   }
 
-  // One live dashboard credential per account: earlier keys named Dashboard
-  // stop working the moment a new log in succeeds. Keys with other names
-  // (SDK keys, the Default key from sign up) are untouched.
+  // One live dashboard session per account. Login rotates the session
+  // token and creates no API key, so the keys list only ever holds keys
+  // the user created on purpose. The plain token cannot be reissued
+  // from its hash, so rotation is the honest form of reuse here.
   await env.DB.prepare(
-    "UPDATE api_keys SET revoked_at = datetime('now') WHERE user_id = ? AND name = 'Dashboard' AND revoked_at IS NULL"
+    "UPDATE sessions SET revoked_at = datetime('now') WHERE user_id = ? AND revoked_at IS NULL"
   )
     .bind(row.id)
     .run();
+  const rawBytes = new Uint8Array(32);
+  crypto.getRandomValues(rawBytes);
+  const plainToken = "rzb_sess_" + bytesToHex(rawBytes);
+  const sessionId = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  await env.DB.prepare(
+    "INSERT INTO sessions (id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)"
+  )
+    .bind(sessionId, row.id, await hashApiKey(plainToken), expiresAt)
+    .run();
+  // Same response shape the dashboard already reads. apiKey carries the
+  // session token; it works in the X-Api-Key header like any credential
+  // and never appears in the keys list.
+  const key = {
+    id: sessionId,
+    name: "Dashboard session",
+    apiKey: plainToken,
+    createdAt: new Date().toISOString(),
+    expiresAt,
+  };
+  return json({ user: userJson(row), key, session: key });
+}
 
-  const key = await issueApiKey(env, row.id, "Dashboard");
-  return json({ user: userJson(row), key });
+async function logout(
+  _request: Request,
+  env: Env,
+  _params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  if (auth?.sessionId) {
+    await env.DB.prepare(
+      "UPDATE sessions SET revoked_at = datetime('now') WHERE id = ? AND revoked_at IS NULL"
+    )
+      .bind(auth.sessionId)
+      .run();
+  }
+  return json({ ok: true });
 }
 
 const routes: Route[] = [
@@ -1315,6 +1581,10 @@ const routes: Route[] = [
   { method: "GET", segments: ["projects", ":id", "packs"], requiresAuth: true, handler: listPacks },
   { method: "GET", segments: ["projects", ":id", "packs", ":packId"], requiresAuth: true, handler: downloadPack },
   { method: "GET", segments: ["projects", ":id", "live"], requiresAuth: true, handler: liveRoom },
+  { method: "GET", segments: ["projects", ":id", "members"], requiresAuth: true, handler: listMembers },
+  { method: "POST", segments: ["projects", ":id", "members"], requiresAuth: true, handler: addMember },
+  { method: "DELETE", segments: ["projects", ":id", "members", ":userId"], requiresAuth: true, handler: removeMember },
+  { method: "GET", segments: ["projects", ":id", "audit"], requiresAuth: true, handler: listAuditEvents },
   { method: "PUT", segments: ["projects", ":id", "objects", ":objectId"], requiresAuth: true, handler: putObject },
   { method: "GET", segments: ["projects", ":id", "objects"], requiresAuth: true, handler: listObjects },
   { method: "GET", segments: ["projects", ":id", "objects", ":objectId"], requiresAuth: true, handler: getObject },
@@ -1324,6 +1594,7 @@ const routes: Route[] = [
   { method: "DELETE", segments: ["keys", ":id"], requiresAuth: true, handler: revokeApiKey },
   { method: "POST", segments: ["auth", "signup"], requiresAuth: false, handler: signup },
   { method: "POST", segments: ["auth", "login"], requiresAuth: false, handler: login },
+  { method: "POST", segments: ["auth", "logout"], requiresAuth: true, handler: logout },
   { method: "GET", segments: ["usage"], requiresAuth: true, handler: getUsage },
 ];
 

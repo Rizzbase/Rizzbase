@@ -30,8 +30,8 @@ Browser pages on `rizzbase.tech` call this API cross origin, so the Worker answe
 5. `PUT /projects/:id/file`. Upload the encrypted project file. The caller sends the version it started from in the `X-Expected-Version` header. If that number matches the stored version, the file is stored and the version moves up by one. If it does not match, the push is refused with status 409 and the code `VERSION_CONFLICT`, and nothing is written.
 6. `POST /keys`. Create an API key for the caller account. The plain key is shown once, in this response only. Only its hash is stored.
 7. `DELETE /keys/:id`. Revoke an API key. The key stops working at once and can never be used again.
-8. `POST /auth/signup`. Create an account. Public. The body carries `email` and `password`. The email is trimmed and lowercased before it is stored. On success the answer is 201 with the new user and the account's first API key, named `Default`, shown once: `{ user: { id, email, createdAt }, key: { id, name, apiKey, createdAt } }`. An address that already holds an account gets 409 with the code `EMAIL_ALREADY_REGISTERED`. Bad input gets 400 with `VALIDATION_FAILED`. When the `TURNSTILE_SECRET` secret is set on the Worker, the body must also carry a `turnstileToken` from the Turnstile widget on the sign up form, and the Worker verifies it with Cloudflare before creating anything; when the secret is not set, the check is skipped.
-9. `POST /auth/login`. Log in. Public. The body carries `email` and `password`. On success the answer carries the user and a fresh API key named `Dashboard`, in the same shape as sign up. Every earlier key named `Dashboard` for that account is revoked in the same request, so one live dashboard credential exists per account; keys with other names are untouched. An unknown email and a wrong password get the identical answer: 401 with the code `INVALID_CREDENTIALS` and the same message, and the unknown email path runs a dummy PBKDF2 verification so timing does not reveal which emails hold accounts.
+8. `POST /auth/signup`. Create an account. Public. The body carries `email` and `password`. The email is trimmed and lowercased before it is stored. On success the answer is 201 with the new user and the account's first API key, named `Default`, shown once: `{ user: { id, email, createdAt }, key: { id, name, apiKey, createdAt } }`. An address that already holds an account gets 409 with the code `FORBIDDEN` (403, role does not allow the action), `EMAIL_ALREADY_REGISTERED`. Bad input gets 400 with `VALIDATION_FAILED`. When the `TURNSTILE_SECRET` secret is set on the Worker, the body must also carry a `turnstileToken` from the Turnstile widget on the sign up form, and the Worker verifies it with Cloudflare before creating anything; when the secret is not set, the check is skipped.
+9. `POST /auth/login`. Log in. Public. The body carries `email` and `password`. On success the answer carries the user and a dashboard session token in the same shape as sign up, under both `key` and `session`. Login creates no API key, so the keys list only holds keys created on purpose. The token carries the `rzb_sess_` prefix, works in the `X-Api-Key` header, expires after 30 days, and each login revokes the earlier session, so one live dashboard session exists per account. Only the token hash is stored, so a lost token means logging in again, never reissuing the same token. An unknown email and a wrong password get the identical answer: 401 with the code `INVALID_CREDENTIALS` and the same message, and the unknown email path runs a dummy PBKDF2 verification so timing does not reveal which emails hold accounts.
 10. `GET /keys`. List the API keys of the caller: id, name, created at, last used at, and revoked at for each. Hash material is never returned, and a plain key is never shown again after creation.
 11. `GET /usage`. Read the account usage against the Free allowance: `{ projectCount, projectLimit, storageBytes, storageLimitBytes }`. The limits come from the same constants the create and upload routes enforce (3 projects, 100 MB in version one).
 12. `POST /projects/:id/packs`. Upload one encrypted change pack for real time sync. The body is ciphertext sealed on the device, at most 5 MB. Headers carry `X-Expected-Version` (the version the changes started from) and `X-Device-Id` (a plain routing label). A match stores the pack as the next project version and answers 201 with the pack record. A mismatch answers 409 `VERSION_CONFLICT` with `currentVersion`, stores nothing, and leaves the local copy with the caller to reapply. Silent overwrite never happens.
@@ -43,6 +43,17 @@ Browser pages on `rizzbase.tech` call this API cross origin, so the Worker answe
 17. `GET /projects/:id/objects`. List storage object records for a project, at most 500. Metadata only: id, size and timestamps.
 18. `GET /projects/:id/objects/:objectId`. Download one object as ciphertext bytes, with `X-Object-Size`. The caller decrypts locally.
 19. `DELETE /projects/:id/objects/:objectId`. Delete one object record and its stored bytes. The freed size returns to the account allowance.
+20. `GET /projects/:id/members`. List project members with email and role. Any member may read the list.
+21. `POST /projects/:id/members`. Owner only. Body carries `email` and `role` of `editor` or `viewer`. The account must already exist. Adding an existing member updates the role. Ownership never moves by invite.
+22. `DELETE /projects/:id/members/:userId`. Owner only. Removes a member at once. The owner cannot be removed.
+23. `GET /projects/:id/audit`. Owner only. Latest 100 audit events for the project.
+24. `POST /auth/logout`. Revokes the caller dashboard session at once. API key callers get a plain ok and keep working.
+
+Roles: owner manages members and reads the audit log. Editor writes project files, change packs and storage objects. Viewer reads only. A non member gets the same 404 as a missing project. A member acting past their role gets 403 `FORBIDDEN`. Storage quota always charges the project owner account, whoever writes. Project list and project records carry the caller role.
+
+Deploy note for sessions: apply `cloud/migrations/0005_sessions.sql` to D1 before deploying. It also revokes Dashboard keys minted by past logins.
+
+Deploy note for roles: apply `cloud/migrations/0004_project_members.sql` to D1 before deploying these routes. It backfills owner membership for existing projects.
 
 Deploy note for objects: apply `cloud/migrations/0003_storage_objects.sql` to D1 before deploying these routes. Usage counts project files plus storage objects.
 
@@ -61,7 +72,7 @@ Every error answers with the same shape:
 }
 ```
 
-Codes in version one: `MISSING_API_KEY`, `INVALID_API_KEY`, `NOT_FOUND`, `VERSION_CONFLICT`, `PROJECT_LIMIT_REACHED`, `STORAGE_LIMIT_REACHED`, `VALIDATION_FAILED`, `NOT_IMPLEMENTED`, `EMAIL_ALREADY_REGISTERED` (409, sign up with an address that already holds an account), `INVALID_CREDENTIALS` (401, log in failed; the answer is the same for an unknown email and a wrong password).
+Codes in version one: `MISSING_API_KEY`, `INVALID_API_KEY`, `NOT_FOUND`, `VERSION_CONFLICT`, `PROJECT_LIMIT_REACHED`, `STORAGE_LIMIT_REACHED`, `VALIDATION_FAILED`, `NOT_IMPLEMENTED`, `FORBIDDEN` (403, role does not allow the action), `EMAIL_ALREADY_REGISTERED` (409, sign up with an address that already holds an account), `INVALID_CREDENTIALS` (401, log in failed; the answer is the same for an unknown email and a wrong password).
 
 ## Where things live
 
