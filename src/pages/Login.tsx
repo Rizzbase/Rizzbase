@@ -49,6 +49,16 @@ export default function Login({ theme, toggle, go }: PageProps) {
           <span>YOUR CLOUD.</span>
         </h1>
         <p>Your encrypted Projects, synced through the mini cloud. The server only ever sees ciphertext.</p>
+        <p>
+          Early access only until 1 January 2027. Approved users sign in
+          with the temporary password sent by email.{" "}
+          <button
+            type="button"
+            onClick={() => window.location.assign("/apply")}
+          >
+            Apply for early access
+          </button>
+        </p>
         <form onSubmit={submit}>
           <label>
             <span>EMAIL</span>

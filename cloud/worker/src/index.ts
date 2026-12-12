@@ -44,6 +44,11 @@ export interface Env {
   APP_BASE_URL?: string;
   // Comma separated admin emails for early access review.
   ADMIN_EMAILS?: string;
+  // Cloud access gate. Production defaults to early access only until
+  // CLOUD_LAUNCH_AT. Set CLOUD_ACCESS_MODE to "open" to lift the gate
+  // by hand, or "early_access_only" to force it outside production.
+  CLOUD_ACCESS_MODE?: string;
+  CLOUD_LAUNCH_AT?: string;
 }
 
 interface AuthContext {
@@ -1518,12 +1523,63 @@ async function verifyTurnstile(
   }
 }
 
+// --- Cloud access gate --------------------------------------------------
+// Until launch, Rizzbase Cloud is early access only. There is no public
+// sign up: approval creates the account and emails a temporary password,
+// and the first sign in must change it before any cloud route answers.
+// The gate lives on the server, on every route, so hiding pages or
+// guessing links gains nothing. Admin and moderator accounts pass for
+// the portal; everyone else needs an approved application.
+const CLOUD_LAUNCH_DEFAULT = "2027-01-01T00:00:00+01:00";
+const TEMP_PASSWORD_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function cloudGateActive(env: Env): boolean {
+  const mode = (env.CLOUD_ACCESS_MODE || "").trim().toLowerCase();
+  if (mode === "open") return false;
+  const forced = mode === "early_access_only";
+  if (!forced && env.ENVIRONMENT !== "production") return false;
+  const launch = Date.parse(env.CLOUD_LAUNCH_AT || CLOUD_LAUNCH_DEFAULT);
+  // A broken launch date fails closed in production, never open.
+  if (Number.isNaN(launch)) return true;
+  return Date.now() < launch;
+}
+
+function cloudGateError(): Response {
+  return jsonError(
+    403,
+    "CLOUD_NOT_AVAILABLE",
+    "Rizzbase Cloud is not available until 1 January 2027. " +
+      "Approved early access users sign in with the temporary password sent by email. " +
+      "Apply at https://rizzbase.tech/apply"
+  );
+}
+
+async function hasCloudAccess(
+  env: Env, email: string, userId?: string
+): Promise<boolean> {
+  if (superAdminEmails(env).includes(email.toLowerCase())) return true;
+  if (userId) {
+    const member = await env.DB.prepare(
+      "SELECT user_id FROM admin_members WHERE user_id = ?"
+    ).bind(userId).first<{ user_id: string }>();
+    if (member) return true;
+  }
+  const approved = await env.DB.prepare(
+    "SELECT id FROM early_access_applications WHERE email = ? AND status = 'approved'"
+  ).bind(email.toLowerCase()).first<{ id: string }>();
+  return Boolean(approved);
+}
+
 async function signup(
   request: Request,
   env: Env,
   _params: Record<string, string>,
   _auth: AuthContext | null
 ): Promise<Response> {
+  // No public sign up before launch, for anyone. Approved applicants
+  // already hold an account with a temporary password; a sign up here
+  // could otherwise claim an approved or admin email first.
+  if (cloudGateActive(env)) return cloudGateError();
   const body = await readJsonBody(request);
   const email = body ? cleanEmail(body.email) : null;
   const password = body ? cleanPassword(body.password) : null;
@@ -1666,6 +1722,11 @@ async function login(
   if (row.must_change_password && row.temp_password_expires_at &&
       row.temp_password_expires_at <= new Date().toISOString()) {
     return invalid();
+  }
+  // Password proved, so naming the gate leaks nothing. Accounts made
+  // before the gate, or rejected after approval, cannot sign in.
+  if (cloudGateActive(env) && !(await hasCloudAccess(env, row.email, row.id))) {
+    return cloudGateError();
   }
   // One live dashboard session per account. Login rotates the session
   // token and creates no API key, so the keys list only ever holds keys
@@ -1939,25 +2000,74 @@ async function reviewApplication(
     "UPDATE early_access_applications SET status = ?, reviewed_at = datetime('now'), reviewed_by = ? WHERE id = ?"
   ).bind(status, auth!.userId, params.id).run();
   await audit(env, null, auth!.userId, `early_access.${status}`, null, row.email);
-  if (status === "approved" && env.RESEND_API_KEY) {
-    const base = (env.APP_BASE_URL || "https://rizzbase.tech").replace(/\/+$/, "");
-    try {
-      await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          from: env.AUTH_EMAIL_FROM || "Rizzbase <hello@rizzbase.tech>",
-          to: [row.email],
-          subject: "Your Rizzbase Cloud early access is approved",
-          text: `Welcome in, ${row.name}. Your early access is approved.\n\nCreate your account here:\n${base}/signup\n\nRizzbase Cloud. Your database. Your device. Your keys.`,
-        }),
-      });
-    } catch { /* approval stands even if the email fails */ }
+  let accountCreated = false;
+  let temporaryPassword: string | null = null;
+  let temporaryPasswordExpiresAt: string | null = null;
+  let emailSent = false;
+  if (status === "approved") {
+    // Approval is the only way in before launch. A fresh applicant gets
+    // an account on a temporary password and must change it at first
+    // sign in. An account that already holds its own password keeps it.
+    // Re approving someone still on a temporary password rotates it, so
+    // a lost email never strands them.
+    const existingUser = await env.DB.prepare(
+      "SELECT id, must_change_password FROM users WHERE email = ?"
+    ).bind(row.email).first<{ id: string; must_change_password: number }>();
+    if (!existingUser || existingUser.must_change_password) {
+      const tempRaw = new Uint8Array(12);
+      crypto.getRandomValues(tempRaw);
+      temporaryPassword = "Rzb-" + bytesToHex(tempRaw);
+      temporaryPasswordExpiresAt =
+        new Date(Date.now() + TEMP_PASSWORD_TTL_MS).toISOString();
+      const tempHash = await hashPassword(temporaryPassword);
+      if (!existingUser) {
+        await env.DB.prepare(
+          `INSERT INTO users (id, email, password_hash, email_verified_at,
+             must_change_password, temp_password_expires_at)
+           VALUES (?, ?, ?, datetime('now'), 1, ?)`
+        ).bind(crypto.randomUUID(), row.email, tempHash,
+          temporaryPasswordExpiresAt).run();
+        accountCreated = true;
+      } else {
+        await env.DB.prepare(
+          `UPDATE users SET password_hash = ?, must_change_password = 1,
+             temp_password_expires_at = ? WHERE id = ?`
+        ).bind(tempHash, temporaryPasswordExpiresAt, existingUser.id).run();
+        // Rotating the temporary password retires any live session.
+        await env.DB.prepare(
+          "UPDATE sessions SET revoked_at = datetime('now') WHERE user_id = ? AND revoked_at IS NULL"
+        ).bind(existingUser.id).run();
+      }
+      await audit(env, null, auth!.userId, "early_access.account_issued",
+        null, row.email);
+    }
+    if (env.RESEND_API_KEY) {
+      const base = (env.APP_BASE_URL || "https://rizzbase.tech").replace(/\/+$/, "");
+      const text = temporaryPassword
+        ? `Welcome in, ${row.name}. Your Rizzbase Cloud early access is approved.\n\nSign in here:\n${base}/login\n\nEmail: ${row.email}\nTemporary password: ${temporaryPassword}\n\nIt works for 7 days and you will change it at first sign in.\n\nRizzbase Cloud. Your database. Your device. Your keys.`
+        : `Welcome in, ${row.name}. Your Rizzbase Cloud early access is approved.\n\nSign in with your existing password here:\n${base}/login\n\nRizzbase Cloud. Your database. Your device. Your keys.`;
+      try {
+        const response = await fetch("https://api.resend.com/emails", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            from: env.AUTH_EMAIL_FROM || "Rizzbase <hello@rizzbase.tech>",
+            to: [row.email],
+            subject: "Your Rizzbase Cloud early access is approved",
+            text,
+          }),
+        });
+        emailSent = response.ok;
+      } catch { /* approval stands even if the email fails */ }
+    }
   }
   const updated = await env.DB.prepare(
     "SELECT * FROM early_access_applications WHERE id = ?"
   ).bind(params.id).first<ApplicationRow>();
-  return json({ application: applicationJson(updated ?? row) });
+  return json({
+    application: applicationJson(updated ?? row),
+    accountCreated, temporaryPassword, temporaryPasswordExpiresAt, emailSent,
+  });
 }
 
 
@@ -2487,6 +2597,34 @@ export default {
         const result = await authenticate(request, env);
         if (result instanceof Response) return withCors(result, cors);
         auth = result;
+        // Server gate on every cloud route, API keys included, so an
+        // account or key made before the gate cannot walk around it.
+        // Auth housekeeping and the admin portal stay reachable; the
+        // portal runs its own stricter admin check.
+        const key = route.segments.join("/");
+        const gateExempt =
+          key.startsWith("admin/") ||
+          key === "auth/me" || key === "auth/logout" ||
+          key === "auth/change-password" ||
+          key === "auth/resend-verification";
+        if (!gateExempt) {
+          const caller = await env.DB.prepare(
+            "SELECT email, must_change_password FROM users WHERE id = ?"
+          ).bind(auth.userId)
+            .first<{ email: string; must_change_password: number }>();
+          if (cloudGateActive(env) &&
+              (!caller || !(await hasCloudAccess(env, caller.email, auth.userId)))) {
+            return withCors(cloudGateError(), cors);
+          }
+          // A temporary password never reaches cloud data, gate or no
+          // gate. First sign in changes it, then the cloud opens.
+          if (caller?.must_change_password) {
+            return withCors(jsonError(
+              403, "PASSWORD_CHANGE_REQUIRED",
+              "Change your temporary password before using Rizzbase Cloud."
+            ), cors);
+          }
+        }
       }
       return withCors(await route.handler(request, env, params, auth), cors);
     }

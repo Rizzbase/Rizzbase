@@ -400,15 +400,22 @@ export async function listApplications(): Promise<EarlyAccessApplication[]> {
   return body.applications
 }
 
+export interface ReviewResult {
+  application: EarlyAccessApplication
+  accountCreated: boolean
+  temporaryPassword: string | null
+  temporaryPasswordExpiresAt: string | null
+  emailSent: boolean
+}
+
 export async function reviewApplication(
   id: string,
   status: "approved" | "rejected",
-): Promise<EarlyAccessApplication> {
-  const body = await request<{ application: EarlyAccessApplication }>(
+): Promise<ReviewResult> {
+  return request<ReviewResult>(
     `/admin/early-access/${encodeURIComponent(id)}`,
     { method: "POST", body: { status } },
   )
-  return body.application
 }
 
 export interface AdminOverview {
