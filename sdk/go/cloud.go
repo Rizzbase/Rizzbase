@@ -39,6 +39,7 @@ type CloudProject struct {
 	Version   int    `json:"version"`
 	CreatedAt string `json:"createdAt"`
 	UpdatedAt string `json:"updatedAt"`
+	Role      string `json:"role"`
 }
 
 // CloudKey is one API key record. The plain key exists only on the value
@@ -89,6 +90,14 @@ type CloudObject struct {
 	SizeBytes int64  `json:"sizeBytes"`
 	CreatedAt string `json:"createdAt"`
 	UpdatedAt string `json:"updatedAt"`
+}
+
+// CloudMember is one project member. Role is owner, editor or viewer.
+type CloudMember struct {
+	UserID    string `json:"userId"`
+	Email     string `json:"email"`
+	Role      string `json:"role"`
+	CreatedAt string `json:"createdAt"`
 }
 
 // CloudSyncWork describes the local file handed to a sync callback.
@@ -613,6 +622,49 @@ func isErrorCode(err error, code ErrorCode) bool {
 		err = unwrapper.Unwrap()
 	}
 	return false
+}
+
+// ListMembers lists project members. Any member may read the list.
+func (c *CloudClient) ListMembers(ctx context.Context, projectID string) ([]CloudMember, error) {
+	if strings.TrimSpace(projectID) == "" {
+		return nil, invalid("projectID must be a non empty string.")
+	}
+	var payload struct {
+		Members []CloudMember `json:"members"`
+	}
+	err := c.json(ctx, http.MethodGet, "/projects/"+projectID+"/members", nil, nil, &payload)
+	return payload.Members, err
+}
+
+// AddMember adds or updates a member by email. Owner only. Role is
+// editor or viewer; ownership never moves by invite.
+func (c *CloudClient) AddMember(ctx context.Context, projectID, email, role string) (CloudMember, error) {
+	if strings.TrimSpace(projectID) == "" {
+		return CloudMember{}, invalid("projectID must be a non empty string.")
+	}
+	if role != "editor" && role != "viewer" {
+		return CloudMember{}, invalid("role must be editor or viewer.")
+	}
+	body, err := json.Marshal(map[string]string{"email": email, "role": role})
+	if err != nil {
+		return CloudMember{}, err
+	}
+	var payload struct {
+		Member CloudMember `json:"member"`
+	}
+	err = c.json(ctx, http.MethodPost, "/projects/"+projectID+"/members", bytes.NewReader(body), map[string]string{"content-type": "application/json"}, &payload)
+	return payload.Member, err
+}
+
+// RemoveMember removes a member at once. Owner only.
+func (c *CloudClient) RemoveMember(ctx context.Context, projectID, userID string) error {
+	if strings.TrimSpace(projectID) == "" {
+		return invalid("projectID must be a non empty string.")
+	}
+	if strings.TrimSpace(userID) == "" {
+		return invalid("userID must be a non empty string.")
+	}
+	return c.json(ctx, http.MethodDelete, "/projects/"+projectID+"/members/"+userID, nil, nil, nil)
 }
 
 // ListKeys returns account key records. Plain keys are never returned.
