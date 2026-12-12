@@ -180,6 +180,13 @@ export interface CloudPack {
   sizeBytes: number;
   createdAt?: string;
 }
+export interface CloudObject {
+  id: string;
+  projectId: string;
+  sizeBytes: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
 export interface RizzbaseCloudOptions {
   /** API key for the cloud account. Takes precedence over RIZZBASE_CLOUD_API_KEY. */
   apiKey?: string;

@@ -22,6 +22,7 @@ class _FakeCloud:
         self.projects = {}
         self.files = {}
         self.packs = {}
+        self.objects = {}
         self.counter = 0
 
     def next_id(self, prefix):
@@ -125,6 +126,23 @@ def _make_handler(cloud):
                             headers={"X-Pack-Version": str(record["version"]), "X-Base-Version": str(record["baseVersion"])},
                         )
                 return self._error(404, "NOT_FOUND", "That pack does not exist.")
+            if len(parts) in (3, 4) and parts[0] == "projects" and parts[2] == "objects":
+                user = self._auth()
+                if user is None:
+                    return
+                project = self._project(user, parts[1])
+                if project is None:
+                    return self._error(404, "NOT_FOUND", "That project does not exist.")
+                stored = cloud.objects.get(project["id"], {})
+                if len(parts) == 3:
+                    listed = [
+                        {"id": oid, "projectId": project["id"], "sizeBytes": len(data), "createdAt": "2026-12-12", "updatedAt": "2026-12-12"}
+                        for oid, data in sorted(stored.items())
+                    ]
+                    return self._send(200, {"projectId": project["id"], "objects": listed})
+                if parts[3] not in stored:
+                    return self._error(404, "NOT_FOUND", "That storage object does not exist.")
+                return self._send(200, stored[parts[3]])
             if len(parts) == 3 and parts[0] == "projects" and parts[2] == "file":
                 user = self._auth()
                 if user is None:
@@ -185,6 +203,17 @@ def _make_handler(cloud):
             user = self._auth()
             if user is None:
                 return
+            if len(parts) == 4 and parts[0] == "projects" and parts[2] == "objects":
+                project = self._project(user, parts[1])
+                if project is None:
+                    return self._error(404, "NOT_FOUND", "That project does not exist.")
+                length = int(self.headers.get("content-length") or 0)
+                data = self.rfile.read(length)
+                stored = cloud.objects.setdefault(project["id"], {})
+                existed = parts[3] in stored
+                stored[parts[3]] = data
+                record = {"id": parts[3], "projectId": project["id"], "sizeBytes": len(data), "createdAt": "2026-12-12", "updatedAt": "2026-12-12"}
+                return self._send(200 if existed else 201, {"object": record})
             if len(parts) == 3 and parts[0] == "projects" and parts[2] == "file":
                 project = self._project(user, parts[1])
                 if project is None:
@@ -205,6 +234,12 @@ def _make_handler(cloud):
             user = self._auth()
             if user is None:
                 return
+            if len(parts) == 4 and parts[0] == "projects" and parts[2] == "objects":
+                project = self._project(user, parts[1])
+                if project is None or parts[3] not in cloud.objects.get(project["id"], {}):
+                    return self._error(404, "NOT_FOUND", "That storage object does not exist.")
+                del cloud.objects[project["id"]][parts[3]]
+                return self._send(200, {"object": {"id": parts[3], "deleted": True}})
             if len(parts) == 2 and parts[0] == "keys":
                 record = cloud.keys.get(parts[1])
                 if record is None or record["user"] != user:
@@ -366,6 +401,25 @@ class CloudClientTests(unittest.TestCase):
             lambda: self.client.push_pack(project.id, b"x", expected_version=3, device_id="bad device"),
             lambda: self.client.list_packs(project.id, since_version=-1),
             lambda: self.client.pull_pack(project.id, ""),
+        ):
+            with self.assertRaises(RizzbaseError) as caught:
+                bad_call()
+            self.assertEqual(caught.exception.code, ErrorCode.INVALID_ARGUMENT)
+
+    def test_object_put_list_get_delete(self):
+        project = self.client.create_project("Files")
+        stored = self.client.put_object(project.id, "photo-01.enc", b"sealed-photo")
+        self.assertEqual((stored.id, stored.size_bytes), ("photo-01.enc", 12))
+        self.assertEqual([item.id for item in self.client.list_objects(project.id)], ["photo-01.enc"])
+        self.assertEqual(self.client.get_object(project.id, "photo-01.enc"), b"sealed-photo")
+        replaced = self.client.put_object(project.id, "photo-01.enc", b"sealed2")
+        self.assertEqual(replaced.size_bytes, 7)
+        self.assertTrue(self.client.delete_object(project.id, "photo-01.enc"))
+        self.assertEqual(self.client.list_objects(project.id), [])
+        for bad_call in (
+            lambda: self.client.put_object(project.id, "../plain.jpg", b"x"),
+            lambda: self.client.put_object(project.id, "ok.enc", b""),
+            lambda: self.client.get_object(project.id, ""),
         ):
             with self.assertRaises(RizzbaseError) as caught:
                 bad_call()
