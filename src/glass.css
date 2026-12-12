@@ -799,3 +799,31 @@
 .admin-search select{min-height:52px;padding:0 16px;border-radius:16px;background:var(--fill);border:1px solid var(--line);color:var(--text);font-size:15px;font-weight:600}
 .cloud-key-box{display:grid;gap:10px;margin-top:16px}
 .cloud-key-box code{overflow-wrap:anywhere}
+
+/* Workable micro transitions: reveal, pop, toast, hover, shimmer */
+@keyframes textReveal{from{opacity:0;transform:translateY(14px);filter:blur(6px)}to{opacity:1;transform:none;filter:none}}
+@keyframes numberPop{0%{opacity:0;transform:translateY(8px) scale(.92)}60%{transform:translateY(-2px) scale(1.04)}100%{opacity:1;transform:none}}
+@keyframes toastIn{from{opacity:0;transform:translateY(10px) scale(.98)}to{opacity:1;transform:none}}
+@keyframes checkPop{0%{opacity:0;transform:scale(.4) rotate(-12deg)}60%{transform:scale(1.18) rotate(4deg)}100%{opacity:1;transform:scale(1)}}
+@keyframes shimmerText{from{background-position:180% 0}to{background-position:-20% 0}}
+.hero-copy h1,.glass-site h1{animation:textReveal .7s cubic-bezier(.22,1,.36,1) both}
+.hero-copy p{animation:textReveal .7s .12s cubic-bezier(.22,1,.36,1) both}
+.admin-stat b,.cloud-meter b{display:inline-block;animation:numberPop .55s cubic-bezier(.22,1,.36,1) both}
+.cloud-notice,.cloud-warning{animation:toastIn .35s cubic-bezier(.22,1,.36,1) both}
+.offline-banner{animation:toastIn .4s cubic-bezier(.22,1,.36,1) both}
+.success-check{display:inline-grid;place-items:center;width:26px;height:26px;margin-right:8px;border-radius:50%;background:linear-gradient(140deg,var(--teal-bright,#00C9B7),var(--teal-deep,#00796F));color:#fff;font-weight:900;vertical-align:-7px;animation:checkPop .5s cubic-bezier(.22,1,.36,1) both}
+.studio-success{animation:toastIn .35s ease both}
+.feature-card,.proof .stat,.sdk,.limit,.plan,.sec-item,.bento .cell,.cloud-panel{transition:transform .22s ease,box-shadow .22s ease}
+.feature-card:hover,.proof .stat:hover,.sdk:hover,.limit:hover,.plan:hover,.sec-item:hover,.bento .cell:hover{transform:translateY(-3px)}
+.btn{transition:transform .15s ease,box-shadow .2s ease,background .2s ease,color .2s ease}
+.btn:hover{transform:translateY(-1px)}
+.btn:active{transform:scale(.98)}
+.btn svg{transition:transform .2s ease}
+.btn:hover svg{transform:translate(2px,-2px)}
+.hero-title span{background:linear-gradient(100deg,var(--teal-deep,#00796F) 20%,var(--teal-bright,#00C9B7) 50%,var(--teal-deep,#00796F) 80%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shimmerText 4.5s ease-in-out infinite}
+.route-skeleton-card{animation:toastIn .3s ease both}
+@media (prefers-reduced-motion:reduce){
+  .hero-copy h1,.glass-site h1,.hero-copy p,.admin-stat b,.cloud-meter b,.cloud-notice,.cloud-warning,.offline-banner,.success-check,.studio-success,.hero-title span,.route-skeleton-card{animation:none}
+  .feature-card,.proof .stat,.sdk,.limit,.plan,.sec-item,.bento .cell,.cloud-panel,.btn,.btn svg{transition:none}
+  .feature-card:hover,.proof .stat:hover,.sdk:hover,.limit:hover,.plan:hover,.sec-item:hover,.bento .cell:hover,.btn:hover,.btn:active{transform:none}
+}
