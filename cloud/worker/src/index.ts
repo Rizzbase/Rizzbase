@@ -40,6 +40,7 @@ export interface Env {
 interface AuthContext {
   userId: string;
   keyId: string;
+  sessionId?: string;
 }
 
 type Handler = (
@@ -229,6 +230,19 @@ async function authenticate(
   }
 
   const keyHash = await hashApiKey(rawKey);
+  // Dashboard session tokens carry their own prefix and live in the
+  // sessions table, never in api_keys, so logins cannot pile up keys.
+  if (rawKey.startsWith("rzb_sess_")) {
+    const session = await env.DB.prepare(
+      "SELECT id, user_id FROM sessions WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > datetime('now')"
+    )
+      .bind(keyHash)
+      .first<{ id: string; user_id: string }>();
+    if (!session) {
+      return jsonError(401, "INVALID_API_KEY", "That session is not active.");
+    }
+    return { userId: session.user_id, keyId: session.id, sessionId: session.id };
+  }
   const row = await env.DB.prepare(
     "SELECT id, user_id FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL"
   )
@@ -1509,17 +1523,52 @@ async function login(
     return invalid();
   }
 
-  // One live dashboard credential per account: earlier keys named Dashboard
-  // stop working the moment a new log in succeeds. Keys with other names
-  // (SDK keys, the Default key from sign up) are untouched.
+  // One live dashboard session per account. Login rotates the session
+  // token and creates no API key, so the keys list only ever holds keys
+  // the user created on purpose. The plain token cannot be reissued
+  // from its hash, so rotation is the honest form of reuse here.
   await env.DB.prepare(
-    "UPDATE api_keys SET revoked_at = datetime('now') WHERE user_id = ? AND name = 'Dashboard' AND revoked_at IS NULL"
+    "UPDATE sessions SET revoked_at = datetime('now') WHERE user_id = ? AND revoked_at IS NULL"
   )
     .bind(row.id)
     .run();
+  const rawBytes = new Uint8Array(32);
+  crypto.getRandomValues(rawBytes);
+  const plainToken = "rzb_sess_" + bytesToHex(rawBytes);
+  const sessionId = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  await env.DB.prepare(
+    "INSERT INTO sessions (id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)"
+  )
+    .bind(sessionId, row.id, await hashApiKey(plainToken), expiresAt)
+    .run();
+  // Same response shape the dashboard already reads. apiKey carries the
+  // session token; it works in the X-Api-Key header like any credential
+  // and never appears in the keys list.
+  const key = {
+    id: sessionId,
+    name: "Dashboard session",
+    apiKey: plainToken,
+    createdAt: new Date().toISOString(),
+    expiresAt,
+  };
+  return json({ user: userJson(row), key, session: key });
+}
 
-  const key = await issueApiKey(env, row.id, "Dashboard");
-  return json({ user: userJson(row), key });
+async function logout(
+  _request: Request,
+  env: Env,
+  _params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  if (auth?.sessionId) {
+    await env.DB.prepare(
+      "UPDATE sessions SET revoked_at = datetime('now') WHERE id = ? AND revoked_at IS NULL"
+    )
+      .bind(auth.sessionId)
+      .run();
+  }
+  return json({ ok: true });
 }
 
 const routes: Route[] = [
@@ -1545,6 +1594,7 @@ const routes: Route[] = [
   { method: "DELETE", segments: ["keys", ":id"], requiresAuth: true, handler: revokeApiKey },
   { method: "POST", segments: ["auth", "signup"], requiresAuth: false, handler: signup },
   { method: "POST", segments: ["auth", "login"], requiresAuth: false, handler: login },
+  { method: "POST", segments: ["auth", "logout"], requiresAuth: true, handler: logout },
   { method: "GET", segments: ["usage"], requiresAuth: true, handler: getUsage },
 ];
 

@@ -98,3 +98,16 @@ CREATE TABLE audit_events (
 );
 
 CREATE INDEX idx_audit_events_project_id ON audit_events (project_id, created_at);
+
+-- Dashboard sessions. Login rotates one session token instead of minting
+-- a new API key every time. Only the token hash is stored.
+CREATE TABLE sessions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users (id),
+  token_hash TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  expires_at TEXT NOT NULL,
+  revoked_at TEXT
+);
+
+CREATE INDEX idx_sessions_user_id ON sessions (user_id);
