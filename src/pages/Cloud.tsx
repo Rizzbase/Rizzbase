@@ -7,13 +7,15 @@ import {
   createProject,
   downloadFile,
   getStoredCloudEmail,
+  getMe,
   getStoredCloudKey,
   getUsage,
   listProjects,
   logout,
   pushFile,
+  resendVerification,
 } from "../cloud-api"
-import type { CloudProject, CloudUsage } from "../cloud-api"
+import type { CloudProject, CloudUsage, CloudUser } from "../cloud-api"
 
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -45,15 +47,19 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
   const [newName, setNewName] = useState("")
   const [creating, setCreating] = useState(false)
   const [busyId, setBusyId] = useState("")
+  const [me, setMe] = useState<CloudUser | null>(null)
+  const [resending, setResending] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const pushTargetRef = useRef<CloudProject | null>(null)
 
   const load = useCallback(async () => {
     try {
-      const [usageResult, projectResult] = await Promise.all([
+      const [usageResult, projectResult, meResult] = await Promise.all([
         getUsage(),
         listProjects(),
+        getMe().catch(() => null),
       ])
+      setMe(meResult)
       setUsage(usageResult)
       setProjects(projectResult)
       setLoadError("")
@@ -148,6 +154,27 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
     await logout()
   }
 
+  const handleResend = async () => {
+    setActionError("")
+    setNotice("")
+    setResending(true)
+    try {
+      const result = await resendVerification()
+      setNotice(
+        result.alreadyVerified
+          ? "Your email is already verified."
+          : result.emailSent
+            ? "Verification link sent. It works once and expires in 24 hours."
+            : "A fresh link was created, but email sending is not configured yet.",
+      )
+      if (result.alreadyVerified) setMe(await getMe().catch(() => me))
+    } catch (err) {
+      setActionError(errorText(err, "The verification email could not be sent."))
+    } finally {
+      setResending(false)
+    }
+  }
+
   if (!getStoredCloudKey()) return null
 
   const projectPct = usage
@@ -163,6 +190,15 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
         <Logo onClick={() => go("home")} onDark={theme === "dark"} />
         <div className="cloud-topbar-actions">
           <span className="cloud-email">{getStoredCloudEmail() ?? ""}</span>
+          <button
+            className="cloud-nav-btn"
+            type="button"
+            onClick={() => {
+              window.location.hash = "/cloud/members"
+            }}
+          >
+            MEMBERS
+          </button>
           <button
             className="cloud-nav-btn"
             type="button"
@@ -187,6 +223,20 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
           </h1>
           <p>Encrypted .rizz files, synced through the mini cloud. The server only ever stores ciphertext.</p>
         </div>
+
+        {me && me.emailVerified === false ? (
+          <p className="cloud-warning" role="status">
+            Verify {me.email} to secure this account.{" "}
+            <button
+              className="cloud-btn"
+              type="button"
+              disabled={resending}
+              onClick={() => void handleResend()}
+            >
+              {resending ? "SENDING…" : "RESEND LINK"}
+            </button>
+          </p>
+        ) : null}
 
         {usage ? (
           <section className="cloud-usage" aria-label="Free tier usage">
@@ -271,6 +321,7 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
                     <span>
                       {formatBytes(project.sizeBytes)} · version {project.version} · updated{" "}
                       {formatApiDate(project.updatedAt)}
+                      {project.role ? ` · ${project.role}` : ""}
                     </span>
                   </div>
                   <div className="cloud-project-actions">
@@ -283,9 +334,18 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
                       DOWNLOAD
                     </button>
                     <button
+                      className="cloud-btn"
+                      type="button"
+                      onClick={() => {
+                        window.location.hash = `/cloud/members?project=${encodeURIComponent(project.id)}`
+                      }}
+                    >
+                      MEMBERS
+                    </button>
+                    <button
                       className="cloud-btn accent"
                       type="button"
-                      disabled={busyId === project.id}
+                      disabled={busyId === project.id || project.role === "viewer"}
                       onClick={() => startPush(project)}
                     >
                       PUSH FILE

@@ -35,6 +35,13 @@ export interface Env {
   // the current deploy keep working. Set it with: wrangler secret put
   // TURNSTILE_SECRET
   TURNSTILE_SECRET?: string;
+  // Optional. When set, verification and password reset emails go out
+  // through Resend from AUTH_EMAIL_FROM. When unset, tokens are still
+  // created and hashed, but no email leaves, so Paul must set this
+  // secret before launch: wrangler secret put RESEND_API_KEY
+  RESEND_API_KEY?: string;
+  AUTH_EMAIL_FROM?: string;
+  APP_BASE_URL?: string;
 }
 
 interface AuthContext {
@@ -1350,23 +1357,108 @@ interface UserRow {
   email: string;
   password_hash: string;
   created_at: string;
+  email_verified_at?: string | null;
 }
 
 function userJson(row: {
   id: string;
   email: string;
   created_at: string;
+  email_verified_at?: string | null;
 }): Record<string, unknown> {
-  return { id: row.id, email: row.email, createdAt: row.created_at };
+  return {
+    id: row.id,
+    email: row.email,
+    createdAt: row.created_at,
+    emailVerified: Boolean(row.email_verified_at),
+    emailVerifiedAt: row.email_verified_at ?? null,
+  };
+}
+
+// --- Auth email tokens ----------------------------------------------------
+// Verification and reset links carry a random token. Only its SHA 256
+// hash rests in D1, each token works once, and issuing a fresh one
+// retires earlier unused tokens for the same purpose.
+const VERIFY_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+const RESET_TOKEN_TTL_MS = 60 * 60 * 1000;
+
+async function issueAuthToken(
+  env: Env,
+  userId: string,
+  purpose: "verify" | "reset"
+): Promise<string> {
+  await env.DB.prepare(
+    "UPDATE auth_tokens SET used_at = datetime('now') WHERE user_id = ? AND purpose = ? AND used_at IS NULL"
+  ).bind(userId, purpose).run();
+  const raw = new Uint8Array(32);
+  crypto.getRandomValues(raw);
+  const plain = (purpose === "verify" ? "rzb_verify_" : "rzb_reset_") + bytesToHex(raw);
+  const ttl = purpose === "verify" ? VERIFY_TOKEN_TTL_MS : RESET_TOKEN_TTL_MS;
+  await env.DB.prepare(
+    "INSERT INTO auth_tokens (id, user_id, purpose, token_hash, expires_at) VALUES (?, ?, ?, ?, ?)"
+  ).bind(crypto.randomUUID(), userId, purpose, await hashApiKey(plain),
+    new Date(Date.now() + ttl).toISOString()).run();
+  return plain;
+}
+
+async function sendAuthEmail(
+  env: Env,
+  email: string,
+  purpose: "verify" | "reset",
+  plainToken: string
+): Promise<boolean> {
+  if (!env.RESEND_API_KEY) return false;
+  const base = (env.APP_BASE_URL || "https://rizzbase.tech").replace(/\/+$/, "");
+  const path = purpose === "verify" ? "verify" : "reset-password";
+  const link = `${base}/#/${path}?token=${encodeURIComponent(plainToken)}`;
+  const subject = purpose === "verify"
+    ? "Verify your Rizzbase Cloud email"
+    : "Reset your Rizzbase Cloud password";
+  const lead = purpose === "verify"
+    ? "Confirm this email address for your Rizzbase Cloud account. The link works once and expires in 24 hours."
+    : "Choose a new password for your Rizzbase Cloud account. The link works once and expires in 1 hour. If you did not ask for this, ignore this email.";
+  try {
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${env.RESEND_API_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: env.AUTH_EMAIL_FROM || "Rizzbase <hello@rizzbase.tech>",
+        to: [email],
+        subject,
+        text: `${lead}\n\n${link}\n\nRizzbase Cloud. Your database. Your device. Your keys.`,
+      }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function consumeAuthToken(
+  env: Env,
+  plain: unknown,
+  purpose: "verify" | "reset"
+): Promise<string | null> {
+  if (typeof plain !== "string" || plain.length < 20 || plain.length > 200) return null;
+  const row = await env.DB.prepare(
+    "SELECT id, user_id FROM auth_tokens WHERE token_hash = ? AND purpose = ? AND used_at IS NULL AND expires_at > datetime('now')"
+  ).bind(await hashApiKey(plain), purpose).first<{ id: string; user_id: string }>();
+  if (!row) return null;
+  await env.DB.prepare(
+    "UPDATE auth_tokens SET used_at = datetime('now') WHERE id = ? AND used_at IS NULL"
+  ).bind(row.id).run();
+  return row.user_id;
 }
 
 function cleanEmail(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const email = value.trim().toLowerCase();
   if (email.length === 0 || email.length > 254) return null;
-  // Plausible shape only: one @, no spaces, a dot in the domain part. Proof
-  // of ownership arrives with email verification, which is out of version
-  // one by decision.
+  // Plausible shape only: one @, no spaces, a dot in the domain part.
+  // Ownership proof is the verification link mailed after sign up.
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
   return email;
 }
@@ -1475,13 +1567,15 @@ async function signup(
   }
 
   const row = await env.DB.prepare(
-    "SELECT id, email, created_at FROM users WHERE id = ?"
+    "SELECT id, email, created_at, email_verified_at FROM users WHERE id = ?"
   )
     .bind(id)
-    .first<{ id: string; email: string; created_at: string }>();
+    .first<UserRow>();
 
   const key = await issueApiKey(env, id, "Default");
-  return json({ user: userJson(row!), key }, 201);
+  const verifyToken = await issueAuthToken(env, id, "verify");
+  const verificationEmailSent = await sendAuthEmail(env, email, "verify", verifyToken);
+  return json({ user: userJson(row!), key, verificationEmailSent }, 201);
 }
 
 async function login(
@@ -1507,7 +1601,7 @@ async function login(
   }
 
   const row = await env.DB.prepare(
-    "SELECT id, email, password_hash, created_at FROM users WHERE email = ?"
+    "SELECT id, email, password_hash, created_at, email_verified_at FROM users WHERE email = ?"
   )
     .bind(email)
     .first<UserRow>();
@@ -1571,6 +1665,91 @@ async function logout(
   return json({ ok: true });
 }
 
+async function me(
+  _request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  const row = await env.DB.prepare(
+    "SELECT id, email, created_at, email_verified_at FROM users WHERE id = ?"
+  ).bind(auth!.userId).first<UserRow>();
+  if (!row) return jsonError(404, "NOT_FOUND", "That account no longer exists.");
+  return json({ user: userJson(row) });
+}
+
+async function verifyEmail(
+  request: Request, env: Env, _params: Record<string, string>, _auth: AuthContext | null
+): Promise<Response> {
+  const body = await readJsonBody(request);
+  const userId = await consumeAuthToken(env, body?.token, "verify");
+  if (!userId) {
+    return jsonError(400, "INVALID_TOKEN", "That verification link is invalid, used, or expired. Ask for a fresh one from the dashboard.");
+  }
+  await env.DB.prepare(
+    "UPDATE users SET email_verified_at = datetime('now') WHERE id = ? AND email_verified_at IS NULL"
+  ).bind(userId).run();
+  const row = await env.DB.prepare(
+    "SELECT id, email, created_at, email_verified_at FROM users WHERE id = ?"
+  ).bind(userId).first<UserRow>();
+  return json({ ok: true, user: row ? userJson(row) : null });
+}
+
+async function resendVerification(
+  _request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  const row = await env.DB.prepare(
+    "SELECT id, email, created_at, email_verified_at FROM users WHERE id = ?"
+  ).bind(auth!.userId).first<UserRow>();
+  if (!row) return jsonError(404, "NOT_FOUND", "That account no longer exists.");
+  if (row.email_verified_at) return json({ ok: true, alreadyVerified: true, emailSent: false });
+  const token = await issueAuthToken(env, row.id, "verify");
+  const emailSent = await sendAuthEmail(env, row.email, "verify", token);
+  return json({ ok: true, alreadyVerified: false, emailSent });
+}
+
+async function forgotPassword(
+  request: Request, env: Env, _params: Record<string, string>, _auth: AuthContext | null
+): Promise<Response> {
+  const body = await readJsonBody(request);
+  const email = body ? cleanEmail(body.email) : null;
+  // One answer either way, so this route never reveals which emails
+  // hold accounts. A token and email happen only for a real account.
+  if (email) {
+    const row = await env.DB.prepare(
+      "SELECT id, email, created_at, email_verified_at FROM users WHERE email = ?"
+    ).bind(email).first<UserRow>();
+    if (row) {
+      const token = await issueAuthToken(env, row.id, "reset");
+      await sendAuthEmail(env, row.email, "reset", token);
+    }
+  }
+  return json({ ok: true, message: "If that email holds an account, a reset link is on its way." });
+}
+
+async function resetPassword(
+  request: Request, env: Env, _params: Record<string, string>, _auth: AuthContext | null
+): Promise<Response> {
+  const body = await readJsonBody(request);
+  const password = body ? cleanPassword(body.password) : null;
+  if (!password) {
+    return jsonError(400, "VALIDATION_FAILED", "Send a new password of 10 to 128 characters.");
+  }
+  const userId = await consumeAuthToken(env, body?.token, "reset");
+  if (!userId) {
+    return jsonError(400, "INVALID_TOKEN", "That reset link is invalid, used, or expired. Ask for a fresh one.");
+  }
+  await env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ?")
+    .bind(await hashPassword(password), userId).run();
+  // A reset retires every dashboard session. API keys stay, since they
+  // are separate credentials the user created on purpose and can revoke
+  // from the keys page.
+  await env.DB.prepare(
+    "UPDATE sessions SET revoked_at = datetime('now') WHERE user_id = ? AND revoked_at IS NULL"
+  ).bind(userId).run();
+  await env.DB.prepare(
+    "UPDATE auth_tokens SET used_at = datetime('now') WHERE user_id = ? AND used_at IS NULL"
+  ).bind(userId).run();
+  return json({ ok: true });
+}
+
 const routes: Route[] = [
   { method: "GET", segments: ["health"], requiresAuth: false, handler: health },
   { method: "POST", segments: ["projects"], requiresAuth: true, handler: createProject },
@@ -1595,6 +1774,11 @@ const routes: Route[] = [
   { method: "POST", segments: ["auth", "signup"], requiresAuth: false, handler: signup },
   { method: "POST", segments: ["auth", "login"], requiresAuth: false, handler: login },
   { method: "POST", segments: ["auth", "logout"], requiresAuth: true, handler: logout },
+  { method: "GET", segments: ["auth", "me"], requiresAuth: true, handler: me },
+  { method: "POST", segments: ["auth", "verify"], requiresAuth: false, handler: verifyEmail },
+  { method: "POST", segments: ["auth", "resend-verification"], requiresAuth: true, handler: resendVerification },
+  { method: "POST", segments: ["auth", "forgot-password"], requiresAuth: false, handler: forgotPassword },
+  { method: "POST", segments: ["auth", "reset-password"], requiresAuth: false, handler: resetPassword },
   { method: "GET", segments: ["usage"], requiresAuth: true, handler: getUsage },
 ];
 

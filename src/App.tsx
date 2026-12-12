@@ -7,6 +7,9 @@ import Login from "./pages/Login"
 import Signup from "./pages/Signup"
 import Cloud from "./pages/Cloud"
 import CloudKeys from "./pages/CloudKeys"
+import CloudMembers from "./pages/CloudMembers"
+import Verify from "./pages/Verify"
+import ResetPassword from "./pages/ResetPassword"
 import GlassSite from "./pages/GlassSite"
 import Studio from "./Studio"
 
@@ -24,6 +27,8 @@ export default function App() {
       "events",
       "login",
       "signup",
+      "verify",
+      "reset-password",
       "cloud",
       "pricing",
       "docs",
@@ -40,7 +45,9 @@ export default function App() {
   }
   const getCloudView = (): string => {
     const parts = window.location.hash.replace("#/", "").split("/")
-    return parts[0] === "cloud" && parts[1] === "keys" ? "keys" : "main"
+    return parts[0] === "cloud" && (parts[1] === "keys" || parts[1] === "members")
+      ? parts[1]
+      : "main"
   }
   const [page, setPage] = useState<Page>(getPage)
   const [online, setOnline] = useState<boolean>(() => navigator.onLine)
@@ -137,10 +144,16 @@ export default function App() {
     content = <Login theme={theme} toggle={toggle} go={go} />
   else if (page === "signup")
     content = <Signup theme={theme} toggle={toggle} go={go} />
+  else if (page === "verify")
+    content = <Verify theme={theme} toggle={toggle} go={go} />
+  else if (page === "reset-password")
+    content = <ResetPassword theme={theme} toggle={toggle} go={go} />
   else if (page === "cloud")
     content =
       cloudView === "keys" ? (
         <CloudKeys theme={theme} toggle={toggle} go={go} />
+      ) : cloudView === "members" ? (
+        <CloudMembers theme={theme} toggle={toggle} go={go} />
       ) : (
         <Cloud theme={theme} toggle={toggle} go={go} />
       )
