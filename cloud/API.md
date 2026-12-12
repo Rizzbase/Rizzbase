@@ -66,6 +66,16 @@ Deploy note for objects: apply `cloud/migrations/0003_storage_objects.sql` to D1
 
 Deploy note for packs: apply `cloud/migrations/0002_change_packs.sql` to D1 before deploying these routes. The room binding in `wrangler.toml` ships with the same deploy.
 
+30. `POST /early-access`. Public. Body carries `name`, `email`, `useCase` and `reason`, plus optional `company` and `github`. One application per email; a repeat answers `alreadyApplied` with the standing status.
+31. `GET /admin/early-access`. Admin only. Every early access application, newest first.
+32. `POST /admin/early-access/:id`. Admin only. Body carries `status` of `approved` or `rejected`. Approval mails a sign up link through Resend when the secret is set, and either decision writes an audit event.
+33. `GET /admin/overview`. Admin only. Portal totals: users, verified users, projects, members, active keys and sessions, application counts, and usage on the quota basis (project files plus storage objects) with object and pack counts.
+34. `GET /admin/users`. Admin only. Every account with verified state, project count, storage bytes, active key count and last key use. Never password or key hashes.
+35. `GET /admin/projects`. Admin only. Every project with owner email, file size, version, member, object and pack counts. Never file bytes.
+36. `GET /admin/audit`. Admin only. Latest 200 audit events across every project and the early access review, with actor and target emails.
+
+Admin means the caller email is on `ADMIN_EMAILS` on the Worker, defaulting to `paul@rizzbase.tech` and `pauladamu600@gmail.com`. A signed in non admin gets 403 `FORBIDDEN` on every admin route. The portal page lives at `/admin`, unlisted with no public link.
+
 ## Errors
 
 Every error answers with the same shape:

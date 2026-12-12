@@ -74,7 +74,7 @@ test("verify once, forgot stays generic, reset revokes sessions", async () => {
     assert.equal(signupBody.user.emailVerified, false);
     assert.equal(signupBody.verificationEmailSent, true);
     assert.equal(mails.length, 1);
-    assert.match(mails[0].text, /#\/verify\?token=rzb_verify_/);
+    assert.match(mails[0].text, /\/verify\?token=rzb_verify_/);
     const verifyToken = mails[0].text.match(/token=([^\s]+)/)[1];
     assert.ok(!tokens[0].token_hash.includes(verifyToken), "plain token stored");
 
@@ -99,7 +99,7 @@ test("verify once, forgot stays generic, reset revokes sessions", async () => {
     assert.deepEqual(await unknown.json(), await known.json());
     assert.equal(mails.length, 2, "mail sent for unknown account");
     const resetToken = mails[1].text.match(/token=([^\s]+)/)[1];
-    assert.match(mails[1].text, /#\/reset-password\?token=rzb_reset_/);
+    assert.match(mails[1].text, /\/reset-password\?token=rzb_reset_/);
 
     const short = await call(env, "POST", "/auth/reset-password", { token: resetToken, password: "short" });
     assert.equal(short.status, 400);

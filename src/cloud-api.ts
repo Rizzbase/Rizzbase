@@ -408,3 +408,78 @@ export async function reviewApplication(
   )
   return body.application
 }
+
+export interface AdminOverview {
+  users: number
+  verifiedUsers: number
+  projects: number
+  members: number
+  activeKeys: number
+  activeSessions: number
+  auditEvents: number
+  applications: { pending: number; approved: number; rejected: number }
+  usage: {
+    storageBytes: number
+    projectBytes: number
+    objectBytes: number
+    objects: number
+    packs: number
+    packBytes: number
+  }
+}
+
+export interface AdminUser {
+  id: string
+  email: string
+  emailVerified: boolean
+  createdAt: string
+  projectCount: number
+  storageBytes: number
+  activeKeys: number
+  lastKeyUsedAt: string | null
+}
+
+export interface AdminProject {
+  id: string
+  name: string
+  ownerEmail: string
+  sizeBytes: number
+  version: number
+  memberCount: number
+  objectCount: number
+  objectBytes: number
+  packCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AdminAuditEvent {
+  id: string
+  action: string
+  detail: string | null
+  actorEmail: string | null
+  targetEmail: string | null
+  projectId: string | null
+  projectName: string | null
+  createdAt: string
+}
+
+export async function getAdminOverview(): Promise<AdminOverview> {
+  const body = await request<{ overview: AdminOverview }>("/admin/overview")
+  return body.overview
+}
+
+export async function listAdminUsers(): Promise<AdminUser[]> {
+  const body = await request<{ users: AdminUser[] }>("/admin/users")
+  return body.users
+}
+
+export async function listAdminProjects(): Promise<AdminProject[]> {
+  const body = await request<{ projects: AdminProject[] }>("/admin/projects")
+  return body.projects
+}
+
+export async function listAdminAudit(): Promise<AdminAuditEvent[]> {
+  const body = await request<{ events: AdminAuditEvent[] }>("/admin/audit")
+  return body.events
+}

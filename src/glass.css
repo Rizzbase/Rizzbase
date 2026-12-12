@@ -783,3 +783,16 @@
 [data-theme="dark"] .offline-banner{background:rgba(31,41,36,.86);color:#F5F0E1;border-color:rgba(255,255,255,.18);box-shadow:0 18px 44px rgba(0,0,0,.28)}
 [data-theme="dark"] .offline-banner a{color:#2FD8C4}
 @media(max-width:640px){.route-skeleton{padding-top:104px}.route-skeleton-card{padding:26px 22px}.offline-banner{border-radius:22px}}
+
+/* Admin portal (/admin), unlisted. Same glass language as cloud. */
+.admin-wrap{max-width:1120px}
+.admin-tabs{display:flex;flex-wrap:wrap;gap:10px}
+.admin-search{display:grid;gap:8px}
+.admin-stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:16px}
+.admin-stat{display:grid;gap:8px}
+.admin-stat span{color:var(--text-faint);font-size:12px;font-weight:800;letter-spacing:.1em;text-transform:uppercase}
+.admin-stat b{font-size:28px;line-height:1}
+.admin-row .cloud-project-main{display:grid;gap:5px}
+.admin-row .cloud-project-main span{display:block}
+.cloud-project-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+@media (max-width:640px){.admin-stats{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}}

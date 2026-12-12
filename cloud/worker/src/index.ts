@@ -1848,6 +1848,7 @@ async function reviewApplication(
   await env.DB.prepare(
     "UPDATE early_access_applications SET status = ?, reviewed_at = datetime('now'), reviewed_by = ? WHERE id = ?"
   ).bind(status, auth!.userId, params.id).run();
+  await audit(env, null, auth!.userId, `early_access.${status}`, null, row.email);
   if (status === "approved" && env.RESEND_API_KEY) {
     const base = (env.APP_BASE_URL || "https://rizzbase.tech").replace(/\/+$/, "");
     try {
@@ -1867,6 +1868,192 @@ async function reviewApplication(
     "SELECT * FROM early_access_applications WHERE id = ?"
   ).bind(params.id).first<ApplicationRow>();
   return json({ application: applicationJson(updated ?? row) });
+}
+
+
+// --- Admin portal ---------------------------------------------------------
+// Read only views across every account, plus the early access review
+// above. Admin means the caller email is on ADMIN_EMAILS. Nothing here
+// ever returns password hashes, key hashes, token hashes or file bytes:
+// counts, sizes and routing facts only, same as the rest of the API.
+
+async function adminGate(env: Env, auth: AuthContext | null): Promise<Response | null> {
+  if (await requireAdmin(env, auth)) return null;
+  return jsonError(403, "FORBIDDEN", "Only the Rizzbase admin can open the admin portal.");
+}
+
+interface AdminOverviewRow {
+  users: number; verified_users: number; projects: number;
+  project_bytes: number; objects: number; object_bytes: number;
+  packs: number; pack_bytes: number; members: number;
+  active_keys: number; active_sessions: number;
+  applications_pending: number; applications_approved: number;
+  applications_rejected: number; audit_events: number;
+}
+
+async function adminOverview(
+  _request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  const gate = await adminGate(env, auth);
+  if (gate) return gate;
+  const row = await env.DB.prepare(
+    `SELECT
+      (SELECT COUNT(*) FROM users) AS users,
+      (SELECT COUNT(*) FROM users WHERE email_verified_at IS NOT NULL) AS verified_users,
+      (SELECT COUNT(*) FROM projects) AS projects,
+      (SELECT COALESCE(SUM(size_bytes), 0) FROM projects) AS project_bytes,
+      (SELECT COUNT(*) FROM storage_objects) AS objects,
+      (SELECT COALESCE(SUM(size_bytes), 0) FROM storage_objects) AS object_bytes,
+      (SELECT COUNT(*) FROM change_packs) AS packs,
+      (SELECT COALESCE(SUM(size_bytes), 0) FROM change_packs) AS pack_bytes,
+      (SELECT COUNT(*) FROM project_members) AS members,
+      (SELECT COUNT(*) FROM api_keys WHERE revoked_at IS NULL) AS active_keys,
+      (SELECT COUNT(*) FROM sessions WHERE revoked_at IS NULL AND expires_at > datetime('now')) AS active_sessions,
+      (SELECT COUNT(*) FROM early_access_applications WHERE status = 'pending') AS applications_pending,
+      (SELECT COUNT(*) FROM early_access_applications WHERE status = 'approved') AS applications_approved,
+      (SELECT COUNT(*) FROM early_access_applications WHERE status = 'rejected') AS applications_rejected,
+      (SELECT COUNT(*) FROM audit_events) AS audit_events`
+  ).first<AdminOverviewRow>();
+  const r = row ?? {
+    users: 0, verified_users: 0, projects: 0, project_bytes: 0, objects: 0,
+    object_bytes: 0, packs: 0, pack_bytes: 0, members: 0, active_keys: 0,
+    active_sessions: 0, applications_pending: 0, applications_approved: 0,
+    applications_rejected: 0, audit_events: 0,
+  };
+  return json({
+    overview: {
+      users: r.users,
+      verifiedUsers: r.verified_users,
+      projects: r.projects,
+      members: r.members,
+      activeKeys: r.active_keys,
+      activeSessions: r.active_sessions,
+      auditEvents: r.audit_events,
+      applications: {
+        pending: r.applications_pending,
+        approved: r.applications_approved,
+        rejected: r.applications_rejected,
+      },
+      usage: {
+        // Quota basis, same as GET /usage: project files plus objects.
+        storageBytes: r.project_bytes + r.object_bytes,
+        projectBytes: r.project_bytes,
+        objectBytes: r.object_bytes,
+        objects: r.objects,
+        packs: r.packs,
+        packBytes: r.pack_bytes,
+      },
+    },
+  });
+}
+
+interface AdminUserRow {
+  id: string; email: string; email_verified_at: string | null;
+  created_at: string; project_count: number; storage_bytes: number;
+  active_keys: number; last_key_used_at: string | null;
+}
+
+async function adminUsers(
+  _request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  const gate = await adminGate(env, auth);
+  if (gate) return gate;
+  const rows = await env.DB.prepare(
+    `SELECT u.id, u.email, u.email_verified_at, u.created_at,
+      (SELECT COUNT(*) FROM projects p WHERE p.user_id = u.id) AS project_count,
+      (SELECT COALESCE(SUM(size_bytes), 0) FROM projects p WHERE p.user_id = u.id)
+        + (SELECT COALESCE(SUM(size_bytes), 0) FROM storage_objects o WHERE o.user_id = u.id)
+        AS storage_bytes,
+      (SELECT COUNT(*) FROM api_keys k WHERE k.user_id = u.id AND k.revoked_at IS NULL) AS active_keys,
+      (SELECT MAX(last_used_at) FROM api_keys k WHERE k.user_id = u.id) AS last_key_used_at
+     FROM users u ORDER BY u.created_at DESC LIMIT 500`
+  ).all<AdminUserRow>();
+  return json({
+    users: (rows.results ?? []).map((u) => ({
+      id: u.id,
+      email: u.email,
+      emailVerified: u.email_verified_at !== null,
+      createdAt: u.created_at,
+      projectCount: u.project_count,
+      storageBytes: u.storage_bytes,
+      activeKeys: u.active_keys,
+      lastKeyUsedAt: u.last_key_used_at,
+    })),
+  });
+}
+
+interface AdminProjectRow {
+  id: string; name: string; owner_email: string; size_bytes: number;
+  version: number; created_at: string; updated_at: string;
+  member_count: number; object_count: number; object_bytes: number;
+  pack_count: number;
+}
+
+async function adminProjects(
+  _request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  const gate = await adminGate(env, auth);
+  if (gate) return gate;
+  const rows = await env.DB.prepare(
+    `SELECT p.id, p.name, u.email AS owner_email, p.size_bytes, p.version,
+      p.created_at, p.updated_at,
+      (SELECT COUNT(*) FROM project_members m WHERE m.project_id = p.id) AS member_count,
+      (SELECT COUNT(*) FROM storage_objects o WHERE o.project_id = p.id) AS object_count,
+      (SELECT COALESCE(SUM(size_bytes), 0) FROM storage_objects o WHERE o.project_id = p.id) AS object_bytes,
+      (SELECT COUNT(*) FROM change_packs c WHERE c.project_id = p.id) AS pack_count
+     FROM projects p JOIN users u ON u.id = p.user_id
+     ORDER BY p.updated_at DESC LIMIT 500`
+  ).all<AdminProjectRow>();
+  return json({
+    projects: (rows.results ?? []).map((p) => ({
+      id: p.id,
+      name: p.name,
+      ownerEmail: p.owner_email,
+      sizeBytes: p.size_bytes,
+      version: p.version,
+      memberCount: p.member_count,
+      objectCount: p.object_count,
+      objectBytes: p.object_bytes,
+      packCount: p.pack_count,
+      createdAt: p.created_at,
+      updatedAt: p.updated_at,
+    })),
+  });
+}
+
+interface AdminAuditRow {
+  id: string; action: string; detail: string | null; created_at: string;
+  actor_email: string | null; target_email: string | null;
+  project_id: string | null; project_name: string | null;
+}
+
+async function adminAudit(
+  _request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  const gate = await adminGate(env, auth);
+  if (gate) return gate;
+  const rows = await env.DB.prepare(
+    `SELECT a.id, a.action, a.detail, a.created_at, a.project_id,
+      actor.email AS actor_email, target.email AS target_email,
+      p.name AS project_name
+     FROM audit_events a
+     LEFT JOIN users actor ON actor.id = a.actor_user_id
+     LEFT JOIN users target ON target.id = a.target_user_id
+     LEFT JOIN projects p ON p.id = a.project_id
+     ORDER BY a.created_at DESC LIMIT 200`
+  ).all<AdminAuditRow>();
+  return json({
+    events: (rows.results ?? []).map((e) => ({
+      id: e.id,
+      action: e.action,
+      detail: e.detail,
+      actorEmail: e.actor_email,
+      targetEmail: e.target_email,
+      projectId: e.project_id,
+      projectName: e.project_name,
+      createdAt: e.created_at,
+    })),
+  });
 }
 
 const routes: Route[] = [
@@ -1902,6 +2089,10 @@ const routes: Route[] = [
   { method: "POST", segments: ["early-access"], requiresAuth: false, handler: applyEarlyAccess },
   { method: "GET", segments: ["admin", "early-access"], requiresAuth: true, handler: listApplications },
   { method: "POST", segments: ["admin", "early-access", ":id"], requiresAuth: true, handler: reviewApplication },
+  { method: "GET", segments: ["admin", "overview"], requiresAuth: true, handler: adminOverview },
+  { method: "GET", segments: ["admin", "users"], requiresAuth: true, handler: adminUsers },
+  { method: "GET", segments: ["admin", "projects"], requiresAuth: true, handler: adminProjects },
+  { method: "GET", segments: ["admin", "audit"], requiresAuth: true, handler: adminAudit },
 ];
 
 function matchSegments(
