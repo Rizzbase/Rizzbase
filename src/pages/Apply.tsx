@@ -41,7 +41,7 @@ export default function Apply({ theme, toggle, go }: PageProps) {
         <h1>APPLY FOR<br /><span>EARLY ACCESS.</span></h1>
         <p>Free early access for developers building with encrypted, local first data. Tell us what you are building and why. We review every application by hand.</p>
         {done ? (
-          <p role="status">Application received. We will email you when your access is approved.</p>
+          <p role="status"><span className="success-check" aria-hidden="true">✓</span>Application received. We will email you when your access is approved.</p>
         ) : (
           <form onSubmit={submit}>
             <label><span>NAME</span><input required maxLength={120} value={form.name} onChange={set("name")} placeholder="Your name" /></label>
