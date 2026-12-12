@@ -11,14 +11,25 @@ import CloudMembers from "./pages/CloudMembers"
 import Verify from "./pages/Verify"
 import ResetPassword from "./pages/ResetPassword"
 import GlassSite from "./pages/GlassSite"
+import Apply from "./pages/Apply"
+import Admin from "./pages/Admin"
 import Studio from "./Studio"
 
 export default function App() {
   if (import.meta.env.MODE === "studio") return <Studio />
 
+  const routePath = (): string => {
+    // Clean paths are canonical (/home, /login, /apply). Old hash links
+    // still work once: they are rewritten to the clean path on load.
+    if (window.location.hash.startsWith("#/")) {
+      const clean = window.location.hash.slice(1)
+      window.history.replaceState(null, "", clean)
+      return clean
+    }
+    return window.location.pathname
+  }
   const getPage = (): Page => {
-    const hash = window.location.hash.replace("#/", "")
-    const root = hash.split("/")[0] as Page
+    const root = routePath().replace(/^\//, "").split("/")[0] as Page
     return [
       "home",
       "dashboard",
@@ -34,17 +45,19 @@ export default function App() {
       "docs",
       "studio",
       "privacy",
+      "apply",
+      "admin",
     ].includes(root)
       ? root
       : "home"
   }
   const getDocSlug = (): string => {
-    const parts = window.location.hash.replace("#/", "").split("/")
+    const parts = routePath().replace(/^\//, "").split("/")
     const slug = parts[1] ?? ""
     return docEntries.some((d) => d.slug === slug) ? slug : "overview"
   }
   const getCloudView = (): string => {
-    const parts = window.location.hash.replace("#/", "").split("/")
+    const parts = routePath().replace(/^\//, "").split("/")
     return parts[0] === "cloud" && (parts[1] === "keys" || parts[1] === "members")
       ? parts[1]
       : "main"
@@ -53,7 +66,7 @@ export default function App() {
   const [online, setOnline] = useState<boolean>(() => navigator.onLine)
   const [routeLoading, setRouteLoading] = useState(false)
   const routeTimer = useRef<number | undefined>(undefined)
-  const lastHash = useRef(window.location.hash)
+  const lastHash = useRef(window.location.pathname)
   const [, setDocSlug] = useState<string>(getDocSlug)
   const [cloudView, setCloudView] = useState<string>(getCloudView)
   const [theme, setTheme] = useState<Theme>(() => {
@@ -68,8 +81,8 @@ export default function App() {
 
   useEffect(() => {
     const sync = () => {
-      if (window.location.hash !== lastHash.current) {
-        lastHash.current = window.location.hash
+      if (window.location.pathname !== lastHash.current) {
+        lastHash.current = window.location.pathname
         setRouteLoading(true)
         window.clearTimeout(routeTimer.current)
         routeTimer.current = window.setTimeout(
@@ -81,13 +94,13 @@ export default function App() {
       setDocSlug(getDocSlug())
       setCloudView(getCloudView())
     }
-    window.addEventListener("hashchange", sync)
+    window.addEventListener("popstate", sync)
     const goOnline = () => setOnline(true)
     const goOffline = () => setOnline(false)
     window.addEventListener("online", goOnline)
     window.addEventListener("offline", goOffline)
     return () => {
-      window.removeEventListener("hashchange", sync)
+      window.removeEventListener("popstate", sync)
       window.removeEventListener("online", goOnline)
       window.removeEventListener("offline", goOffline)
       window.clearTimeout(routeTimer.current)
@@ -119,7 +132,7 @@ export default function App() {
   }, [isPublic])
 
   const go = (next: Page) => {
-    window.location.hash = next === "docs" ? "/docs/overview" : `/${next}`
+    window.history.pushState(null, "", next === "docs" ? "/docs/overview" : `/${next}`)
     setPage(next)
     if (next === "docs") setDocSlug("overview")
     if (next === "cloud") setCloudView("main")
@@ -140,6 +153,10 @@ export default function App() {
     content = <Editor theme={theme} toggle={toggle} go={go} />
   else if (page === "events")
     content = <Events theme={theme} toggle={toggle} go={go} />
+  else if (page === "apply")
+    content = <Apply theme={theme} toggle={toggle} go={go} />
+  else if (page === "admin")
+    content = <Admin theme={theme} toggle={toggle} go={go} />
   else if (page === "login")
     content = <Login theme={theme} toggle={toggle} go={go} />
   else if (page === "signup")

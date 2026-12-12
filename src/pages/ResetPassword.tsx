@@ -9,7 +9,7 @@ import { CloudApiError, forgotPassword, resetPassword } from "../cloud-api"
 // The answer is the same whether or not the account exists.
 export default function ResetPassword({ theme, toggle, go }: PageProps) {
   const token = new URLSearchParams(
-    window.location.hash.split("?")[1] ?? "",
+    window.location.search.slice(1),
   ).get("token")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
@@ -68,7 +68,7 @@ export default function ResetPassword({ theme, toggle, go }: PageProps) {
             className="btn"
             type="button"
             onClick={() => {
-              window.location.hash = "/login"
+              window.location.assign("/login")
             }}
           >
             LOG IN <Icon name="arrow" />

@@ -42,6 +42,8 @@ export interface Env {
   RESEND_API_KEY?: string;
   AUTH_EMAIL_FROM?: string;
   APP_BASE_URL?: string;
+  // Comma separated admin emails for early access review.
+  ADMIN_EMAILS?: string;
 }
 
 interface AuthContext {
@@ -1410,7 +1412,7 @@ async function sendAuthEmail(
   if (!env.RESEND_API_KEY) return false;
   const base = (env.APP_BASE_URL || "https://rizzbase.tech").replace(/\/+$/, "");
   const path = purpose === "verify" ? "verify" : "reset-password";
-  const link = `${base}/#/${path}?token=${encodeURIComponent(plainToken)}`;
+  const link = `${base}/${path}?token=${encodeURIComponent(plainToken)}`;
   const subject = purpose === "verify"
     ? "Verify your Rizzbase Cloud email"
     : "Reset your Rizzbase Cloud password";
@@ -1750,6 +1752,123 @@ async function resetPassword(
   return json({ ok: true });
 }
 
+// --- Early access -------------------------------------------------------
+// Public application at rizzbase.tech/apply. Rows rest in D1 and are
+// reviewed by hand. Approval emails the applicant a sign up link when
+// Resend is configured. Login and cloud stay unlisted until launch.
+
+interface ApplicationRow {
+  id: string; name: string; email: string; company: string | null;
+  github: string | null; use_case: string; reason: string;
+  status: string; created_at: string; reviewed_at: string | null;
+}
+
+function applicationJson(row: ApplicationRow): Record<string, unknown> {
+  return {
+    id: row.id, name: row.name, email: row.email, company: row.company,
+    github: row.github, useCase: row.use_case, reason: row.reason,
+    status: row.status, createdAt: row.created_at, reviewedAt: row.reviewed_at,
+  };
+}
+
+async function applyEarlyAccess(
+  request: Request, env: Env, _params: Record<string, string>, _auth: AuthContext | null
+): Promise<Response> {
+  const body = await readJsonBody(request);
+  const name = body ? cleanName(body.name, 120) : null;
+  const email = body ? cleanEmail(body.email) : null;
+  const useCase = body ? cleanName(body.useCase, 2000) : null;
+  const reason = body ? cleanName(body.reason, 2000) : null;
+  const company = body && typeof body.company === "string" && body.company.trim()
+    ? cleanName(body.company, 160) : null;
+  const github = body && typeof body.github === "string" && body.github.trim()
+    ? cleanName(body.github, 160) : null;
+  if (!name || !email || !useCase || !reason) {
+    return jsonError(400, "VALIDATION_FAILED",
+      "Send your name, email, what you are building, and why you want early access.");
+  }
+  if (env.TURNSTILE_SECRET && body?.turnstileToken) {
+    const passed = await verifyTurnstile(env, body.turnstileToken, request);
+    if (!passed) return jsonError(400, "VALIDATION_FAILED", "The Turnstile check did not pass.");
+  }
+  const existing = await env.DB.prepare(
+    "SELECT id, status FROM early_access_applications WHERE email = ?"
+  ).bind(email).first<{ id: string; status: string }>();
+  if (existing) {
+    return json({ ok: true, status: existing.status, alreadyApplied: true });
+  }
+  try {
+    await env.DB.prepare(
+      "INSERT INTO early_access_applications (id, name, email, company, github, use_case, reason) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    ).bind(crypto.randomUUID(), name, email, company, github, useCase, reason).run();
+  } catch (error) {
+    if (isUniqueViolation(error)) return json({ ok: true, status: "pending", alreadyApplied: true });
+    throw error;
+  }
+  return json({ ok: true, status: "pending" }, 201);
+}
+
+async function requireAdmin(env: Env, auth: AuthContext | null): Promise<boolean> {
+  if (!auth) return false;
+  const row = await env.DB.prepare("SELECT email FROM users WHERE id = ?")
+    .bind(auth.userId).first<{ email: string }>();
+  if (!row) return false;
+  const admins = (env.ADMIN_EMAILS || "paul@rizzbase.tech,pauladamu600@gmail.com")
+    .split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
+  return admins.includes(row.email.toLowerCase());
+}
+
+async function listApplications(
+  _request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  if (!(await requireAdmin(env, auth))) {
+    return jsonError(403, "FORBIDDEN", "Only the Rizzbase admin can review applications.");
+  }
+  const rows = await env.DB.prepare(
+    "SELECT * FROM early_access_applications ORDER BY created_at DESC LIMIT 500"
+  ).all<ApplicationRow>();
+  return json({ applications: (rows.results ?? []).map(applicationJson) });
+}
+
+async function reviewApplication(
+  request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  if (!(await requireAdmin(env, auth))) {
+    return jsonError(403, "FORBIDDEN", "Only the Rizzbase admin can review applications.");
+  }
+  const body = await readJsonBody(request);
+  const status = body?.status;
+  if (status !== "approved" && status !== "rejected") {
+    return jsonError(400, "VALIDATION_FAILED", "Send status approved or rejected.");
+  }
+  const row = await env.DB.prepare(
+    "SELECT * FROM early_access_applications WHERE id = ?"
+  ).bind(params.id).first<ApplicationRow>();
+  if (!row) return jsonError(404, "NOT_FOUND", "That application no longer exists.");
+  await env.DB.prepare(
+    "UPDATE early_access_applications SET status = ?, reviewed_at = datetime('now'), reviewed_by = ? WHERE id = ?"
+  ).bind(status, auth!.userId, params.id).run();
+  if (status === "approved" && env.RESEND_API_KEY) {
+    const base = (env.APP_BASE_URL || "https://rizzbase.tech").replace(/\/+$/, "");
+    try {
+      await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          from: env.AUTH_EMAIL_FROM || "Rizzbase <hello@rizzbase.tech>",
+          to: [row.email],
+          subject: "Your Rizzbase Cloud early access is approved",
+          text: `Welcome in, ${row.name}. Your early access is approved.\n\nCreate your account here:\n${base}/signup\n\nRizzbase Cloud. Your database. Your device. Your keys.`,
+        }),
+      });
+    } catch { /* approval stands even if the email fails */ }
+  }
+  const updated = await env.DB.prepare(
+    "SELECT * FROM early_access_applications WHERE id = ?"
+  ).bind(params.id).first<ApplicationRow>();
+  return json({ application: applicationJson(updated ?? row) });
+}
+
 const routes: Route[] = [
   { method: "GET", segments: ["health"], requiresAuth: false, handler: health },
   { method: "POST", segments: ["projects"], requiresAuth: true, handler: createProject },
@@ -1780,6 +1899,9 @@ const routes: Route[] = [
   { method: "POST", segments: ["auth", "forgot-password"], requiresAuth: false, handler: forgotPassword },
   { method: "POST", segments: ["auth", "reset-password"], requiresAuth: false, handler: resetPassword },
   { method: "GET", segments: ["usage"], requiresAuth: true, handler: getUsage },
+  { method: "POST", segments: ["early-access"], requiresAuth: false, handler: applyEarlyAccess },
+  { method: "GET", segments: ["admin", "early-access"], requiresAuth: true, handler: listApplications },
+  { method: "POST", segments: ["admin", "early-access", ":id"], requiresAuth: true, handler: reviewApplication },
 ];
 
 function matchSegments(

@@ -14,7 +14,7 @@ export default function DocsPage({ theme, toggle, go, slug }: PageProps & { slug
         </div>
       </header>
       <main className="docs-full">
-        <DocsContent slug={slug} onSelect={(next) => { window.location.hash = `/docs/${next}`; }} />
+        <DocsContent slug={slug} onSelect={(next) => { window.location.assign(`/docs/${next}`); }} />
       </main>
       <Footer go={go} />
     </>

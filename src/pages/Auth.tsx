@@ -7,7 +7,7 @@ import type { PageProps } from "../types"
 // route; App no longer routes here.
 export default function Auth(_props: PageProps) {
   useEffect(() => {
-    window.location.hash = "/login"
+    window.location.assign("/login")
   }, [])
   return null
 }

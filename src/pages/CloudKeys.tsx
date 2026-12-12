@@ -18,7 +18,7 @@ function errorText(err: unknown, fallback: string): string {
   return err instanceof CloudApiError ? err.message : fallback
 }
 
-// Rizzbase Cloud API keys (/#/cloud/keys). Reached from inside the cloud
+// Rizzbase Cloud API keys (/cloud/keys). Reached from inside the cloud
 // dashboard only; nothing on the public site links here.
 export default function CloudKeys({ theme, toggle, go }: PageProps) {
   const [keys, setKeys] = useState<CloudKey[]>([])
@@ -45,7 +45,7 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
 
   useEffect(() => {
     if (!getStoredCloudKey()) {
-      window.location.hash = "/login"
+      window.location.assign("/login")
       return
     }
     void load()
@@ -109,7 +109,7 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
             className="cloud-nav-btn"
             type="button"
             onClick={() => {
-              window.location.hash = "/cloud"
+              window.location.assign("/cloud")
             }}
           >
             PROJECTS

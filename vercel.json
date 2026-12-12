@@ -1,0 +1,5 @@
+{
+  "rewrites": [
+    { "source": "/((?!assets/|brand/|.*\\..*).*)", "destination": "/index.html" }
+  ]
+}

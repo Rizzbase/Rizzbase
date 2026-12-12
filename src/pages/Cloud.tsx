@@ -34,7 +34,7 @@ function errorText(err: unknown, fallback: string): string {
   return err instanceof CloudApiError ? err.message : fallback
 }
 
-// Rizzbase Cloud dashboard (/#/cloud). Reached by direct link or right
+// Rizzbase Cloud dashboard (/cloud). Reached by direct link or right
 // after log in and sign up; nothing on the public site links here. A
 // browser with no stored key is sent to log in.
 export default function Cloud({ theme, toggle, go }: PageProps) {
@@ -72,7 +72,7 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
 
   useEffect(() => {
     if (!getStoredCloudKey()) {
-      window.location.hash = "/login"
+      window.location.assign("/login")
       return
     }
     void load()
@@ -194,7 +194,7 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
             className="cloud-nav-btn"
             type="button"
             onClick={() => {
-              window.location.hash = "/cloud/members"
+              window.location.assign("/cloud/members")
             }}
           >
             MEMBERS
@@ -203,7 +203,7 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
             className="cloud-nav-btn"
             type="button"
             onClick={() => {
-              window.location.hash = "/cloud/keys"
+              window.location.assign("/cloud/keys")
             }}
           >
             API KEYS
@@ -337,7 +337,7 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
                       className="cloud-btn"
                       type="button"
                       onClick={() => {
-                        window.location.hash = `/cloud/members?project=${encodeURIComponent(project.id)}`
+                        window.location.assign(`/cloud/members?project=${encodeURIComponent(project.id)}`)
                       }}
                     >
                       MEMBERS

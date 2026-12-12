@@ -1,4 +1,4 @@
-export type Page = "home" | "dashboard" | "lobby" | "editor" | "events" | "login" | "signup" | "verify" | "reset-password" | "cloud" | "pricing" | "docs" | "studio" | "privacy"
+export type Page = "home" | "dashboard" | "lobby" | "editor" | "events" | "login" | "signup" | "verify" | "reset-password" | "cloud" | "pricing" | "docs" | "studio" | "privacy" | "apply" | "admin"
 export type Theme = "light" | "dark"
 
 export type Go = (p: Page) => void

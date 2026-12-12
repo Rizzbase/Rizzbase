@@ -75,7 +75,7 @@ export default function Signup({ theme, toggle, go }: PageProps) {
         TURNSTILE_SITE_KEY ? turnstileToken : undefined,
       )
       storeCloudSession(result.user.email, result.key.apiKey)
-      window.location.hash = "/cloud"
+      window.location.assign("/cloud")
     } catch (err) {
       setError(
         err instanceof CloudApiError
