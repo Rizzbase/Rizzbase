@@ -140,7 +140,7 @@ export default function Signup({ theme, toggle, go }: PageProps) {
             {busy ? "CREATING ACCOUNT…" : "SIGN UP"} <Icon name="arrow" />
           </button>
         </form>
-        <small>Signing up creates your account and your first API key, named Default, in one step.</small>
+        <small>Signing up creates your account and your first API key, named Default, and mails a verification link that expires in 24 hours.</small>
       </section>
       <div className="auth-quote">
         “local files. encrypted. cloud in sync.”

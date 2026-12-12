@@ -48,6 +48,13 @@ Browser pages on `rizzbase.tech` call this API cross origin, so the Worker answe
 22. `DELETE /projects/:id/members/:userId`. Owner only. Removes a member at once. The owner cannot be removed.
 23. `GET /projects/:id/audit`. Owner only. Latest 100 audit events for the project.
 24. `POST /auth/logout`. Revokes the caller dashboard session at once. API key callers get a plain ok and keep working.
+25. `GET /auth/me`. The caller account, including `emailVerified`.
+26. `POST /auth/verify`. Public. Body carries the one time `token` from the verification email. Marks the email verified. Invalid, used, or expired tokens get 400 `INVALID_TOKEN`.
+27. `POST /auth/resend-verification`. Auth. Mails a fresh verification link and retires earlier unused ones. Answers `alreadyVerified` when done.
+28. `POST /auth/forgot-password`. Public. Body carries `email`. One generic answer either way, so account existence never leaks. A real account gets a one hour reset link by email.
+29. `POST /auth/reset-password`. Public. Body carries `token` and a new `password` of 10 to 128 characters. Sets the password, revokes every dashboard session, and retires all unused auth tokens. API keys stay until revoked on the keys page.
+
+Sign up mails a verification link that works once and expires in 24 hours. Accounts created before migration 0006 count as verified. Auth email goes through Resend when the `RESEND_API_KEY` secret is set on the Worker, from `AUTH_EMAIL_FROM` or `Rizzbase <hello@rizzbase.tech>`, linking to `APP_BASE_URL` or `https://rizzbase.tech`. Without the secret, tokens are created and hashed but no email leaves, so set the secret before launch. Deploy note: apply `cloud/migrations/0006_auth_tokens.sql` to D1 before deploying these routes.
 
 Roles: owner manages members and reads the audit log. Editor writes project files, change packs and storage objects. Viewer reads only. A non member gets the same 404 as a missing project. A member acting past their role gets 403 `FORBIDDEN`. Storage quota always charges the project owner account, whoever writes. Project list and project records carry the caller role.
 

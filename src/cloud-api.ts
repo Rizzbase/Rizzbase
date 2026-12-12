@@ -8,6 +8,26 @@ export interface CloudUser {
   id: string
   email: string
   createdAt: string
+  emailVerified?: boolean
+  emailVerifiedAt?: string | null
+}
+
+export type CloudRole = "owner" | "editor" | "viewer"
+
+export interface CloudMember {
+  userId: string
+  email: string
+  role: CloudRole
+  createdAt: string
+}
+
+export interface CloudAuditEvent {
+  id: string
+  action: string
+  actorUserId: string
+  targetUserId: string | null
+  detail: string | null
+  createdAt: string
 }
 
 export interface CloudProject {
@@ -17,6 +37,7 @@ export interface CloudProject {
   version: number
   createdAt: string
   updatedAt: string
+  role?: CloudRole
 }
 
 export interface CloudKey {
@@ -167,23 +188,94 @@ export async function login(
   })
 }
 
-// Log out revokes the live Dashboard key on the server first (best effort:
-// log in keeps exactly one live Dashboard key per account, so revoking the
-// active Dashboard rows retires the credential this browser holds), then
-// clears local storage and routes to log in.
+// Log out revokes the dashboard session on the server first (best
+// effort), then clears local storage and routes to log in. Login
+// rotates a session token and never mints an API key.
 export async function logout(): Promise<void> {
   try {
-    const keys = await listKeys()
-    for (const key of keys) {
-      if (key.name === "Dashboard" && !key.revokedAt) {
-        await revokeKey(key.id)
-      }
-    }
+    await request<{ ok: boolean }>("/auth/logout", { method: "POST", body: {} })
   } catch {
-    // Best effort: a dead key or an offline API must not block log out.
+    // Best effort: a dead session or an offline API must not block log out.
   }
   clearCloudSession()
   goToLogin()
+}
+
+export async function getMe(): Promise<CloudUser> {
+  const body = await request<{ user: CloudUser }>("/auth/me")
+  return body.user
+}
+
+export async function verifyEmail(token: string): Promise<CloudUser | null> {
+  const body = await request<{ ok: boolean; user: CloudUser | null }>(
+    "/auth/verify",
+    { method: "POST", body: { token }, auth: false },
+  )
+  return body.user
+}
+
+export async function resendVerification(): Promise<{
+  alreadyVerified: boolean
+  emailSent: boolean
+}> {
+  return request("/auth/resend-verification", { method: "POST", body: {} })
+}
+
+export async function forgotPassword(email: string): Promise<string> {
+  const body = await request<{ ok: boolean; message: string }>(
+    "/auth/forgot-password",
+    { method: "POST", body: { email }, auth: false },
+  )
+  return body.message
+}
+
+export async function resetPassword(
+  token: string,
+  password: string,
+): Promise<void> {
+  await request<{ ok: boolean }>("/auth/reset-password", {
+    method: "POST",
+    body: { token, password },
+    auth: false,
+  })
+}
+
+export async function listMembers(projectId: string): Promise<CloudMember[]> {
+  const body = await request<{ members: CloudMember[] }>(
+    `/projects/${encodeURIComponent(projectId)}/members`,
+  )
+  return body.members
+}
+
+export async function addMember(
+  projectId: string,
+  email: string,
+  role: "editor" | "viewer",
+): Promise<CloudMember> {
+  const body = await request<{ member: CloudMember }>(
+    `/projects/${encodeURIComponent(projectId)}/members`,
+    { method: "POST", body: { email, role } },
+  )
+  return body.member
+}
+
+export async function removeMember(
+  projectId: string,
+  userId: string,
+): Promise<void> {
+  await request<{ ok: boolean }>(
+    `/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(userId)}`,
+    { method: "DELETE" },
+  )
+}
+
+export async function listAudit(
+  projectId: string,
+): Promise<CloudAuditEvent[]> {
+  const body = await request<{ events: CloudAuditEvent[] }>(
+    `/projects/${encodeURIComponent(projectId)}/audit`,
+  )
+  return body.events
 }
 
 export async function listProjects(): Promise<CloudProject[]> {

@@ -81,7 +81,18 @@ export default function Login({ theme, toggle, go }: PageProps) {
             {busy ? "LOGGING IN…" : "LOG IN"} <Icon name="arrow" />
           </button>
         </form>
-        <small>Log in issues a fresh Dashboard key for this browser and revokes the previous one.</small>
+        <p className="auth-switch">
+          Forgot your password?{" "}
+          <button
+            type="button"
+            onClick={() => {
+              window.location.hash = "/reset-password"
+            }}
+          >
+            Reset it by email
+          </button>
+        </p>
+        <small>Log in rotates one dashboard session for this browser. It never creates an API key.</small>
       </section>
       <div className="auth-quote">
         “local files. encrypted. cloud in sync.”
