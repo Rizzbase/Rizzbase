@@ -827,3 +827,33 @@
   .feature-card,.proof .stat,.sdk,.limit,.plan,.sec-item,.bento .cell,.cloud-panel,.btn,.btn svg{transition:none}
   .feature-card:hover,.proof .stat:hover,.sdk:hover,.limit:hover,.plan:hover,.sec-item:hover,.bento .cell:hover,.btn:hover,.btn:active{transform:none}
 }
+
+/* Mobile cloud glass, patterns from real app screens: sticky glass bar,
+   thumb targets, staggered cards, animated usage meters, empty state */
+.cloud-topbar{position:sticky;top:10px;z-index:60;margin:10px auto;border-radius:999px;background:var(--glass-fill);border:1px solid var(--glass-border);box-shadow:var(--glass-shadow);-webkit-backdrop-filter:blur(18px) saturate(160%);backdrop-filter:blur(18px) saturate(160%)}
+.cloud-meter-track i{display:block;height:100%;transition:width .8s cubic-bezier(.22,1,.36,1)}
+.cloud-project,.cloud-key-row,.admin-row{animation:textReveal .5s cubic-bezier(.22,1,.36,1) both}
+.cloud-projects .cloud-project:nth-child(2),.admin-stats .admin-stat:nth-child(2){animation-delay:.05s}
+.cloud-projects .cloud-project:nth-child(3),.admin-stats .admin-stat:nth-child(3){animation-delay:.1s}
+.cloud-projects .cloud-project:nth-child(4),.admin-stats .admin-stat:nth-child(4){animation-delay:.15s}
+.admin-stat{animation:textReveal .5s cubic-bezier(.22,1,.36,1) both}
+.cloud-empty{padding:26px 18px;border:1.5px dashed var(--line);border-radius:18px;text-align:center;background:var(--fill)}
+.cloud-btn,.cloud-nav-btn{transition:transform .15s ease,border-color .18s ease,color .18s ease,background .18s ease}
+.cloud-btn:active,.cloud-nav-btn:active{transform:scale(.96)}
+.cloud-status{transition:background .2s ease,color .2s ease}
+@media (max-width:640px){
+  .cloud-topbar{top:8px;margin:8px 12px;padding:10px 12px}
+  .cloud-email{display:none}
+  .cloud-wrap{padding:0 14px calc(28px + env(safe-area-inset-bottom))}
+  .cloud-heading h1{font-size:38px}
+  .cloud-panel,.cloud-meter{border-radius:24px}
+  .cloud-project-actions .cloud-btn{flex:1;min-height:48px}
+  .cloud-create .btn{width:100%}
+  .admin-tabs{position:sticky;top:76px;z-index:50;padding:8px;border-radius:999px;background:var(--glass-fill);border:1px solid var(--glass-border);-webkit-backdrop-filter:blur(18px) saturate(160%);backdrop-filter:blur(18px) saturate(160%);flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .admin-tabs::-webkit-scrollbar{display:none}
+  .admin-tabs button{flex:none}
+}
+@media (prefers-reduced-motion:reduce){
+  .cloud-project,.cloud-key-row,.admin-row,.admin-stat{animation:none}
+  .cloud-meter-track i,.cloud-btn,.cloud-nav-btn,.cloud-status{transition:none}
+}
