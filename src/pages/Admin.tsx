@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import type { PageProps } from "../types"
-import { Logo, ThemeToggle } from "../components/ui"
+import { CloudTopbar } from "../components/CloudTopbar"
 import {
   CloudApiError, changePassword, createAdminInvite, getAdminOverview,
   getMe, getStoredCloudEmail, getStoredCloudKey, listAdminAudit,
@@ -193,14 +193,13 @@ export default function Admin({ theme, toggle, go }: PageProps) {
   if (denied) {
     return (
       <main className="cloud-page admin-page">
-        <header className="cloud-topbar">
-          <Logo onClick={() => go("home")} onDark={theme === "dark"} />
-          <div className="cloud-topbar-actions">
-            <span className="cloud-email">{getStoredCloudEmail() ?? ""}</span>
-            <button className="cloud-nav-btn" type="button" onClick={() => void logout()}>Log out</button>
-            <ThemeToggle theme={theme} toggle={toggle} />
-          </div>
-        </header>
+        <CloudTopbar
+          theme={theme}
+          toggle={toggle}
+          go={go}
+          email={getStoredCloudEmail() ?? ""}
+          items={[{ label: "Log out", onClick: () => void logout() }]}
+        />
         <div className="cloud-wrap admin-wrap">
           <div className="cloud-heading">
             <h1>Access <span>denied</span></h1>
@@ -213,15 +212,16 @@ export default function Admin({ theme, toggle, go }: PageProps) {
 
   return (
     <main className="cloud-page admin-page">
-      <header className="cloud-topbar">
-        <Logo onClick={() => go("home")} onDark={theme === "dark"} />
-        <div className="cloud-topbar-actions">
-          <span className="cloud-email">{getStoredCloudEmail() ?? ""}</span>
-          <button className="cloud-nav-btn" type="button" onClick={() => void load()}>Refresh</button>
-          <button className="cloud-nav-btn" type="button" onClick={() => void logout()}>Log out</button>
-          <ThemeToggle theme={theme} toggle={toggle} />
-        </div>
-      </header>
+      <CloudTopbar
+        theme={theme}
+        toggle={toggle}
+        go={go}
+        email={getStoredCloudEmail() ?? ""}
+        items={[
+          { label: "Refresh", onClick: () => void load() },
+          { label: "Log out", onClick: () => void logout() },
+        ]}
+      />
 
       <div className="cloud-wrap admin-wrap">
         <div className="cloud-heading">
