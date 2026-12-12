@@ -89,6 +89,12 @@ test("login rotates a session and creates no API key", async () => {
     password: "correct horse battery",
   });
   assert.equal(signup.status, 201);
+  const signupBody = await signup.json();
+  // Sign up lands on a dashboard session, not the Default API key, so
+  // session only routes like admin work straight after sign up.
+  assert.match(signupBody.key.apiKey, /^rzb_sess_/);
+  assert.equal(signupBody.session.apiKey, signupBody.key.apiKey);
+  assert.equal(signupBody.defaultKey.name, "Default");
   assert.equal(keys.length, 1);
   assert.equal(keys[0].name, "Default");
 
