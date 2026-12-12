@@ -39,6 +39,13 @@ Browser pages on `rizzbase.tech` call this API cross origin, so the Worker answe
 14. `GET /projects/:id/packs/:packId`. Download one pack as ciphertext bytes, with `X-Pack-Version` and `X-Base-Version` headers. The caller decrypts and applies locally.
 15. `GET /projects/:id/live`. WebSocket room for one project. Auth uses the same `X-Api-Key` header, so SDK clients set it on the upgrade request. Frames are content free: `{ type: "pack", projectId, packId, baseVersion, version, deviceId }` on each stored pack, and `{ type: "presence", devices }` on join and on a `presence` ask. A missed notice is never data loss; devices catch up with the pack list.
 
+16. `PUT /projects/:id/objects/:objectId`. Store one encrypted storage object beside a project. The body is ciphertext sealed on the device, at most 25 MB. The object id is an opaque client chosen label of letters, digits, dots, underscores or dashes, never a plain file name. A new object answers 201, a replacement answers 200, and only growth counts against the storage allowance. Over the allowance answers 403 `STORAGE_LIMIT_REACHED` and stores nothing.
+17. `GET /projects/:id/objects`. List storage object records for a project, at most 500. Metadata only: id, size and timestamps.
+18. `GET /projects/:id/objects/:objectId`. Download one object as ciphertext bytes, with `X-Object-Size`. The caller decrypts locally.
+19. `DELETE /projects/:id/objects/:objectId`. Delete one object record and its stored bytes. The freed size returns to the account allowance.
+
+Deploy note for objects: apply `cloud/migrations/0003_storage_objects.sql` to D1 before deploying these routes. Usage counts project files plus storage objects.
+
 Deploy note for packs: apply `cloud/migrations/0002_change_packs.sql` to D1 before deploying these routes. The room binding in `wrangler.toml` ships with the same deploy.
 
 ## Errors

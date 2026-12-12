@@ -10,6 +10,11 @@ import {
   packR2Key,
   parseSince,
 } from "./realtime.ts";
+import {
+  cleanObjectId,
+  decideObjectPut,
+  objectR2Key,
+} from "./storage.ts";
 
 export interface Env {
   PROJECTS: R2Bucket;
@@ -83,7 +88,8 @@ const ALLOWED_ORIGINS = [
 ];
 const CORS_ALLOW_METHODS = "GET, POST, PUT, DELETE, OPTIONS";
 const CORS_ALLOW_HEADERS = "Content-Type, X-Api-Key, X-Expected-Version, X-Device-Id";
-const CORS_EXPOSE_HEADERS = "X-Project-Version, X-Pack-Version, X-Base-Version";
+const CORS_EXPOSE_HEADERS =
+  "X-Project-Version, X-Pack-Version, X-Base-Version, X-Object-Size";
 
 interface ProjectRow {
   id: string;
@@ -697,6 +703,194 @@ async function downloadPack(
   });
 }
 
+
+// --- Encrypted storage objects --------------------------------------------
+// Files beside the database, sealed on the device. Object ids are opaque
+// client chosen labels, never plain file names. The server stores the
+// ciphertext in R2 and id, size and timestamps in D1, nothing readable.
+
+interface ObjectRow {
+  object_id: string;
+  project_id: string;
+  user_id: string;
+  r2_key: string;
+  size_bytes: number;
+  created_at: string;
+  updated_at: string;
+}
+
+function objectJson(row: ObjectRow): Record<string, unknown> {
+  return {
+    id: row.object_id,
+    projectId: row.project_id,
+    sizeBytes: row.size_bytes,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+async function loadObject(
+  env: Env,
+  userId: string,
+  projectId: string,
+  objectId: string
+): Promise<ObjectRow | null> {
+  const row = await env.DB.prepare(
+    "SELECT object_id, project_id, user_id, r2_key, size_bytes, created_at, updated_at FROM storage_objects WHERE project_id = ? AND object_id = ? AND user_id = ?"
+  )
+    .bind(projectId, objectId, userId)
+    .first<ObjectRow>();
+  return row ?? null;
+}
+
+async function storageUsedBytes(env: Env, userId: string): Promise<number> {
+  const files = await env.DB.prepare(
+    "SELECT COALESCE(SUM(size_bytes), 0) AS total FROM projects WHERE user_id = ?"
+  )
+    .bind(userId)
+    .first<{ total: number }>();
+  const objects = await env.DB.prepare(
+    "SELECT COALESCE(SUM(size_bytes), 0) AS total FROM storage_objects WHERE user_id = ?"
+  )
+    .bind(userId)
+    .first<{ total: number }>();
+  return (files?.total ?? 0) + (objects?.total ?? 0);
+}
+
+async function putObject(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const { userId } = auth!;
+  const project = await loadProject(env, userId, params.id);
+  if (!project) {
+    return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  }
+  const objectId = cleanObjectId(params.objectId);
+  if (!objectId) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "Send an opaque object id of letters, digits, dots, underscores or dashes, never a plain file name."
+    );
+  }
+  const bytes = await request.arrayBuffer();
+  const existing = await loadObject(env, userId, project.id, objectId);
+  const used = await storageUsedBytes(env, userId);
+  const decision = decideObjectPut(
+    bytes.byteLength,
+    existing?.size_bytes ?? 0,
+    used,
+    FREE_STORAGE_LIMIT_BYTES
+  );
+  if (!decision.ok) {
+    return jsonError(decision.status, decision.code, decision.message);
+  }
+  const r2Key = objectR2Key(userId, project.id, objectId);
+  await env.PROJECTS.put(r2Key, bytes);
+  await env.DB.prepare(
+    "INSERT INTO storage_objects (object_id, project_id, user_id, r2_key, size_bytes) VALUES (?, ?, ?, ?, ?) ON CONFLICT (project_id, object_id) DO UPDATE SET size_bytes = excluded.size_bytes, updated_at = datetime('now')"
+  )
+    .bind(objectId, project.id, userId, r2Key, bytes.byteLength)
+    .run();
+  const row = await loadObject(env, userId, project.id, objectId);
+  return json(
+    {
+      object: row
+        ? objectJson(row)
+        : { id: objectId, projectId: project.id, sizeBytes: bytes.byteLength },
+    },
+    existing ? 200 : 201
+  );
+}
+
+async function listObjects(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const { userId } = auth!;
+  const project = await loadProject(env, userId, params.id);
+  if (!project) {
+    return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  }
+  const result = await env.DB.prepare(
+    "SELECT object_id, project_id, user_id, r2_key, size_bytes, created_at, updated_at FROM storage_objects WHERE project_id = ? AND user_id = ? ORDER BY object_id ASC LIMIT 500"
+  )
+    .bind(project.id, userId)
+    .all<ObjectRow>();
+  return json({
+    projectId: project.id,
+    objects: (result.results ?? []).map(objectJson),
+  });
+}
+
+async function getObject(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const { userId } = auth!;
+  const project = await loadProject(env, userId, params.id);
+  if (!project) {
+    return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  }
+  const objectId = cleanObjectId(params.objectId);
+  const row = objectId
+    ? await loadObject(env, userId, project.id, objectId)
+    : null;
+  if (!row) {
+    return jsonError(404, "NOT_FOUND", "That storage object does not exist.");
+  }
+  const object = await env.PROJECTS.get(row.r2_key);
+  if (!object) {
+    return jsonError(
+      404,
+      "NOT_FOUND",
+      "The storage object is missing from storage."
+    );
+  }
+  return new Response(object.body, {
+    status: 200,
+    headers: {
+      "content-type": "application/octet-stream",
+      "content-length": String(object.size),
+      "X-Object-Size": String(row.size_bytes),
+    },
+  });
+}
+
+async function deleteObject(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const { userId } = auth!;
+  const project = await loadProject(env, userId, params.id);
+  if (!project) {
+    return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  }
+  const objectId = cleanObjectId(params.objectId);
+  const row = objectId
+    ? await loadObject(env, userId, project.id, objectId)
+    : null;
+  if (!row) {
+    return jsonError(404, "NOT_FOUND", "That storage object does not exist.");
+  }
+  await env.DB.prepare(
+    "DELETE FROM storage_objects WHERE project_id = ? AND object_id = ? AND user_id = ?"
+  )
+    .bind(project.id, row.object_id, userId)
+    .run();
+  await env.PROJECTS.delete(row.r2_key).catch(() => {});
+  return json({ object: { id: row.object_id, deleted: true } });
+}
+
 // Live notices for one project. The room holds sockets and presence only.
 // It forwards pack notices built by the Worker and answers presence asks.
 // It stores no pack bytes and no record content, ever.
@@ -879,17 +1073,13 @@ async function getUsage(
   )
     .bind(userId)
     .first<{ n: number }>();
-  const totalRow = await env.DB.prepare(
-    "SELECT COALESCE(SUM(size_bytes), 0) AS total FROM projects WHERE user_id = ?"
-  )
-    .bind(userId)
-    .first<{ total: number }>();
+  const total = await storageUsedBytes(env, userId);
   // Same Free constants the create and upload routes enforce. When plans
   // land, this route reads the plan instead and callers do not change.
   return json({
     projectCount: countRow?.n ?? 0,
     projectLimit: FREE_PROJECT_LIMIT,
-    storageBytes: totalRow?.total ?? 0,
+    storageBytes: total,
     storageLimitBytes: FREE_STORAGE_LIMIT_BYTES,
   });
 }
@@ -1125,6 +1315,10 @@ const routes: Route[] = [
   { method: "GET", segments: ["projects", ":id", "packs"], requiresAuth: true, handler: listPacks },
   { method: "GET", segments: ["projects", ":id", "packs", ":packId"], requiresAuth: true, handler: downloadPack },
   { method: "GET", segments: ["projects", ":id", "live"], requiresAuth: true, handler: liveRoom },
+  { method: "PUT", segments: ["projects", ":id", "objects", ":objectId"], requiresAuth: true, handler: putObject },
+  { method: "GET", segments: ["projects", ":id", "objects"], requiresAuth: true, handler: listObjects },
+  { method: "GET", segments: ["projects", ":id", "objects", ":objectId"], requiresAuth: true, handler: getObject },
+  { method: "DELETE", segments: ["projects", ":id", "objects", ":objectId"], requiresAuth: true, handler: deleteObject },
   { method: "POST", segments: ["keys"], requiresAuth: true, handler: createApiKey },
   { method: "GET", segments: ["keys"], requiresAuth: true, handler: listApiKeys },
   { method: "DELETE", segments: ["keys", ":id"], requiresAuth: true, handler: revokeApiKey },

@@ -3,7 +3,7 @@ import { copyFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promis
 import { dirname, resolve } from "node:path";
 import { RizzbaseError } from "./errors.js";
 import type { ErrorCode } from "./errors.js";
-import type { CloudKey, CloudPack, CloudProject, CloudSyncResult, CloudSyncWork, CloudUsage, RizzbaseCloudOptions } from "./types.js";
+import type { CloudKey, CloudObject, CloudPack, CloudProject, CloudSyncResult, CloudSyncWork, CloudUsage, RizzbaseCloudOptions } from "./types.js";
 
 const DEFAULT_CLOUD_URL = "https://api.rizzbase.tech";
 // Cloudflare refuses unsigned script signatures at the edge, so the SDK
@@ -282,6 +282,56 @@ export class RizzbaseCloud {
     if (typeof packId !== "string" || !packId.trim()) invalid("packId must be a non empty string.");
     const response = await this.#request("GET", `/projects/${projectId}/packs/${packId}`);
     return new Uint8Array(await response.arrayBuffer());
+  }
+
+  /** Store one encrypted object beside a project. Seal the bytes on
+   * the device first and choose an opaque object id, never a plain
+   * file name. A new object and a replacement both return the record. */
+  async putObject(
+    projectId: string,
+    objectId: string,
+    bytes: Uint8Array,
+  ): Promise<CloudObject> {
+    if (typeof projectId !== "string" || !projectId.trim()) invalid("projectId must be a non empty string.");
+    if (typeof objectId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(objectId) || objectId.includes("..")) {
+      invalid("objectId must be an opaque label of letters, digits, dots, underscores or dashes.");
+    }
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) invalid("bytes must be non empty ciphertext bytes.");
+    const payload = await this.#json<{ object: CloudObject }>(
+      "PUT",
+      `/projects/${projectId}/objects/${objectId}`,
+      { body: new Uint8Array(bytes) },
+    );
+    return payload.object;
+  }
+
+  /** List storage object records for a project. Metadata only. */
+  async listObjects(projectId: string): Promise<CloudObject[]> {
+    if (typeof projectId !== "string" || !projectId.trim()) invalid("projectId must be a non empty string.");
+    const payload = await this.#json<{ objects: CloudObject[] }>(
+      "GET",
+      `/projects/${projectId}/objects`,
+    );
+    return payload.objects;
+  }
+
+  /** Download one object as ciphertext bytes. Decrypt locally. */
+  async getObject(projectId: string, objectId: string): Promise<Uint8Array> {
+    if (typeof projectId !== "string" || !projectId.trim()) invalid("projectId must be a non empty string.");
+    if (typeof objectId !== "string" || !objectId.trim()) invalid("objectId must be a non empty string.");
+    const response = await this.#request(
+      "GET",
+      `/projects/${projectId}/objects/${objectId}`,
+    );
+    return new Uint8Array(await response.arrayBuffer());
+  }
+
+  /** Delete one storage object and free its allowance. */
+  async deleteObject(projectId: string, objectId: string): Promise<true> {
+    if (typeof projectId !== "string" || !projectId.trim()) invalid("projectId must be a non empty string.");
+    if (typeof objectId !== "string" || !objectId.trim()) invalid("objectId must be a non empty string.");
+    await this.#json("DELETE", `/projects/${projectId}/objects/${objectId}`);
+    return true;
   }
 
   async listKeys(): Promise<CloudKey[]> {

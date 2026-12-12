@@ -49,3 +49,20 @@ CREATE TABLE change_packs (
 CREATE INDEX idx_api_keys_user_id ON api_keys (user_id);
 CREATE INDEX idx_projects_user_id ON projects (user_id);
 CREATE INDEX idx_projects_user_updated ON projects (user_id, updated_at);
+
+-- Encrypted storage objects beside a project. Rows hold routing facts
+-- only: an opaque client chosen id, size and timestamps. Object bytes
+-- live in R2 as ciphertext sealed on the device. Plain file names never
+-- reach this table.
+CREATE TABLE storage_objects (
+  object_id TEXT NOT NULL,
+  project_id TEXT NOT NULL REFERENCES projects (id),
+  user_id TEXT NOT NULL REFERENCES users (id),
+  r2_key TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (project_id, object_id)
+);
+
+CREATE INDEX idx_storage_objects_user_id ON storage_objects (user_id);

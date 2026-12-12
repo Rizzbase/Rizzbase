@@ -80,6 +80,17 @@ type CloudPackList struct {
 	Packs          []CloudPack `json:"packs"`
 }
 
+// CloudObject is one encrypted storage object record. Bytes are
+// ciphertext sealed on the device; the record holds an opaque id, size
+// and timestamps only.
+type CloudObject struct {
+	ID        string `json:"id"`
+	ProjectID string `json:"projectId"`
+	SizeBytes int64  `json:"sizeBytes"`
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
 // CloudSyncWork describes the local file handed to a sync callback.
 type CloudSyncWork struct {
 	Path    string
@@ -501,6 +512,92 @@ func (c *CloudClient) PullPack(ctx context.Context, projectID, packID string) ([
 		return nil, sdkError(CodeCloudUnreachable, "The download broke partway.", err)
 	}
 	return data, nil
+}
+
+func validObjectID(objectID string) bool {
+	if len(objectID) < 1 || len(objectID) > 128 || strings.Contains(objectID, "..") {
+		return false
+	}
+	for i, r := range objectID {
+		plain := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
+		if i == 0 && !plain {
+			return false
+		}
+		if !plain && r != '.' && r != '_' && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// PutObject stores one encrypted object beside a project. Seal the
+// bytes on the device first and choose an opaque object id, never a
+// plain file name.
+func (c *CloudClient) PutObject(ctx context.Context, projectID, objectID string, data []byte) (CloudObject, error) {
+	if strings.TrimSpace(projectID) == "" {
+		return CloudObject{}, invalid("projectID must be a non empty string.")
+	}
+	if !validObjectID(objectID) {
+		return CloudObject{}, invalid("objectID must be an opaque label of letters, digits, dots, underscores or dashes.")
+	}
+	if len(data) == 0 {
+		return CloudObject{}, invalid("data must be non empty ciphertext bytes.")
+	}
+	resp, err := c.request(ctx, http.MethodPut, "/projects/"+projectID+"/objects/"+objectID, bytes.NewReader(data), nil)
+	if err != nil {
+		return CloudObject{}, err
+	}
+	defer resp.Body.Close()
+	var payload struct {
+		Object CloudObject `json:"object"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return CloudObject{}, sdkError(CodeCloudHTTPError, "The cloud answered with an unreadable object result.", err)
+	}
+	return payload.Object, nil
+}
+
+// ListObjects lists storage object records for a project. Metadata only.
+func (c *CloudClient) ListObjects(ctx context.Context, projectID string) ([]CloudObject, error) {
+	if strings.TrimSpace(projectID) == "" {
+		return nil, invalid("projectID must be a non empty string.")
+	}
+	var payload struct {
+		Objects []CloudObject `json:"objects"`
+	}
+	err := c.json(ctx, http.MethodGet, "/projects/"+projectID+"/objects", nil, nil, &payload)
+	return payload.Objects, err
+}
+
+// GetObject downloads one object as ciphertext bytes. Decrypt locally.
+func (c *CloudClient) GetObject(ctx context.Context, projectID, objectID string) ([]byte, error) {
+	if strings.TrimSpace(projectID) == "" {
+		return nil, invalid("projectID must be a non empty string.")
+	}
+	if strings.TrimSpace(objectID) == "" {
+		return nil, invalid("objectID must be a non empty string.")
+	}
+	resp, err := c.request(ctx, http.MethodGet, "/projects/"+projectID+"/objects/"+objectID, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, sdkError(CodeCloudUnreachable, "The download broke partway.", err)
+	}
+	return data, nil
+}
+
+// DeleteObject deletes one storage object and frees its allowance.
+func (c *CloudClient) DeleteObject(ctx context.Context, projectID, objectID string) error {
+	if strings.TrimSpace(projectID) == "" {
+		return invalid("projectID must be a non empty string.")
+	}
+	if strings.TrimSpace(objectID) == "" {
+		return invalid("objectID must be a non empty string.")
+	}
+	return c.json(ctx, http.MethodDelete, "/projects/"+projectID+"/objects/"+objectID, nil, nil, nil)
 }
 
 func isErrorCode(err error, code ErrorCode) bool {

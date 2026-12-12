@@ -151,6 +151,31 @@ class CloudPack:
         )
 
 
+class CloudObject:
+    """One encrypted storage object record. Bytes are ciphertext sealed
+    on the device; the record holds an opaque id, size and timestamps."""
+
+    def __init__(self, id, project_id, size_bytes, created_at=None, updated_at=None):
+        self.id = id
+        self.project_id = project_id
+        self.size_bytes = size_bytes
+        self.created_at = created_at
+        self.updated_at = updated_at
+
+    @classmethod
+    def from_api(cls, payload):
+        return cls(
+            id=payload["id"],
+            project_id=payload["projectId"],
+            size_bytes=payload["sizeBytes"],
+            created_at=payload.get("createdAt"),
+            updated_at=payload.get("updatedAt"),
+        )
+
+    def __repr__(self):
+        return f"CloudObject(id={self.id!r}, size_bytes={self.size_bytes!r})"
+
+
 class CloudPackList:
     """Packs newer than a version, oldest first, with the current project
     version so a device knows when it has caught up."""
@@ -400,6 +425,51 @@ class RizzbaseCloud:
             raise RizzbaseError("pack_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
         payload, _ = self._request("GET", f"/projects/{project_id}/packs/{pack_id}", raw=True)
         return payload
+
+    def put_object(self, project_id, object_id, data):
+        """Store one encrypted object beside a project. Seal the bytes
+        on the device first and choose an opaque object id, never a
+        plain file name."""
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise RizzbaseError("project_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
+        if not isinstance(object_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", object_id) or ".." in object_id:
+            raise RizzbaseError(
+                "object_id must be an opaque label of letters, digits, dots, underscores or dashes.",
+                ErrorCode.INVALID_ARGUMENT,
+            )
+        if not isinstance(data, (bytes, bytearray, memoryview)) or len(data) == 0:
+            raise RizzbaseError("data must be non empty ciphertext bytes.", ErrorCode.INVALID_ARGUMENT)
+        payload, _ = self._request(
+            "PUT", f"/projects/{project_id}/objects/{object_id}", body=bytes(data)
+        )
+        return CloudObject.from_api(payload["object"])
+
+    def list_objects(self, project_id):
+        """List storage object records for a project. Metadata only."""
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise RizzbaseError("project_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
+        payload, _ = self._request("GET", f"/projects/{project_id}/objects")
+        return [CloudObject.from_api(item) for item in payload["objects"]]
+
+    def get_object(self, project_id, object_id):
+        """Download one object as ciphertext bytes. Decrypt locally."""
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise RizzbaseError("project_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
+        if not isinstance(object_id, str) or not object_id.strip():
+            raise RizzbaseError("object_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
+        payload, _ = self._request(
+            "GET", f"/projects/{project_id}/objects/{object_id}", raw=True
+        )
+        return payload
+
+    def delete_object(self, project_id, object_id):
+        """Delete one storage object and free its allowance."""
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise RizzbaseError("project_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
+        if not isinstance(object_id, str) or not object_id.strip():
+            raise RizzbaseError("object_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
+        self._request("DELETE", f"/projects/{project_id}/objects/{object_id}")
+        return True
 
     def list_keys(self):
         payload, _ = self._request("GET", "/keys")
