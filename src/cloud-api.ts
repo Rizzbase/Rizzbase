@@ -10,6 +10,8 @@ export interface CloudUser {
   createdAt: string
   emailVerified?: boolean
   emailVerifiedAt?: string | null
+  mustChangePassword?: boolean
+  adminRole?: AdminRole | null
 }
 
 export type CloudRole = "owner" | "editor" | "viewer"
@@ -407,4 +409,156 @@ export async function reviewApplication(
     { method: "POST", body: { status } },
   )
   return body.application
+}
+
+export interface AdminOverview {
+  callerRole: AdminRole | null
+  users: number
+  verifiedUsers: number
+  projects: number
+  members: number
+  activeKeys: number
+  activeSessions: number
+  auditEvents: number
+  applications: { pending: number; approved: number; rejected: number }
+  usage: {
+    storageBytes: number
+    projectBytes: number
+    objectBytes: number
+    objects: number
+    packs: number
+    packBytes: number
+  }
+}
+
+export interface AdminUser {
+  id: string
+  email: string
+  emailVerified: boolean
+  createdAt: string
+  projectCount: number
+  storageBytes: number
+  activeKeys: number
+  lastKeyUsedAt: string | null
+}
+
+export interface AdminProject {
+  id: string
+  name: string
+  ownerEmail: string
+  sizeBytes: number
+  version: number
+  memberCount: number
+  objectCount: number
+  objectBytes: number
+  packCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AdminAuditEvent {
+  id: string
+  action: string
+  detail: string | null
+  actorEmail: string | null
+  targetEmail: string | null
+  projectId: string | null
+  projectName: string | null
+  createdAt: string
+}
+
+export async function getAdminOverview(): Promise<AdminOverview> {
+  const body = await request<{ overview: AdminOverview }>("/admin/overview")
+  return body.overview
+}
+
+export async function listAdminUsers(): Promise<AdminUser[]> {
+  const body = await request<{ users: AdminUser[] }>("/admin/users")
+  return body.users
+}
+
+export async function listAdminProjects(): Promise<AdminProject[]> {
+  const body = await request<{ projects: AdminProject[] }>("/admin/projects")
+  return body.projects
+}
+
+export async function listAdminAudit(): Promise<AdminAuditEvent[]> {
+  const body = await request<{ events: AdminAuditEvent[] }>("/admin/audit")
+  return body.events
+}
+
+export type AdminRole = "super_admin" | "admin" | "moderator"
+
+export interface AdminMemberRow {
+  userId: string
+  email: string
+  role: AdminRole
+  createdAt: string
+}
+
+export interface AdminInviteRow {
+  id: string
+  email: string
+  role: AdminRole
+  createdAt: string
+  expiresAt: string
+}
+
+export interface CreatedAdminInvite extends AdminInviteRow {
+  inviteLink: string
+  temporaryPassword: string
+  emailSent: boolean
+}
+
+export async function listAdmins(): Promise<{
+  superAdmins: { email: string; role: AdminRole }[]
+  members: AdminMemberRow[]
+  invites: AdminInviteRow[]
+}> {
+  return request("/admin/admins")
+}
+
+export async function createAdminInvite(
+  email: string,
+  role: "admin" | "moderator",
+): Promise<CreatedAdminInvite> {
+  const body = await request<{ invite: CreatedAdminInvite }>("/admin/invites", {
+    method: "POST",
+    body: { email, role },
+  })
+  return body.invite
+}
+
+export async function revokeAdminInvite(id: string): Promise<void> {
+  await request<{ ok: boolean }>(`/admin/invites/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  })
+}
+
+export async function removeAdminMember(userId: string): Promise<void> {
+  await request<{ ok: boolean }>(`/admin/admins/${encodeURIComponent(userId)}`, {
+    method: "DELETE",
+  })
+}
+
+export async function acceptAdminInvite(input: {
+  token: string
+  email: string
+  temporaryPassword: string
+}): Promise<CloudAuthResult & { mustChangePassword: boolean }> {
+  return request("/admin/invites/accept", {
+    method: "POST",
+    body: input,
+    auth: false,
+  })
+}
+
+export async function changePassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  await request<{ ok: boolean }>("/auth/change-password", {
+    method: "POST",
+    body: { currentPassword, newPassword },
+  })
 }

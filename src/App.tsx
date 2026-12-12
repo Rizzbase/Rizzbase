@@ -13,6 +13,7 @@ import ResetPassword from "./pages/ResetPassword"
 import GlassSite from "./pages/GlassSite"
 import Apply from "./pages/Apply"
 import Admin from "./pages/Admin"
+import AdminAccept from "./pages/AdminAccept"
 import Studio from "./Studio"
 
 export default function App() {
@@ -47,6 +48,7 @@ export default function App() {
       "privacy",
       "apply",
       "admin",
+      "admin-accept",
     ].includes(root)
       ? root
       : "home"
@@ -157,6 +159,8 @@ export default function App() {
     content = <Apply theme={theme} toggle={toggle} go={go} />
   else if (page === "admin")
     content = <Admin theme={theme} toggle={toggle} go={go} />
+  else if (page === "admin-accept")
+    content = <AdminAccept theme={theme} toggle={toggle} go={go} />
   else if (page === "login")
     content = <Login theme={theme} toggle={toggle} go={go} />
   else if (page === "signup")

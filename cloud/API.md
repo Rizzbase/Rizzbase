@@ -66,6 +66,27 @@ Deploy note for objects: apply `cloud/migrations/0003_storage_objects.sql` to D1
 
 Deploy note for packs: apply `cloud/migrations/0002_change_packs.sql` to D1 before deploying these routes. The room binding in `wrangler.toml` ships with the same deploy.
 
+30. `POST /early-access`. Public. Body carries `name`, `email`, `useCase` and `reason`, plus optional `company` and `github`. One application per email; a repeat answers `alreadyApplied` with the standing status.
+31. `GET /admin/early-access`. Admin only. Every early access application, newest first.
+32. `POST /admin/early-access/:id`. Admin only. Body carries `status` of `approved` or `rejected`. Approval mails a sign up link through Resend when the secret is set, and either decision writes an audit event.
+33. `GET /admin/overview`. Admin only. Portal totals: users, verified users, projects, members, active keys and sessions, application counts, and usage on the quota basis (project files plus storage objects) with object and pack counts.
+34. `GET /admin/users`. Admin only. Every account with verified state, project count, storage bytes, active key count and last key use. Never password or key hashes.
+35. `GET /admin/projects`. Admin only. Every project with owner email, file size, version, member, object and pack counts. Never file bytes.
+36. `GET /admin/audit`. Admin only. Latest 200 audit events across every project and the early access review, with actor and target emails.
+
+Admin means the caller email is on `ADMIN_EMAILS` on the Worker, defaulting to `paul@rizzbase.tech` and `pauladamu600@gmail.com`. A signed in non admin gets 403 `FORBIDDEN` on every admin route. The portal page lives at `/admin`, unlisted with no public link.
+
+37. `GET /admin/admins`. Super admin only. Super admins, invited admin and moderator members, and pending invites.
+38. `POST /admin/invites`. Super admin only. Body carries `email` and `role` of `admin` or `moderator`. Answers once with the invite link and temporary password, and mails both through Resend when the secret is set. Token and temporary password rest as hashes only and die in 48 hours. A fresh invite retires earlier unused ones for that email.
+39. `DELETE /admin/invites/:id`. Super admin only. Revokes a pending invite.
+40. `DELETE /admin/admins/:userId`. Super admin only. Removes an invited admin or moderator. Super admin through `ADMIN_EMAILS` cannot be removed here.
+41. `POST /admin/invites/accept`. Public, rate limited. Body carries `token`, `email` and `temporaryPassword`. A new account starts verified on the temporary password with a forced change standing; an existing account keeps its own password and gains the role. The invite works once.
+42. `POST /auth/change-password`. Session only. Body carries `currentPassword` and `newPassword`. Clears a forced temporary password change and audits it.
+
+Roles: super admin is Paul through `ADMIN_EMAILS` and manages admins. Admin reads the portal and approves or rejects applicants. Moderator reads only. First sign in on a temporary password gets 403 `PASSWORD_CHANGE_REQUIRED` from every admin route until the password changes, and the temporary password dies at the invite expiry. Deploy note: apply `cloud/migrations/0008_admin_roles_invites.sql` to D1 before deploying these routes.
+
+Admin security, since this repo is open source: the check runs on the server on every admin call, so hiding the page is never the protection. Admin needs a dashboard session, never a long lived API key, and the session must be under 12 hours old even though dashboard sessions live 30 days. Admin calls rate limit at 120 per minute per account in the Worker, with the Cloudflare rate limiting rule as the outer wall. Denied admin attempts and every approve or reject write audit events. API answers carry `Cache-Control: no-store`. No secret lives in code: passwords, keys and tokens rest in D1 as hashes only, and provider secrets rest in Worker secrets.
+
 ## Errors
 
 Every error answers with the same shape:

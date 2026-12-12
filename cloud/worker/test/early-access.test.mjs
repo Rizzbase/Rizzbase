@@ -13,10 +13,15 @@ function fakeEnv() {
     const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v));
     return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
   }
-  const DB = { prepare(sql) { return { bind(...args) { return {
+  const DB = { prepare(sql) { const make = (args) => ({ bind: (...a) => make(a),
     async first() {
       if (sql.includes("FROM early_access_applications WHERE email")) return apps.find(a => a.email === args[0]) ?? null;
       if (sql.includes("FROM early_access_applications WHERE id")) return apps.find(a => a.id === args[0]) ?? null;
+      if (sql.includes("JOIN sessions")) {
+        const u = users.find(x => x.id === args[0]);
+        const sess = sessions.find(x => x.id === args[1] && x.user_id === args[0] && !x.revoked_at);
+        return u && sess ? { email: u.email } : null;
+      }
       if (sql.includes("FROM users WHERE id")) return users.find(u => u.id === args[0]) ?? null;
       if (sql.includes("FROM sessions")) {
         for (const s of sessions) if (!s.token_hash) s.token_hash = await hash(s.id === "s1" ? "rzb_sess_admin" : "rzb_sess_user");
@@ -36,7 +41,7 @@ function fakeEnv() {
       }
       return { meta: { changes: 1 } };
     },
-  }; } }; } };
+  }); return make([]); } };
   return { env: { DB, PROJECTS: { async get() { return null; } }, ENVIRONMENT: "test" }, apps };
 }
 function call(env, method, path, body, key) {

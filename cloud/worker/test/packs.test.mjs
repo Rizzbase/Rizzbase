@@ -39,7 +39,7 @@ function fakeEnv() {
                 return args[0] === KEY_HASH ? { id: "k1", user_id: "u1" } : null;
               }
               if (sql.includes("FROM projects")) {
-                return args[0] === project.id && args[1] === "u1" ? { ...project } : null;
+                return args[0] === project.id ? { ...project } : null;
               }
               if (sql.includes("FROM change_packs")) {
                 return packs.find((p) => p.id === args[0] && p.project_id === args[1]) ?? null;
@@ -47,12 +47,12 @@ function fakeEnv() {
               return null;
             },
             async all() {
-              const since = args[2];
+              const since = args[1];
               return { results: packs.filter((p) => p.version > since) };
             },
             async run() {
               if (sql.startsWith("UPDATE projects SET version")) {
-                if (project.version !== args[2]) return { meta: { changes: 0 } };
+                if (project.version !== args[1]) return { meta: { changes: 0 } };
                 project.version += 1;
                 return { meta: { changes: 1 } };
               }

@@ -121,7 +121,13 @@ interface ProjectRow {
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      // API answers carry account facts, admin ones most of all.
+      // Nothing here may sit in a shared or browser cache.
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    },
   });
 }
 
@@ -595,7 +601,13 @@ async function notifyRoom(
     await stub.fetch("https://room/notify", {
       method: "POST",
       body: JSON.stringify(notice),
-      headers: { "content-type": "application/json" },
+      headers: {
+      "content-type": "application/json",
+      // API answers carry account facts, admin ones most of all.
+      // Nothing here may sit in a shared or browser cache.
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    },
     });
   } catch {
     // A missed notice is never data loss. The pack is stored and ordered,
@@ -1360,6 +1372,8 @@ interface UserRow {
   password_hash: string;
   created_at: string;
   email_verified_at?: string | null;
+  must_change_password?: number | null;
+  temp_password_expires_at?: string | null;
 }
 
 function userJson(row: {
@@ -1367,6 +1381,7 @@ function userJson(row: {
   email: string;
   created_at: string;
   email_verified_at?: string | null;
+  must_change_password?: number | null;
 }): Record<string, unknown> {
   return {
     id: row.id,
@@ -1374,6 +1389,7 @@ function userJson(row: {
     createdAt: row.created_at,
     emailVerified: Boolean(row.email_verified_at),
     emailVerifiedAt: row.email_verified_at ?? null,
+    mustChangePassword: Boolean(row.must_change_password),
   };
 }
 
@@ -1580,6 +1596,25 @@ async function signup(
   return json({ user: userJson(row!), key, verificationEmailSent }, 201);
 }
 
+
+async function issueSession(env: Env, userId: string) {
+  await env.DB.prepare(
+    "UPDATE sessions SET revoked_at = datetime('now') WHERE user_id = ? AND revoked_at IS NULL"
+  ).bind(userId).run();
+  const rawBytes = new Uint8Array(32);
+  crypto.getRandomValues(rawBytes);
+  const plainToken = "rzb_sess_" + bytesToHex(rawBytes);
+  const sessionId = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  await env.DB.prepare(
+    "INSERT INTO sessions (id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)"
+  ).bind(sessionId, userId, await hashApiKey(plainToken), expiresAt).run();
+  return {
+    id: sessionId, name: "Dashboard session", apiKey: plainToken,
+    createdAt: new Date().toISOString(), expiresAt,
+  };
+}
+
 async function login(
   request: Request,
   env: Env,
@@ -1603,7 +1638,7 @@ async function login(
   }
 
   const row = await env.DB.prepare(
-    "SELECT id, email, password_hash, created_at, email_verified_at FROM users WHERE email = ?"
+    "SELECT id, email, password_hash, created_at, email_verified_at, must_change_password, temp_password_expires_at FROM users WHERE email = ?"
   )
     .bind(email)
     .first<UserRow>();
@@ -1619,35 +1654,16 @@ async function login(
     return invalid();
   }
 
+  // A temporary password from an admin invite dies at its expiry,
+  // even if nobody used it. The answer stays the generic one.
+  if (row.must_change_password && row.temp_password_expires_at &&
+      row.temp_password_expires_at <= new Date().toISOString()) {
+    return invalid();
+  }
   // One live dashboard session per account. Login rotates the session
   // token and creates no API key, so the keys list only ever holds keys
-  // the user created on purpose. The plain token cannot be reissued
-  // from its hash, so rotation is the honest form of reuse here.
-  await env.DB.prepare(
-    "UPDATE sessions SET revoked_at = datetime('now') WHERE user_id = ? AND revoked_at IS NULL"
-  )
-    .bind(row.id)
-    .run();
-  const rawBytes = new Uint8Array(32);
-  crypto.getRandomValues(rawBytes);
-  const plainToken = "rzb_sess_" + bytesToHex(rawBytes);
-  const sessionId = crypto.randomUUID();
-  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
-  await env.DB.prepare(
-    "INSERT INTO sessions (id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)"
-  )
-    .bind(sessionId, row.id, await hashApiKey(plainToken), expiresAt)
-    .run();
-  // Same response shape the dashboard already reads. apiKey carries the
-  // session token; it works in the X-Api-Key header like any credential
-  // and never appears in the keys list.
-  const key = {
-    id: sessionId,
-    name: "Dashboard session",
-    apiKey: plainToken,
-    createdAt: new Date().toISOString(),
-    expiresAt,
-  };
+  // the user created on purpose.
+  const key = await issueSession(env, row.id);
   return json({ user: userJson(row), key, session: key });
 }
 
@@ -1671,10 +1687,39 @@ async function me(
   _request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
 ): Promise<Response> {
   const row = await env.DB.prepare(
-    "SELECT id, email, created_at, email_verified_at FROM users WHERE id = ?"
+    "SELECT id, email, created_at, email_verified_at, must_change_password FROM users WHERE id = ?"
   ).bind(auth!.userId).first<UserRow>();
   if (!row) return jsonError(404, "NOT_FOUND", "That account no longer exists.");
-  return json({ user: userJson(row) });
+  const adminRole = await adminRoleForUser(env, row.id, row.email);
+  return json({ user: { ...userJson(row), adminRole } });
+}
+
+
+async function changePassword(
+  request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  if (!auth?.sessionId) {
+    return jsonError(403, "FORBIDDEN", "Sign in again to change your password.");
+  }
+  const body = await readJsonBody(request);
+  const current = body && typeof body.currentPassword === "string" ? body.currentPassword : null;
+  const next = body ? cleanPassword(body.newPassword) : null;
+  if (!current || !next || next === current) {
+    return jsonError(400, "VALIDATION_FAILED",
+      "Send your current password and a different new password of 10 to 128 characters.");
+  }
+  const row = await env.DB.prepare(
+    "SELECT id, email, password_hash, created_at, email_verified_at, must_change_password FROM users WHERE id = ?"
+  ).bind(auth.userId).first<UserRow>();
+  if (!row || !(await verifyPassword(current, row.password_hash))) {
+    return jsonError(401, "INVALID_CREDENTIALS", "That current password does not match.");
+  }
+  await env.DB.prepare(
+    "UPDATE users SET password_hash = ?, must_change_password = 0, temp_password_expires_at = NULL WHERE id = ?"
+  ).bind(await hashPassword(next), row.id).run();
+  await audit(env, null, row.id, "password.changed", null,
+    row.must_change_password ? "temporary password replaced" : null);
+  return json({ ok: true, user: userJson({ ...row, must_change_password: 0 }) });
 }
 
 async function verifyEmail(
@@ -1808,22 +1853,61 @@ async function applyEarlyAccess(
   return json({ ok: true, status: "pending" }, 201);
 }
 
-async function requireAdmin(env: Env, auth: AuthContext | null): Promise<boolean> {
-  if (!auth) return false;
-  const row = await env.DB.prepare("SELECT email FROM users WHERE id = ?")
-    .bind(auth.userId).first<{ email: string }>();
-  if (!row) return false;
-  const admins = (env.ADMIN_EMAILS || "paul@rizzbase.tech,pauladamu600@gmail.com")
+type AdminRole = "super_admin" | "admin" | "moderator";
+const ADMIN_LEVEL: Record<AdminRole, number> = { moderator: 1, admin: 2, super_admin: 3 };
+
+function superAdminEmails(env: Env): string[] {
+  // Paul is super admin through Worker config. The default names his
+  // two addresses only; no secret rests in this open source repo.
+  return (env.ADMIN_EMAILS || "paul@rizzbase.tech,pauladamu600@gmail.com")
     .split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
-  return admins.includes(row.email.toLowerCase());
+}
+
+async function adminRoleForUser(
+  env: Env, userId: string, email: string
+): Promise<AdminRole | null> {
+  if (superAdminEmails(env).includes(email.toLowerCase())) return "super_admin";
+  const row = await env.DB.prepare(
+    "SELECT role FROM admin_members WHERE user_id = ?"
+  ).bind(userId).first<{ role: AdminRole }>();
+  return row?.role ?? null;
+}
+
+interface AdminCaller { role: AdminRole; email: string; mustChangePassword: boolean }
+
+async function resolveAdmin(env: Env, auth: AuthContext | null): Promise<AdminCaller | null> {
+  // Server side check on every admin call. Hiding the page is not
+  // security: a valid login with no admin role gets 403 from the API
+  // itself, whatever client they use. Admin also needs a dashboard
+  // session, never a long lived API key, fresh within 12 hours even
+  // though dashboard sessions live 30 days.
+  if (!auth || !auth.sessionId) return null;
+  const row = await env.DB.prepare(
+    `SELECT u.email, u.must_change_password, m.role AS member_role
+     FROM users u
+     JOIN sessions s ON s.user_id = u.id
+     LEFT JOIN admin_members m ON m.user_id = u.id
+     WHERE u.id = ? AND s.id = ? AND s.revoked_at IS NULL
+       AND s.expires_at > datetime('now')
+       AND s.created_at > datetime('now', '-12 hours')`
+  ).bind(auth.userId, auth.sessionId)
+    .first<{ email: string; must_change_password: number; member_role: AdminRole | null }>();
+  if (!row) return null;
+  const role = superAdminEmails(env).includes(row.email.toLowerCase())
+    ? "super_admin" : row.member_role;
+  if (!role) return null;
+  return { role, email: row.email, mustChangePassword: Boolean(row.must_change_password) };
+}
+
+async function requireAdmin(env: Env, auth: AuthContext | null): Promise<boolean> {
+  return (await resolveAdmin(env, auth)) !== null;
 }
 
 async function listApplications(
   _request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
 ): Promise<Response> {
-  if (!(await requireAdmin(env, auth))) {
-    return jsonError(403, "FORBIDDEN", "Only the Rizzbase admin can review applications.");
-  }
+  const gate = await adminGate(env, auth);
+  if (gate) return gate;
   const rows = await env.DB.prepare(
     "SELECT * FROM early_access_applications ORDER BY created_at DESC LIMIT 500"
   ).all<ApplicationRow>();
@@ -1833,9 +1917,8 @@ async function listApplications(
 async function reviewApplication(
   request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null
 ): Promise<Response> {
-  if (!(await requireAdmin(env, auth))) {
-    return jsonError(403, "FORBIDDEN", "Only the Rizzbase admin can review applications.");
-  }
+  const gate = await adminGate(env, auth, "review");
+  if (gate) return gate;
   const body = await readJsonBody(request);
   const status = body?.status;
   if (status !== "approved" && status !== "rejected") {
@@ -1848,6 +1931,7 @@ async function reviewApplication(
   await env.DB.prepare(
     "UPDATE early_access_applications SET status = ?, reviewed_at = datetime('now'), reviewed_by = ? WHERE id = ?"
   ).bind(status, auth!.userId, params.id).run();
+  await audit(env, null, auth!.userId, `early_access.${status}`, null, row.email);
   if (status === "approved" && env.RESEND_API_KEY) {
     const base = (env.APP_BASE_URL || "https://rizzbase.tech").replace(/\/+$/, "");
     try {
@@ -1867,6 +1951,418 @@ async function reviewApplication(
     "SELECT * FROM early_access_applications WHERE id = ?"
   ).bind(params.id).first<ApplicationRow>();
   return json({ application: applicationJson(updated ?? row) });
+}
+
+
+// --- Admin portal ---------------------------------------------------------
+// Read only views across every account, plus the early access review
+// above. Admin means the caller email is on ADMIN_EMAILS. Nothing here
+// ever returns password hashes, key hashes, token hashes or file bytes:
+// counts, sizes and routing facts only, same as the rest of the API.
+
+// Per account admin rate limit. The counter lives in this Worker
+// isolate, so it blunts bursts and credential stuffing against the
+// admin routes without a new table; the Cloudflare rate limiting
+// rule on api.rizzbase.tech stays the outer wall in production.
+const adminHits = new Map<string, { count: number; resetAt: number }>();
+const ADMIN_LIMIT_PER_MINUTE = 120;
+
+function adminRateLimited(userId: string): boolean {
+  const now = Date.now();
+  const hit = adminHits.get(userId);
+  if (!hit || hit.resetAt <= now) {
+    adminHits.set(userId, { count: 1, resetAt: now + 60_000 });
+    return false;
+  }
+  hit.count += 1;
+  return hit.count > ADMIN_LIMIT_PER_MINUTE;
+}
+
+async function adminGate(
+  env: Env, auth: AuthContext | null, need: "read" | "review" | "manage" = "read"
+): Promise<Response | null> {
+  if (auth && adminRateLimited(auth.userId)) {
+    return jsonError(429, "RATE_LIMITED", "Too many admin calls. Wait a minute and try again.");
+  }
+  const caller = await resolveAdmin(env, auth);
+  if (!caller) {
+    if (auth) await audit(env, null, auth.userId, "admin.denied", null, need);
+    return jsonError(403, "FORBIDDEN", "Only the Rizzbase admin can open the admin portal.");
+  }
+  // First sign in with a temporary password stops here. The portal
+  // shows the change form, and no admin data leaves until the new
+  // password stands.
+  if (caller.mustChangePassword) {
+    return jsonError(403, "PASSWORD_CHANGE_REQUIRED",
+      "Change your temporary password before using the admin portal.");
+  }
+  const needLevel = need === "manage" ? 3 : need === "review" ? 2 : 1;
+  if (ADMIN_LEVEL[caller.role] < needLevel) {
+    await audit(env, null, auth!.userId, "admin.denied", null, `${caller.role}:${need}`);
+    return jsonError(403, "FORBIDDEN", "Your admin role does not allow that action.");
+  }
+  return null;
+}
+
+interface AdminOverviewRow {
+  users: number; verified_users: number; projects: number;
+  project_bytes: number; objects: number; object_bytes: number;
+  packs: number; pack_bytes: number; members: number;
+  active_keys: number; active_sessions: number;
+  applications_pending: number; applications_approved: number;
+  applications_rejected: number; audit_events: number;
+}
+
+async function adminOverview(
+  _request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  const gate = await adminGate(env, auth);
+  if (gate) return gate;
+  const row = await env.DB.prepare(
+    `SELECT
+      (SELECT COUNT(*) FROM users) AS users,
+      (SELECT COUNT(*) FROM users WHERE email_verified_at IS NOT NULL) AS verified_users,
+      (SELECT COUNT(*) FROM projects) AS projects,
+      (SELECT COALESCE(SUM(size_bytes), 0) FROM projects) AS project_bytes,
+      (SELECT COUNT(*) FROM storage_objects) AS objects,
+      (SELECT COALESCE(SUM(size_bytes), 0) FROM storage_objects) AS object_bytes,
+      (SELECT COUNT(*) FROM change_packs) AS packs,
+      (SELECT COALESCE(SUM(size_bytes), 0) FROM change_packs) AS pack_bytes,
+      (SELECT COUNT(*) FROM project_members) AS members,
+      (SELECT COUNT(*) FROM api_keys WHERE revoked_at IS NULL) AS active_keys,
+      (SELECT COUNT(*) FROM sessions WHERE revoked_at IS NULL AND expires_at > datetime('now')) AS active_sessions,
+      (SELECT COUNT(*) FROM early_access_applications WHERE status = 'pending') AS applications_pending,
+      (SELECT COUNT(*) FROM early_access_applications WHERE status = 'approved') AS applications_approved,
+      (SELECT COUNT(*) FROM early_access_applications WHERE status = 'rejected') AS applications_rejected,
+      (SELECT COUNT(*) FROM audit_events) AS audit_events`
+  ).first<AdminOverviewRow>();
+  const r = row ?? {
+    users: 0, verified_users: 0, projects: 0, project_bytes: 0, objects: 0,
+    object_bytes: 0, packs: 0, pack_bytes: 0, members: 0, active_keys: 0,
+    active_sessions: 0, applications_pending: 0, applications_approved: 0,
+    applications_rejected: 0, audit_events: 0,
+  };
+  const caller = await resolveAdmin(env, auth);
+  return json({
+    overview: {
+      callerRole: caller?.role ?? null,
+      users: r.users,
+      verifiedUsers: r.verified_users,
+      projects: r.projects,
+      members: r.members,
+      activeKeys: r.active_keys,
+      activeSessions: r.active_sessions,
+      auditEvents: r.audit_events,
+      applications: {
+        pending: r.applications_pending,
+        approved: r.applications_approved,
+        rejected: r.applications_rejected,
+      },
+      usage: {
+        // Quota basis, same as GET /usage: project files plus objects.
+        storageBytes: r.project_bytes + r.object_bytes,
+        projectBytes: r.project_bytes,
+        objectBytes: r.object_bytes,
+        objects: r.objects,
+        packs: r.packs,
+        packBytes: r.pack_bytes,
+      },
+    },
+  });
+}
+
+interface AdminUserRow {
+  id: string; email: string; email_verified_at: string | null;
+  created_at: string; project_count: number; storage_bytes: number;
+  active_keys: number; last_key_used_at: string | null;
+}
+
+async function adminUsers(
+  _request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  const gate = await adminGate(env, auth);
+  if (gate) return gate;
+  const rows = await env.DB.prepare(
+    `SELECT u.id, u.email, u.email_verified_at, u.created_at,
+      (SELECT COUNT(*) FROM projects p WHERE p.user_id = u.id) AS project_count,
+      (SELECT COALESCE(SUM(size_bytes), 0) FROM projects p WHERE p.user_id = u.id)
+        + (SELECT COALESCE(SUM(size_bytes), 0) FROM storage_objects o WHERE o.user_id = u.id)
+        AS storage_bytes,
+      (SELECT COUNT(*) FROM api_keys k WHERE k.user_id = u.id AND k.revoked_at IS NULL) AS active_keys,
+      (SELECT MAX(last_used_at) FROM api_keys k WHERE k.user_id = u.id) AS last_key_used_at
+     FROM users u ORDER BY u.created_at DESC LIMIT 500`
+  ).all<AdminUserRow>();
+  return json({
+    users: (rows.results ?? []).map((u) => ({
+      id: u.id,
+      email: u.email,
+      emailVerified: u.email_verified_at !== null,
+      createdAt: u.created_at,
+      projectCount: u.project_count,
+      storageBytes: u.storage_bytes,
+      activeKeys: u.active_keys,
+      lastKeyUsedAt: u.last_key_used_at,
+    })),
+  });
+}
+
+interface AdminProjectRow {
+  id: string; name: string; owner_email: string; size_bytes: number;
+  version: number; created_at: string; updated_at: string;
+  member_count: number; object_count: number; object_bytes: number;
+  pack_count: number;
+}
+
+async function adminProjects(
+  _request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  const gate = await adminGate(env, auth);
+  if (gate) return gate;
+  const rows = await env.DB.prepare(
+    `SELECT p.id, p.name, u.email AS owner_email, p.size_bytes, p.version,
+      p.created_at, p.updated_at,
+      (SELECT COUNT(*) FROM project_members m WHERE m.project_id = p.id) AS member_count,
+      (SELECT COUNT(*) FROM storage_objects o WHERE o.project_id = p.id) AS object_count,
+      (SELECT COALESCE(SUM(size_bytes), 0) FROM storage_objects o WHERE o.project_id = p.id) AS object_bytes,
+      (SELECT COUNT(*) FROM change_packs c WHERE c.project_id = p.id) AS pack_count
+     FROM projects p JOIN users u ON u.id = p.user_id
+     ORDER BY p.updated_at DESC LIMIT 500`
+  ).all<AdminProjectRow>();
+  return json({
+    projects: (rows.results ?? []).map((p) => ({
+      id: p.id,
+      name: p.name,
+      ownerEmail: p.owner_email,
+      sizeBytes: p.size_bytes,
+      version: p.version,
+      memberCount: p.member_count,
+      objectCount: p.object_count,
+      objectBytes: p.object_bytes,
+      packCount: p.pack_count,
+      createdAt: p.created_at,
+      updatedAt: p.updated_at,
+    })),
+  });
+}
+
+interface AdminAuditRow {
+  id: string; action: string; detail: string | null; created_at: string;
+  actor_email: string | null; target_email: string | null;
+  project_id: string | null; project_name: string | null;
+}
+
+async function adminAudit(
+  _request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  const gate = await adminGate(env, auth);
+  if (gate) return gate;
+  const rows = await env.DB.prepare(
+    `SELECT a.id, a.action, a.detail, a.created_at, a.project_id,
+      actor.email AS actor_email, target.email AS target_email,
+      p.name AS project_name
+     FROM audit_events a
+     LEFT JOIN users actor ON actor.id = a.actor_user_id
+     LEFT JOIN users target ON target.id = a.target_user_id
+     LEFT JOIN projects p ON p.id = a.project_id
+     ORDER BY a.created_at DESC LIMIT 200`
+  ).all<AdminAuditRow>();
+  return json({
+    events: (rows.results ?? []).map((e) => ({
+      id: e.id,
+      action: e.action,
+      detail: e.detail,
+      actorEmail: e.actor_email,
+      targetEmail: e.target_email,
+      projectId: e.project_id,
+      projectName: e.project_name,
+      createdAt: e.created_at,
+    })),
+  });
+}
+
+
+// --- Admin invites --------------------------------------------------------
+// Super admin invites an admin or moderator by email. The invite link
+// carries a random token and the invitee also gets a temporary
+// password; both rest in D1 as hashes only and die in 48 hours. A new
+// account created from an invite must change the temporary password
+// at first sign in before any admin data leaves. Every step audits.
+const ADMIN_INVITE_TTL_MS = 48 * 60 * 60 * 1000;
+
+async function listAdmins(
+  _request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  const gate = await adminGate(env, auth, "manage");
+  if (gate) return gate;
+  const members = await env.DB.prepare(
+    `SELECT m.user_id, u.email, m.role, m.created_at
+     FROM admin_members m JOIN users u ON u.id = m.user_id
+     ORDER BY m.created_at ASC LIMIT 200`
+  ).all<{ user_id: string; email: string; role: string; created_at: string }>();
+  const invites = await env.DB.prepare(
+    `SELECT id, email, role, created_at, expires_at FROM admin_invites
+     WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > datetime('now')
+     ORDER BY created_at DESC LIMIT 200`
+  ).all<{ id: string; email: string; role: string; created_at: string; expires_at: string }>();
+  return json({
+    superAdmins: superAdminEmails(env).map((email) => ({ email, role: "super_admin" })),
+    members: (members.results ?? []).map((m) => ({
+      userId: m.user_id, email: m.email, role: m.role, createdAt: m.created_at,
+    })),
+    invites: (invites.results ?? []).map((i) => ({
+      id: i.id, email: i.email, role: i.role,
+      createdAt: i.created_at, expiresAt: i.expires_at,
+    })),
+  });
+}
+
+async function createAdminInvite(
+  request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  const gate = await adminGate(env, auth, "manage");
+  if (gate) return gate;
+  const body = await readJsonBody(request);
+  const email = body ? cleanEmail(body.email) : null;
+  const role = body?.role;
+  if (!email || (role !== "admin" && role !== "moderator")) {
+    return jsonError(400, "VALIDATION_FAILED",
+      "Send an email and a role of admin or moderator.");
+  }
+  if (superAdminEmails(env).includes(email)) {
+    return jsonError(400, "VALIDATION_FAILED", "That email is already super admin.");
+  }
+  // A fresh invite retires earlier unused ones for the same email.
+  await env.DB.prepare(
+    "UPDATE admin_invites SET revoked_at = datetime('now') WHERE email = ? AND used_at IS NULL AND revoked_at IS NULL"
+  ).bind(email).run();
+  const raw = new Uint8Array(32);
+  crypto.getRandomValues(raw);
+  const plainToken = "rzb_admin_invite_" + bytesToHex(raw);
+  const tempRaw = new Uint8Array(12);
+  crypto.getRandomValues(tempRaw);
+  const temporaryPassword = "Rzb-" + bytesToHex(tempRaw);
+  const id = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + ADMIN_INVITE_TTL_MS).toISOString();
+  await env.DB.prepare(
+    "INSERT INTO admin_invites (id, email, role, token_hash, temp_password_hash, created_by, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+  ).bind(id, email, role, await hashApiKey(plainToken),
+    await hashPassword(temporaryPassword), auth!.userId, expiresAt).run();
+  await audit(env, null, auth!.userId, "admin.invite.created", null, `${email}:${role}`);
+  const base = (env.APP_BASE_URL || "https://rizzbase.tech").replace(/\/+$/, "");
+  const inviteLink = `${base}/admin-accept?token=${encodeURIComponent(plainToken)}`;
+  let emailSent = false;
+  if (env.RESEND_API_KEY) {
+    try {
+      const response = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          from: env.AUTH_EMAIL_FROM || "Rizzbase <hello@rizzbase.tech>",
+          to: [email],
+          subject: "Your Rizzbase admin invite",
+          text: `Paul invited you as a Rizzbase ${role}.\n\nOpen this link within 48 hours:\n${inviteLink}\n\nTemporary password: ${temporaryPassword}\n\nYou will change it at first sign in.\n\nRizzbase Cloud. Your database. Your device. Your keys.`,
+        }),
+      });
+      emailSent = response.ok;
+    } catch { emailSent = false; }
+  }
+  // Shown once to the super admin so Paul can share it by hand when
+  // email fails. Only hashes rest in D1.
+  return json({
+    invite: { id, email, role, expiresAt, inviteLink, temporaryPassword, emailSent },
+  }, 201);
+}
+
+async function revokeAdminInvite(
+  _request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  const gate = await adminGate(env, auth, "manage");
+  if (gate) return gate;
+  const result = await env.DB.prepare(
+    "UPDATE admin_invites SET revoked_at = datetime('now') WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL"
+  ).bind(params.id).run();
+  if ((result.meta.changes ?? 0) === 0) {
+    return jsonError(404, "NOT_FOUND", "That invite no longer stands.");
+  }
+  await audit(env, null, auth!.userId, "admin.invite.revoked", null, params.id);
+  return json({ ok: true });
+}
+
+async function removeAdminMember(
+  _request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  const gate = await adminGate(env, auth, "manage");
+  if (gate) return gate;
+  const result = await env.DB.prepare(
+    "DELETE FROM admin_members WHERE user_id = ?"
+  ).bind(params.userId).run();
+  if ((result.meta.changes ?? 0) === 0) {
+    return jsonError(404, "NOT_FOUND", "That admin member no longer stands.");
+  }
+  await audit(env, null, auth!.userId, "admin.member.removed", params.userId, null);
+  return json({ ok: true });
+}
+
+async function acceptAdminInvite(
+  request: Request, env: Env, _params: Record<string, string>, _auth: AuthContext | null
+): Promise<Response> {
+  const body = await readJsonBody(request);
+  const email = body ? cleanEmail(body.email) : null;
+  const token = body && typeof body.token === "string" ? body.token : null;
+  const temporaryPassword =
+    body && typeof body.temporaryPassword === "string" ? body.temporaryPassword : null;
+  const invalid = () => jsonError(400, "INVALID_TOKEN",
+    "That invite link or temporary password is invalid, used, or expired.");
+  if (!email || !token || !temporaryPassword) return invalid();
+  if (adminRateLimited(`invite:${email}`)) {
+    return jsonError(429, "RATE_LIMITED", "Too many invite attempts. Wait a minute and try again.");
+  }
+  const invite = await env.DB.prepare(
+    `SELECT id, email, role, temp_password_hash, created_by, expires_at
+     FROM admin_invites
+     WHERE token_hash = ? AND used_at IS NULL AND revoked_at IS NULL
+       AND expires_at > datetime('now')`
+  ).bind(await hashApiKey(token)).first<{
+    id: string; email: string; role: AdminRole;
+    temp_password_hash: string; created_by: string; expires_at: string;
+  }>();
+  if (!invite || invite.email !== email) return invalid();
+  if (!(await verifyPassword(temporaryPassword, invite.temp_password_hash))) {
+    await audit(env, null, invite.created_by, "admin.invite.denied", null, email);
+    return invalid();
+  }
+  let user = await env.DB.prepare(
+    "SELECT id, email, password_hash, created_at, email_verified_at, must_change_password FROM users WHERE email = ?"
+  ).bind(email).first<UserRow>();
+  let mustChange = false;
+  if (!user) {
+    // New account starts on the temporary password, verified by the
+    // invite itself, and must change it before admin data leaves.
+    const id = crypto.randomUUID();
+    await env.DB.prepare(
+      `INSERT INTO users (id, email, password_hash, email_verified_at,
+         must_change_password, temp_password_expires_at)
+       VALUES (?, ?, ?, datetime('now'), 1, ?)`
+    ).bind(id, email, invite.temp_password_hash, invite.expires_at).run();
+    user = { id, email, password_hash: invite.temp_password_hash,
+      created_at: new Date().toISOString(), email_verified_at: new Date().toISOString(),
+      must_change_password: 1 };
+    mustChange = true;
+  }
+  await env.DB.prepare(
+    `INSERT INTO admin_members (user_id, role, invited_by) VALUES (?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET role = excluded.role,
+       invited_by = excluded.invited_by, updated_at = datetime('now')`
+  ).bind(user.id, invite.role, invite.created_by).run();
+  await env.DB.prepare(
+    "UPDATE admin_invites SET used_at = datetime('now') WHERE id = ? AND used_at IS NULL"
+  ).bind(invite.id).run();
+  await audit(env, null, user.id, "admin.invite.accepted", null, `${email}:${invite.role}`);
+  const key = await issueSession(env, user.id);
+  return json({
+    user: { ...userJson(user), adminRole: invite.role, mustChangePassword: mustChange },
+    key, session: key, mustChangePassword: mustChange,
+  });
 }
 
 const routes: Route[] = [
@@ -1902,6 +2398,16 @@ const routes: Route[] = [
   { method: "POST", segments: ["early-access"], requiresAuth: false, handler: applyEarlyAccess },
   { method: "GET", segments: ["admin", "early-access"], requiresAuth: true, handler: listApplications },
   { method: "POST", segments: ["admin", "early-access", ":id"], requiresAuth: true, handler: reviewApplication },
+  { method: "GET", segments: ["admin", "overview"], requiresAuth: true, handler: adminOverview },
+  { method: "GET", segments: ["admin", "users"], requiresAuth: true, handler: adminUsers },
+  { method: "GET", segments: ["admin", "projects"], requiresAuth: true, handler: adminProjects },
+  { method: "GET", segments: ["admin", "audit"], requiresAuth: true, handler: adminAudit },
+  { method: "GET", segments: ["admin", "admins"], requiresAuth: true, handler: listAdmins },
+  { method: "POST", segments: ["admin", "invites"], requiresAuth: true, handler: createAdminInvite },
+  { method: "DELETE", segments: ["admin", "invites", ":id"], requiresAuth: true, handler: revokeAdminInvite },
+  { method: "DELETE", segments: ["admin", "admins", ":userId"], requiresAuth: true, handler: removeAdminMember },
+  { method: "POST", segments: ["admin", "invites", "accept"], requiresAuth: false, handler: acceptAdminInvite },
+  { method: "POST", segments: ["auth", "change-password"], requiresAuth: true, handler: changePassword },
 ];
 
 function matchSegments(
