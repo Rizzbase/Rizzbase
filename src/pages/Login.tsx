@@ -4,7 +4,7 @@ import type { PageProps } from "../types"
 import { Icon, Logo, ThemeToggle } from "../components/ui"
 import { CloudApiError, login, storeCloudSession } from "../cloud-api"
 
-// Rizzbase Cloud log in. Reached by direct link only (/#/login): nothing on
+// Rizzbase Cloud log in. Reached by direct link only (/login): nothing on
 // the public site links here. On success the returned Dashboard key is
 // stored and the browser lands on the cloud dashboard.
 export default function Login({ theme, toggle, go }: PageProps) {
@@ -21,7 +21,7 @@ export default function Login({ theme, toggle, go }: PageProps) {
     try {
       const result = await login(email, password)
       storeCloudSession(result.user.email, result.key.apiKey)
-      window.location.hash = "/cloud"
+      window.location.assign("/cloud")
     } catch (err) {
       setError(
         err instanceof CloudApiError
@@ -86,7 +86,7 @@ export default function Login({ theme, toggle, go }: PageProps) {
           <button
             type="button"
             onClick={() => {
-              window.location.hash = "/reset-password"
+              window.location.assign("/reset-password")
             }}
           >
             Reset it by email

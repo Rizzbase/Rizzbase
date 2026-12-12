@@ -108,8 +108,8 @@ export function clearCloudSession(): void {
 }
 
 function goToLogin(): void {
-  if (window.location.hash !== "#/login") {
-    window.location.hash = "/login"
+  if (window.location.pathname !== "/login") {
+    window.location.assign("/login")
   }
 }
 
@@ -365,4 +365,46 @@ export async function revokeKey(id: string): Promise<void> {
 
 export async function getUsage(): Promise<CloudUsage> {
   return request<CloudUsage>("/usage")
+}
+
+export interface EarlyAccessApplication {
+  id: string
+  name: string
+  email: string
+  company: string | null
+  github: string | null
+  useCase: string
+  reason: string
+  status: "pending" | "approved" | "rejected"
+  createdAt: string
+  reviewedAt: string | null
+}
+
+export async function applyEarlyAccess(input: {
+  name: string
+  email: string
+  company?: string
+  github?: string
+  useCase: string
+  reason: string
+}): Promise<{ status: string }> {
+  return request("/early-access", { method: "POST", body: input, auth: false })
+}
+
+export async function listApplications(): Promise<EarlyAccessApplication[]> {
+  const body = await request<{ applications: EarlyAccessApplication[] }>(
+    "/admin/early-access",
+  )
+  return body.applications
+}
+
+export async function reviewApplication(
+  id: string,
+  status: "approved" | "rejected",
+): Promise<EarlyAccessApplication> {
+  const body = await request<{ application: EarlyAccessApplication }>(
+    `/admin/early-access/${encodeURIComponent(id)}`,
+    { method: "POST", body: { status } },
+  )
+  return body.application
 }

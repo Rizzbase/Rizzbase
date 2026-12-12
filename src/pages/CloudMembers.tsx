@@ -20,7 +20,7 @@ function errorText(err: unknown, fallback: string): string {
   return err instanceof CloudApiError ? err.message : fallback
 }
 
-// Project members (/#/cloud/members). Owner manages editor and viewer
+// Project members (/cloud/members). Owner manages editor and viewer
 // roles by email and reads the audit log. Every member may read the
 // list. The server enforces roles on every route; this page only
 // mirrors that, it never grants anything by itself.
@@ -50,7 +50,7 @@ export default function CloudMembers({ theme, toggle, go }: PageProps) {
       const list = await listProjects()
       setProjects(list)
       const wanted = new URLSearchParams(
-        window.location.hash.split("?")[1] ?? "",
+        window.location.search.slice(1),
       ).get("project")
       const first = list.find((p) => p.id === wanted) ?? list[0]
       if (first) {
@@ -67,7 +67,7 @@ export default function CloudMembers({ theme, toggle, go }: PageProps) {
 
   useEffect(() => {
     if (!getStoredCloudKey()) {
-      window.location.hash = "/login"
+      window.location.assign("/login")
       return
     }
     void load()
@@ -133,7 +133,7 @@ export default function CloudMembers({ theme, toggle, go }: PageProps) {
             className="cloud-nav-btn"
             type="button"
             onClick={() => {
-              window.location.hash = "/cloud"
+              window.location.assign("/cloud")
             }}
           >
             PROJECTS
@@ -142,7 +142,7 @@ export default function CloudMembers({ theme, toggle, go }: PageProps) {
             className="cloud-nav-btn"
             type="button"
             onClick={() => {
-              window.location.hash = "/cloud/keys"
+              window.location.assign("/cloud/keys")
             }}
           >
             API KEYS

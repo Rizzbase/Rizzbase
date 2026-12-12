@@ -99,14 +99,14 @@ export function Sidebar({
         </button>
         <button
           onClick={() => {
-            window.location.hash = "/docs/cli"
+            window.location.assign("/docs/cli")
           }}
         >
           <Icon name="data" /> Queries
         </button>
         <button
           onClick={() => {
-            window.location.hash = "/docs/security"
+            window.location.assign("/docs/security")
           }}
         >
           <Icon name="rules" /> Encryption

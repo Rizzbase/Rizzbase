@@ -11,7 +11,7 @@ export default function Verify({ theme, toggle, go }: PageProps) {
 
   useEffect(() => {
     const token = new URLSearchParams(
-      window.location.hash.split("?")[1] ?? "",
+      window.location.search.slice(1),
     ).get("token")
     if (!token) {
       setState("failed")
@@ -66,7 +66,7 @@ export default function Verify({ theme, toggle, go }: PageProps) {
             className="btn"
             type="button"
             onClick={() => {
-              window.location.hash = "/cloud"
+              window.location.assign("/cloud")
             }}
           >
             OPEN DASHBOARD <Icon name="arrow" />
