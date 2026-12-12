@@ -3,6 +3,7 @@ import type { ChangeEvent, FormEvent } from "react"
 import type { PageProps } from "../types"
 import { Icon, Logo, ThemeToggle } from "../components/ui"
 import {
+  changePassword,
   CloudApiError,
   createProject,
   downloadFile,
@@ -49,17 +50,29 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
   const [busyId, setBusyId] = useState("")
   const [me, setMe] = useState<CloudUser | null>(null)
   const [resending, setResending] = useState(false)
+  const [mustChange, setMustChange] = useState(false)
+  const [currentPassword, setCurrentPassword] = useState("")
+  const [newPassword, setNewPassword] = useState("")
+  const [changing, setChanging] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const pushTargetRef = useRef<CloudProject | null>(null)
 
   const load = useCallback(async () => {
     try {
-      const [usageResult, projectResult, meResult] = await Promise.all([
+      const meResult = await getMe().catch(() => null)
+      setMe(meResult)
+      // A temporary password stops here. The server refuses every
+      // cloud route until it changes, so show only the change form.
+      if (meResult?.mustChangePassword) {
+        setMustChange(true)
+        setLoadError("")
+        return
+      }
+      setMustChange(false)
+      const [usageResult, projectResult] = await Promise.all([
         getUsage(),
         listProjects(),
-        getMe().catch(() => null),
       ])
-      setMe(meResult)
       setUsage(usageResult)
       setProjects(projectResult)
       setLoadError("")
@@ -77,6 +90,24 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
     }
     void load()
   }, [load])
+
+  const handleChangePassword = async (event: FormEvent) => {
+    event.preventDefault()
+    if (changing) return
+    setActionError("")
+    setChanging(true)
+    try {
+      await changePassword(currentPassword, newPassword)
+      setCurrentPassword("")
+      setNewPassword("")
+      setMustChange(false)
+      await load()
+    } catch (err) {
+      setActionError(errorText(err, "The password could not be changed."))
+    } finally {
+      setChanging(false)
+    }
+  }
 
   const handleCreate = async (event: FormEvent) => {
     event.preventDefault()
@@ -224,7 +255,52 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
           <p>Encrypted .rizz files, synced through the mini cloud. The server only ever stores ciphertext.</p>
         </div>
 
-        {me && me.emailVerified === false ? (
+        {mustChange ? (
+          <section className="cloud-panel">
+            <div className="card-title">
+              <span>CHANGE YOUR TEMPORARY PASSWORD</span>
+              <b>FIRST SIGN IN</b>
+            </div>
+            <p>
+              Your account arrived on a temporary password. Set your own
+              password now; the cloud opens straight after.
+            </p>
+            <form onSubmit={handleChangePassword}>
+              <label>
+                <span>TEMPORARY PASSWORD</span>
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  required
+                  value={currentPassword}
+                  onChange={(event) => setCurrentPassword(event.target.value)}
+                  placeholder="From your approval email"
+                />
+              </label>
+              <label>
+                <span>NEW PASSWORD</span>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  required
+                  minLength={10}
+                  maxLength={128}
+                  value={newPassword}
+                  onChange={(event) => setNewPassword(event.target.value)}
+                  placeholder="10 to 128 characters"
+                />
+              </label>
+              {actionError ? (
+                <p className="cloud-error" role="alert">{actionError}</p>
+              ) : null}
+              <button className="btn" type="submit" disabled={changing}>
+                {changing ? "CHANGING…" : "SET MY PASSWORD"} <Icon name="arrow" />
+              </button>
+            </form>
+          </section>
+        ) : null}
+
+        {!mustChange && me && me.emailVerified === false ? (
           <p className="cloud-warning" role="status">
             Verify {me.email} to secure this account.{" "}
             <button
@@ -265,6 +341,8 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
           </section>
         ) : null}
 
+        {!mustChange ? (
+        <>
         <section className="cloud-panel">
           <div className="card-title">
             <span>NEW PROJECT</span>
@@ -356,6 +434,8 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
             </div>
           )}
         </section>
+        </>
+        ) : null}
         <input
           ref={fileInputRef}
           type="file"

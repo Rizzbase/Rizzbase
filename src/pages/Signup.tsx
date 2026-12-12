@@ -11,6 +11,10 @@ import { CloudApiError, signup, storeCloudSession } from "../cloud-api"
 // sides are set, sign up is gated by Turnstile.
 const TURNSTILE_SITE_KEY = "0x4AAAAAAGe1Q5qe0hkYZoNO"
 
+// No public sign up before launch. The server refuses sign up too;
+// this screen is the honest face of that gate, not the gate itself.
+const CLOUD_LAUNCH_AT = Date.parse("2027-01-01T00:00:00+01:00")
+
 declare global {
   interface Window {
     turnstile?: {
@@ -85,6 +89,52 @@ export default function Signup({ theme, toggle, go }: PageProps) {
     } finally {
       setBusy(false)
     }
+  }
+
+  if (Date.now() < CLOUD_LAUNCH_AT) {
+    return (
+      <main className="auth-page">
+        <div className="auth-top">
+          <Logo onClick={() => go("home")} onDark={theme === "dark"} />
+          <ThemeToggle theme={theme} toggle={toggle} />
+        </div>
+        <div className="auth-scribble one">✦</div>
+        <div className="auth-scribble two">↗</div>
+        <section className="auth-card">
+          <div className="auth-badge">RIZZBASE CLOUD</div>
+          <h1>
+            NOT AVAILABLE
+            <br />
+            <span>UNTIL 1 JANUARY 2027.</span>
+          </h1>
+          <p>
+            Rizzbase Cloud is in free early access for approved developers.
+            There is no public sign up yet. Approved users get a temporary
+            password by email and change it at first sign in.
+          </p>
+          <button
+            className="btn"
+            type="button"
+            onClick={() => window.location.assign("/apply")}
+          >
+            APPLY FOR EARLY ACCESS <Icon name="arrow" />
+          </button>
+          <p className="auth-switch">
+            Already approved?{" "}
+            <button
+              type="button"
+              onClick={() => window.location.assign("/login")}
+            >
+              Sign in
+            </button>
+          </p>
+        </section>
+        <div className="auth-quote">
+          “local files. encrypted. cloud in sync.”
+          <b>— Rizzbase Cloud</b>
+        </div>
+      </main>
+    )
   }
 
   return (

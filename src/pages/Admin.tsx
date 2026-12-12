@@ -59,6 +59,7 @@ export default function Admin({ theme, toggle, go }: PageProps) {
   const [inviteEmail, setInviteEmail] = useState("")
   const [inviteRole, setInviteRole] = useState<"admin" | "moderator">("moderator")
   const [createdInvite, setCreatedInvite] = useState<CreatedAdminInvite | null>(null)
+  const [reviewNotice, setReviewNotice] = useState("")
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -108,8 +109,17 @@ export default function Admin({ theme, toggle, go }: PageProps) {
   const review = async (id: string, status: "approved" | "rejected") => {
     setBusy(id)
     try {
-      const updated = await reviewApplication(id, status)
+      const result = await reviewApplication(id, status)
+      const updated = result.application
       setApps((rows) => rows.map((r) => (r.id === id ? updated : r)))
+      setReviewNotice(
+        status === "approved" && result.temporaryPassword
+          ? `${result.emailSent ? "Approval emailed. " : "Email did not leave. "}` +
+            `Temporary password for ${updated.email}, shown once: ${result.temporaryPassword}`
+          : status === "approved"
+            ? `Approved ${updated.email}. They sign in with their existing password.`
+            : "",
+      )
       setOverview((o) => o ? {
         ...o,
         applications: {
@@ -221,6 +231,7 @@ export default function Admin({ theme, toggle, go }: PageProps) {
         </div>
 
         {error ? <p className="cloud-error" role="alert">{error}</p> : null}
+        {reviewNotice ? <p className="cloud-notice" role="status">{reviewNotice}</p> : null}
         {loading ? <p className="cloud-empty">Loading the portal…</p> : null}
 
         {overview || mustChange ? (
