@@ -76,6 +76,8 @@ Deploy note for packs: apply `cloud/migrations/0002_change_packs.sql` to D1 befo
 
 Admin means the caller email is on `ADMIN_EMAILS` on the Worker, defaulting to `paul@rizzbase.tech` and `pauladamu600@gmail.com`. A signed in non admin gets 403 `FORBIDDEN` on every admin route. The portal page lives at `/admin`, unlisted with no public link.
 
+Admin security, since this repo is open source: the check runs on the server on every admin call, so hiding the page is never the protection. Admin needs a dashboard session, never a long lived API key, and the session must be under 12 hours old even though dashboard sessions live 30 days. Admin calls rate limit at 120 per minute per account in the Worker, with the Cloudflare rate limiting rule as the outer wall. Denied admin attempts and every approve or reject write audit events. API answers carry `Cache-Control: no-store`. No secret lives in code: passwords, keys and tokens rest in D1 as hashes only, and provider secrets rest in Worker secrets.
+
 ## Errors
 
 Every error answers with the same shape:

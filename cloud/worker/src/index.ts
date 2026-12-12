@@ -121,7 +121,13 @@ interface ProjectRow {
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      // API answers carry account facts, admin ones most of all.
+      // Nothing here may sit in a shared or browser cache.
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    },
   });
 }
 
@@ -595,7 +601,13 @@ async function notifyRoom(
     await stub.fetch("https://room/notify", {
       method: "POST",
       body: JSON.stringify(notice),
-      headers: { "content-type": "application/json" },
+      headers: {
+      "content-type": "application/json",
+      // API answers carry account facts, admin ones most of all.
+      // Nothing here may sit in a shared or browser cache.
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    },
     });
   } catch {
     // A missed notice is never data loss. The pack is stored and ordered,
@@ -1809,10 +1821,27 @@ async function applyEarlyAccess(
 }
 
 async function requireAdmin(env: Env, auth: AuthContext | null): Promise<boolean> {
-  if (!auth) return false;
-  const row = await env.DB.prepare("SELECT email FROM users WHERE id = ?")
-    .bind(auth.userId).first<{ email: string }>();
+  // Server side check on every admin call. The page hiding itself is
+  // not security: a caller with a valid login but a non admin email
+  // gets 403 from the API itself, whatever client they use.
+  // Admin also needs a dashboard session, never a long lived API key,
+  // and that session must be fresh: logins rotate one session with a
+  // 30 day expiry, and admin access stops 12 hours after login even
+  // though the session itself still works for the normal dashboard.
+  if (!auth || !auth.sessionId) return false;
+  const row = await env.DB.prepare(
+    `SELECT u.email FROM users u
+     JOIN sessions s ON s.user_id = u.id
+     WHERE u.id = ? AND s.id = ? AND s.revoked_at IS NULL
+       AND s.expires_at > datetime('now')
+       AND s.created_at > datetime('now', '-12 hours')`
+  ).bind(auth.userId, auth.sessionId).first<{ email: string }>();
   if (!row) return false;
+  // The allowlist lives in Worker config, never in shipped code beyond
+  // Paul own two addresses as the documented default. No secret of
+  // any kind is stored in this open source repo: keys, tokens and
+  // passwords rest in D1 as hashes only, and provider secrets rest
+  // in Worker secrets.
   const admins = (env.ADMIN_EMAILS || "paul@rizzbase.tech,pauladamu600@gmail.com")
     .split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
   return admins.includes(row.email.toLowerCase());
@@ -1821,9 +1850,8 @@ async function requireAdmin(env: Env, auth: AuthContext | null): Promise<boolean
 async function listApplications(
   _request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
 ): Promise<Response> {
-  if (!(await requireAdmin(env, auth))) {
-    return jsonError(403, "FORBIDDEN", "Only the Rizzbase admin can review applications.");
-  }
+  const gate = await adminGate(env, auth);
+  if (gate) return gate;
   const rows = await env.DB.prepare(
     "SELECT * FROM early_access_applications ORDER BY created_at DESC LIMIT 500"
   ).all<ApplicationRow>();
@@ -1833,9 +1861,8 @@ async function listApplications(
 async function reviewApplication(
   request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null
 ): Promise<Response> {
-  if (!(await requireAdmin(env, auth))) {
-    return jsonError(403, "FORBIDDEN", "Only the Rizzbase admin can review applications.");
-  }
+  const gate = await adminGate(env, auth);
+  if (gate) return gate;
   const body = await readJsonBody(request);
   const status = body?.status;
   if (status !== "approved" && status !== "rejected") {
@@ -1877,8 +1904,32 @@ async function reviewApplication(
 // ever returns password hashes, key hashes, token hashes or file bytes:
 // counts, sizes and routing facts only, same as the rest of the API.
 
+// Per account admin rate limit. The counter lives in this Worker
+// isolate, so it blunts bursts and credential stuffing against the
+// admin routes without a new table; the Cloudflare rate limiting
+// rule on api.rizzbase.tech stays the outer wall in production.
+const adminHits = new Map<string, { count: number; resetAt: number }>();
+const ADMIN_LIMIT_PER_MINUTE = 120;
+
+function adminRateLimited(userId: string): boolean {
+  const now = Date.now();
+  const hit = adminHits.get(userId);
+  if (!hit || hit.resetAt <= now) {
+    adminHits.set(userId, { count: 1, resetAt: now + 60_000 });
+    return false;
+  }
+  hit.count += 1;
+  return hit.count > ADMIN_LIMIT_PER_MINUTE;
+}
+
 async function adminGate(env: Env, auth: AuthContext | null): Promise<Response | null> {
+  if (auth && adminRateLimited(auth.userId)) {
+    return jsonError(429, "RATE_LIMITED", "Too many admin calls. Wait a minute and try again.");
+  }
   if (await requireAdmin(env, auth)) return null;
+  // Denied admin attempts land in the audit log with the actor, so
+  // probing the portal leaves a trail Paul can read in the portal.
+  if (auth) await audit(env, null, auth.userId, "admin.denied", null, null);
   return jsonError(403, "FORBIDDEN", "Only the Rizzbase admin can open the admin portal.");
 }
 

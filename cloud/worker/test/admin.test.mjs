@@ -31,6 +31,11 @@ function fakeEnv() {
         applications_rejected: 0, audit_events: auditRows.length,
       };
       if (sql.includes("FROM early_access_applications WHERE id")) return apps.find(a => a.id === args[0]) ?? null;
+      if (sql.includes("JOIN sessions")) {
+        const u = users.find(x => x.id === args[0]);
+        const sess = sessions.find(x => x.id === args[1] && x.user_id === args[0] && !x.revoked_at);
+        return u && sess ? { email: u.email } : null;
+      }
       if (sql.includes("FROM users WHERE id")) return users.find(u => u.id === args[0]) ?? null;
       if (sql.includes("FROM sessions")) {
         for (const s of sessions) if (!s.token_hash) s.token_hash = await hash(s.id === "s1" ? "rzb_sess_admin" : "rzb_sess_user");
@@ -104,4 +109,22 @@ test("reviewing an application writes an audit event the portal can read", async
   const audit = await (await call(env, "GET", "/admin/audit", null, "rzb_sess_admin")).json();
   assert.equal(audit.events[0].action, "early_access.rejected");
   assert.equal(audit.events[0].actorEmail, "paul@rizzbase.tech");
+});
+
+test("admin needs a session, denied attempts audit, bursts rate limit", async () => {
+  const { env, auditRows } = fakeEnv();
+  // A plain API key never opens admin, even for the admin account:
+  // the fake has no api_keys row, so auth itself refuses, and a key
+  // that did authenticate would still fail the session check.
+  assert.equal((await call(env, "GET", "/admin/overview", null, "rzb_some_api_key")).status, 401);
+  assert.equal((await call(env, "GET", "/admin/overview", null, "rzb_sess_user")).status, 403);
+  assert.equal(auditRows.at(-1).action, "admin.denied");
+  const res = await call(env, "GET", "/admin/overview", null, "rzb_sess_admin");
+  assert.equal(res.headers.get("cache-control"), "no-store");
+  let limited = 0;
+  for (let i = 0; i < 130; i++) {
+    const r = await call(env, "GET", "/admin/overview", null, "rzb_sess_admin");
+    if (r.status === 429) limited++;
+  }
+  assert.ok(limited > 0, "burst never hit the admin rate limit");
 });
