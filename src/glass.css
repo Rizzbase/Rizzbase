@@ -796,3 +796,6 @@
 .admin-row .cloud-project-main span{display:block}
 .cloud-project-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
 @media (max-width:640px){.admin-stats{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}}
+.admin-search select{min-height:52px;padding:0 16px;border-radius:16px;background:var(--fill);border:1px solid var(--line);color:var(--text);font-size:15px;font-weight:600}
+.cloud-key-box{display:grid;gap:10px;margin-top:16px}
+.cloud-key-box code{overflow-wrap:anywhere}

@@ -6,6 +6,8 @@ CREATE TABLE users (
   email TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
   email_verified_at TEXT,
+  must_change_password INTEGER NOT NULL DEFAULT 0,
+  temp_password_expires_at TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -141,3 +143,30 @@ CREATE TABLE early_access_applications (
   reviewed_at TEXT,
   reviewed_by TEXT
 );
+
+-- Admin roles and invites (migration 0008). Super admin is Paul via
+-- ADMIN_EMAILS; invited admin and moderator rows rest here. Invite
+-- tokens and temporary passwords rest as hashes only.
+-- users also gains must_change_password and temp_password_expires_at.
+CREATE TABLE admin_members (
+  user_id TEXT PRIMARY KEY REFERENCES users (id),
+  role TEXT NOT NULL CHECK (role IN ('admin', 'moderator')),
+  invited_by TEXT REFERENCES users (id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE admin_invites (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('admin', 'moderator')),
+  token_hash TEXT NOT NULL UNIQUE,
+  temp_password_hash TEXT NOT NULL,
+  created_by TEXT NOT NULL REFERENCES users (id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  revoked_at TEXT
+);
+
+CREATE INDEX idx_admin_invites_email ON admin_invites (email, expires_at);

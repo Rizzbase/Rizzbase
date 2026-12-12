@@ -10,6 +10,8 @@ export interface CloudUser {
   createdAt: string
   emailVerified?: boolean
   emailVerifiedAt?: string | null
+  mustChangePassword?: boolean
+  adminRole?: AdminRole | null
 }
 
 export type CloudRole = "owner" | "editor" | "viewer"
@@ -410,6 +412,7 @@ export async function reviewApplication(
 }
 
 export interface AdminOverview {
+  callerRole: AdminRole | null
   users: number
   verifiedUsers: number
   projects: number
@@ -482,4 +485,80 @@ export async function listAdminProjects(): Promise<AdminProject[]> {
 export async function listAdminAudit(): Promise<AdminAuditEvent[]> {
   const body = await request<{ events: AdminAuditEvent[] }>("/admin/audit")
   return body.events
+}
+
+export type AdminRole = "super_admin" | "admin" | "moderator"
+
+export interface AdminMemberRow {
+  userId: string
+  email: string
+  role: AdminRole
+  createdAt: string
+}
+
+export interface AdminInviteRow {
+  id: string
+  email: string
+  role: AdminRole
+  createdAt: string
+  expiresAt: string
+}
+
+export interface CreatedAdminInvite extends AdminInviteRow {
+  inviteLink: string
+  temporaryPassword: string
+  emailSent: boolean
+}
+
+export async function listAdmins(): Promise<{
+  superAdmins: { email: string; role: AdminRole }[]
+  members: AdminMemberRow[]
+  invites: AdminInviteRow[]
+}> {
+  return request("/admin/admins")
+}
+
+export async function createAdminInvite(
+  email: string,
+  role: "admin" | "moderator",
+): Promise<CreatedAdminInvite> {
+  const body = await request<{ invite: CreatedAdminInvite }>("/admin/invites", {
+    method: "POST",
+    body: { email, role },
+  })
+  return body.invite
+}
+
+export async function revokeAdminInvite(id: string): Promise<void> {
+  await request<{ ok: boolean }>(`/admin/invites/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  })
+}
+
+export async function removeAdminMember(userId: string): Promise<void> {
+  await request<{ ok: boolean }>(`/admin/admins/${encodeURIComponent(userId)}`, {
+    method: "DELETE",
+  })
+}
+
+export async function acceptAdminInvite(input: {
+  token: string
+  email: string
+  temporaryPassword: string
+}): Promise<CloudAuthResult & { mustChangePassword: boolean }> {
+  return request("/admin/invites/accept", {
+    method: "POST",
+    body: input,
+    auth: false,
+  })
+}
+
+export async function changePassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  await request<{ ok: boolean }>("/auth/change-password", {
+    method: "POST",
+    body: { currentPassword, newPassword },
+  })
 }
