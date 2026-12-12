@@ -1590,10 +1590,17 @@ async function signup(
     .bind(id)
     .first<UserRow>();
 
-  const key = await issueApiKey(env, id, "Default");
+  const defaultKey = await issueApiKey(env, id, "Default");
+  // Sign up must land on a dashboard session, same as login. Returning
+  // the Default API key here left the site holding a long lived key,
+  // and admin routes rightly refuse API keys, so a fresh super admin
+  // account was denied until it logged out and back in.
+  const session = await issueSession(env, id);
   const verifyToken = await issueAuthToken(env, id, "verify");
   const verificationEmailSent = await sendAuthEmail(env, email, "verify", verifyToken);
-  return json({ user: userJson(row!), key, verificationEmailSent }, 201);
+  return json({
+    user: userJson(row!), key: session, session, defaultKey, verificationEmailSent,
+  }, 201);
 }
 
 

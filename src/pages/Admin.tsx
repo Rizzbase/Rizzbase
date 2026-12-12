@@ -46,6 +46,7 @@ export default function Admin({ theme, toggle, go }: PageProps) {
   const [projects, setProjects] = useState<AdminProject[]>([])
   const [events, setEvents] = useState<AdminAuditEvent[]>([])
   const [error, setError] = useState("")
+  const [denied, setDenied] = useState(false)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState("")
   const [query, setQuery] = useState("")
@@ -81,8 +82,16 @@ export default function Admin({ theme, toggle, go }: PageProps) {
         setInvites(admins.invites)
       }
       setError("")
+      setDenied(false)
     } catch (err) {
-      setError(err instanceof CloudApiError ? err.message : "Could not load the admin portal.")
+      // A refused account sees a plain Access denied screen. No tabs,
+      // no portal chrome, nothing to poke at.
+      if (err instanceof CloudApiError && err.status === 403 && err.code === "FORBIDDEN") {
+        setDenied(true)
+        setError("")
+      } else {
+        setError(err instanceof CloudApiError ? err.message : "Could not load the admin portal.")
+      }
     } finally {
       setLoading(false)
     }
@@ -171,6 +180,27 @@ export default function Admin({ theme, toggle, go }: PageProps) {
     ["Active sessions", String(overview.activeSessions)],
   ] : []
 
+  if (denied) {
+    return (
+      <main className="cloud-page admin-page">
+        <header className="cloud-topbar">
+          <Logo onClick={() => go("home")} onDark={theme === "dark"} />
+          <div className="cloud-topbar-actions">
+            <span className="cloud-email">{getStoredCloudEmail() ?? ""}</span>
+            <button className="cloud-nav-btn" type="button" onClick={() => void logout()}>Log out</button>
+            <ThemeToggle theme={theme} toggle={toggle} />
+          </div>
+        </header>
+        <div className="cloud-wrap admin-wrap">
+          <div className="cloud-heading">
+            <h1>Access <span>denied</span></h1>
+            <p>This account is not an admin. Sign in with an admin account to open the portal.</p>
+          </div>
+        </div>
+      </main>
+    )
+  }
+
   return (
     <main className="cloud-page admin-page">
       <header className="cloud-topbar">
@@ -193,6 +223,7 @@ export default function Admin({ theme, toggle, go }: PageProps) {
         {error ? <p className="cloud-error" role="alert">{error}</p> : null}
         {loading ? <p className="cloud-empty">Loading the portal…</p> : null}
 
+        {overview || mustChange ? (
         <nav className="admin-tabs" aria-label="Admin sections">
           {TABS.filter((t) => t.id !== "admins" || overview?.callerRole === "super_admin").map((t) => (
             <button key={t.id} type="button"
@@ -204,6 +235,7 @@ export default function Admin({ theme, toggle, go }: PageProps) {
             </button>
           ))}
         </nav>
+        ) : null}
 
         {tab === "applicants" || tab === "users" || tab === "projects" ? (
           <label className="admin-search">
