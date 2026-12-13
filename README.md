@@ -1,28 +1,31 @@
 <p align="center">
-  <a href="https://github.com/Rizzbase/Rizzbase">
-    <img src="public/brand/rizzbase-wordmark-on-dark.svg" alt="Rizzbase" width="270" />
-  </a>
+  <a href="https://rizzbase.tech"><img src="public/brand/rizzbase-wordmark-on-dark.svg" alt="Rizzbase" width="270" /></a>
 </p>
 
-<p align="center">
-  <strong>Local-first storage. Your data stays on your machine.</strong><br />
-  Encrypted Projects in a V1 file or V2 paged directory. No hosted database, accounts, or realtime service.
-</p>
+<h1 align="center">The database that never phones home.</h1>
+
+<p align="center"><strong>One encrypted file. Your device. Your keys.</strong><br/>
+Local first encrypted database for Node, Python and Go. No account and no server for local use.</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/LOCAL--FIRST-PRIVATE%20BY%20DESIGN-0B0F0E?style=for-the-badge&labelColor=0B0F0E&color=38BFA2" alt="Local-first, private by design" />
-  <img src="https://img.shields.io/badge/ENCRYPTION-AES--256--GCM-0B0F0E?style=for-the-badge&labelColor=0B0F0E&color=38BFA2" alt="AES-256-GCM encryption" />
-  <a href="https://github.com/Rizzbase/Rizzbase/releases/tag/studio-v1.0.0">
-    <img src="https://img.shields.io/badge/STUDIO-WINDOWS%20APP-0B0F0E?style=for-the-badge&labelColor=0B0F0E&color=38BFA2" alt="Download Rizzbase Studio for Windows" />
-  </a>
+  <a href="https://rizzbase.tech"><strong>Try the live playground</strong></a> ·
+  <a href="#60-second-quick-start"><strong>Quick start</strong></a> ·
+  <a href="https://apps.microsoft.com/detail/9NQ8QR91VZ52"><strong>Studio on Microsoft Store</strong></a> ·
+  <a href="docs/node-sdk.md"><strong>Docs</strong></a>
 </p>
 
-<p align="center">
-  <a href="#technology-stack"><strong>Technology stack</strong></a> ·
-  <a href="#install"><strong>Install</strong></a> ·
-  <a href="#rizzbase-studio"><strong>Rizzbase Studio</strong></a> ·
-  <a href="docs/node-sdk.md"><strong>Documentation</strong></a>
-</p>
+<p align="center"><img src="docs/assets/demo.svg" alt="Rizzbase demo. Install, create one encrypted file, wrong passphrase opens nothing." width="820" /></p>
+
+```sh
+npm install rizzbase
+# or: python -m pip install rizzbase
+```
+
+AES 256 GCM with PBKDF2 HMAC SHA256 at 600,000 rounds. Wrong passphrase fails closed. There is no recovery back door.
+
+> Cloud sync, storage, roles and auth are built and in gated early access. Apply at [rizzbase.tech/apply](https://rizzbase.tech/apply). Local use needs none of it.
+
+If this shape fits your app, a star helps other developers find it.
 
 ## Why Rizzbase?
 
@@ -53,9 +56,10 @@ JSON backups remain plaintext with a 64 MiB limit. See [V2 storage](docs/format-
 The React web preview uses sample data. The separate Wails Studio app works
 with real local Projects.
 
-The separate Mini Cloud is planned and is not currently part of the available
-SDKs or a hosted service. See the [cloud overview](cloud/README.md) and
-[cloud specification](cloud/SPEC.md) for its scope and setup details.
+Rizzbase Cloud adds encrypted sync, storage, roles and auth in gated early
+access ahead of the 1 January 2027 launch. The server stores ciphertext
+only. See the [cloud overview](cloud/README.md) and apply at
+[rizzbase.tech/apply](https://rizzbase.tech/apply).
 
 ## Technology stack
 
@@ -355,8 +359,8 @@ the imported project before switching applications. See the
 - Performance depends on encrypted Project size; see the
   [measured engine benchmarks](docs/benchmarks.md) before choosing a Lobby
   capacity.
-- Rizzbase is local-only: no realtime, cloud storage, multi-user access, or
-  remote backup. The browser UI remains a sample-data preview; Studio is the
+- Local Projects need no realtime, cloud storage, multi-user access, or
+  remote backup. Cloud is optional and gated. The browser UI remains a sample-data preview; Studio is the
   local desktop interface.
 
 ## Develop this repository
