@@ -905,3 +905,42 @@
   .cloud-menu,.cloud-menu-item{animation:none}
   .cloud-menu-toggle{transition:none}
 }
+
+/* Cloud dashboard pages and full hamburger map. The menu is the map
+   on every screen size, so inline actions never crowd the top bar. */
+.cloud-menu-shell{display:block}
+.cloud-nav-inline{display:none}
+.cloud-menu{width:min(340px,calc(100vw - 24px));max-height:min(78vh,640px);overflow-y:auto}
+.cloud-menu-item{display:grid;gap:2px;align-content:center;padding:10px 16px;text-align:left}
+.cloud-menu-item small{color:var(--text-faint);font-size:12px;font-weight:600;letter-spacing:0}
+.cloud-menu-item.active{background:var(--fill);border-color:var(--line);color:var(--accent)}
+.cloud-picker{display:flex;flex-wrap:wrap;gap:14px;align-items:end;padding:18px 20px}
+.cloud-picker label{display:grid;gap:8px;flex:1;min-width:min(260px,100%)}
+.cloud-picker label>span,.cloud-form label>span{font-size:10px;font-weight:900;letter-spacing:.1em;color:var(--text-faint)}
+.cloud-picker select,.cloud-form input{min-height:50px;padding:0 14px;border-radius:14px;background:var(--fill);border:1px solid var(--line);color:var(--text);font:inherit;font-weight:700;width:100%;box-sizing:border-box}
+.cloud-rows{display:grid}
+.cloud-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:15px 20px;border-bottom:1px solid var(--line);text-align:left}
+.cloud-row:last-child{border-bottom:0}
+.cloud-row span{min-width:0;overflow-wrap:anywhere}
+.cloud-row small{display:block;margin-top:3px;color:var(--text-faint);font-size:12px}
+.cloud-row b{text-align:right;overflow-wrap:anywhere}
+.cloud-row-btn{background:transparent;border:0;border-bottom:1px solid var(--line);color:var(--text);font:inherit;cursor:pointer;width:100%}
+.cloud-row-btn:hover{color:var(--accent)}
+.cloud-row-actions{display:flex;gap:8px;flex:none;flex-wrap:wrap;justify-content:flex-end}
+.cloud-actions{display:flex;flex-wrap:wrap;gap:10px;padding:16px 20px}
+.cloud-actions .cloud-btn{min-height:48px}
+.cloud-code{margin:0 20px;padding:16px;border-radius:16px;background:var(--fill);border:1px solid var(--line);overflow-x:auto;font-size:13px;line-height:1.7}
+.cloud-mono{font-family:ui-monospace,monospace;font-size:13px}
+.cloud-form{display:grid;gap:14px;padding:20px}
+.cloud-form label{display:grid;gap:8px}
+@media (max-width:640px){
+  .cloud-row{align-items:flex-start;flex-direction:column;gap:8px}
+  .cloud-row b{text-align:left}
+  .cloud-row-actions{justify-content:flex-start;width:100%}
+  .cloud-row-actions .cloud-btn{flex:1;min-height:48px}
+  .cloud-actions .cloud-btn{flex:1}
+  .cloud-picker .cloud-btn{width:100%;min-height:48px}
+}
+.cloud-menu{background:color-mix(in srgb,var(--panel) 94%,transparent)}
+.cloud-menu{background:#fffdf7}
+html[data-theme="dark"] .cloud-menu{background:#17211c}

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import type { ChangeEvent, FormEvent } from "react"
 import type { PageProps } from "../types"
 import { Icon } from "../components/ui"
-import { CloudTopbar } from "../components/CloudTopbar"
+import { CloudTopbar, cloudNavItems } from "../components/CloudTopbar"
 import {
   changePassword,
   CloudApiError,
@@ -223,11 +223,7 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
         toggle={toggle}
         go={go}
         email={getStoredCloudEmail() ?? ""}
-        items={[
-          { label: "MEMBERS", onClick: () => window.location.assign("/cloud/members") },
-          { label: "API KEYS", onClick: () => window.location.assign("/cloud/keys") },
-          { label: "LOG OUT", onClick: handleLogout },
-        ]}
+        items={cloudNavItems("main")}
       />
 
       <div className="cloud-wrap">
