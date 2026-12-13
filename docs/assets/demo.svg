@@ -1,1 +1,20 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675"><rect width="1200" height="675" fill="#0b0f0e"/><rect x="40" y="40" width="1120" height="595" rx="28" fill="#121a18" stroke="#38bfa2" stroke-width="2"/><g font-family="monospace" font-size="36" font-weight="bold"><text x="80" y="140" fill="#ffffff">$ npm install rizzbase</text><text x="80" y="230" fill="#38bfa2">create journal.rizz → one encrypted file</text><text x="80" y="320" fill="#dce6e2">AES 256 GCM · 600,000 rounds</text><text x="80" y="410" fill="#ff7878">wrong passphrase → nothing opens</text><text x="80" y="500" fill="#38bfa2">no account. no server. no phone home.</text></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="300" viewBox="0 0 760 300" role="img" aria-labelledby="title desc">
+  <title id="title">Rizzbase quick start</title>
+  <desc id="desc">Install the package, run the example, and keep the encrypted journal file on your machine.</desc>
+  <rect x="0.5" y="0.5" width="759" height="299" rx="8" fill="#0d1117" stroke="#30363d"/>
+  <path d="M0.5 8.5a8 8 0 0 1 8-8h743a8 8 0 0 1 8 8v31H0.5z" fill="#161b22"/>
+  <line x1="0.5" y1="39.5" x2="759.5" y2="39.5" stroke="#30363d"/>
+  <circle cx="24" cy="20" r="5" fill="#484f58"/>
+  <circle cx="44" cy="20" r="5" fill="#484f58"/>
+  <circle cx="64" cy="20" r="5" fill="#484f58"/>
+  <text x="86" y="25" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" fill="#8b949e">terminal</text>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15">
+    <text x="28" y="76"><tspan fill="#3fb950">$</tspan><tspan dx="10" fill="#e6edf3">npm install rizzbase</tspan></text>
+    <text x="28" y="116"><tspan fill="#3fb950">$</tspan><tspan dx="10" fill="#e6edf3">node quick-start.mjs</tspan></text>
+    <text x="28" y="146" fill="#8b949e">[ { title: 'Hello, local storage',</text>
+    <text x="56" y="172" fill="#8b949e">text: 'This is encrypted in my local Project file.' } ]</text>
+    <text x="28" y="212"><tspan fill="#3fb950">$</tspan><tspan dx="10" fill="#e6edf3">ls journal.rizz</tspan></text>
+    <text x="28" y="242" fill="#8b949e">journal.rizz</text>
+    <text x="28" y="278" fill="#6e7681"># One encrypted file. No account. No server.</text>
+  </g>
+</svg>

@@ -14,7 +14,7 @@ Local first encrypted database for Node, Python and Go. No account and no server
   <a href="docs/node-sdk.md"><strong>Docs</strong></a>
 </p>
 
-<p align="center"><img src="docs/assets/demo.svg" alt="Rizzbase demo. Install, create one encrypted file, wrong passphrase opens nothing." width="820" /></p>
+<p align="center"><img src="docs/assets/demo.svg" alt="Terminal showing npm install rizzbase, running the quick start, and the local journal.rizz file." width="760" /></p>
 
 ```sh
 npm install rizzbase
