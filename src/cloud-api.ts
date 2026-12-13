@@ -569,3 +569,56 @@ export async function changePassword(
     body: { currentPassword, newPassword },
   })
 }
+
+export interface CloudObject {
+  id: string
+  projectId: string
+  sizeBytes: number
+  createdAt: string
+  updatedAt: string
+}
+
+export async function listObjects(projectId: string): Promise<CloudObject[]> {
+  const body = await request<{ objects: CloudObject[] }>(
+    `/projects/${encodeURIComponent(projectId)}/objects`,
+  )
+  return body.objects
+}
+
+export async function downloadObject(projectId: string, objectId: string): Promise<Blob> {
+  const key = getStoredCloudKey()
+  const headers: Record<string, string> = {}
+  if (key) headers["X-Api-Key"] = key
+  const response = await fetch(
+    `${cloudApiBase()}/projects/${encodeURIComponent(projectId)}/objects/${encodeURIComponent(objectId)}`,
+    { headers },
+  )
+  if (!response.ok) {
+    if (response.status === 401) handleUnauthorized(true)
+    throw await readError(response)
+  }
+  return response.blob()
+}
+
+export async function deleteObject(projectId: string, objectId: string): Promise<void> {
+  await request<{ object: { id: string; deleted: boolean } }>(
+    `/projects/${encodeURIComponent(projectId)}/objects/${encodeURIComponent(objectId)}`,
+    { method: "DELETE" },
+  )
+}
+
+export interface CloudPack {
+  id: string
+  projectId: string
+  baseVersion: number
+  version: number
+  deviceId: string
+  sizeBytes: number
+  createdAt: string
+}
+
+export async function listPacks(
+  projectId: string,
+): Promise<{ currentVersion: number; packs: CloudPack[] }> {
+  return request(`/projects/${encodeURIComponent(projectId)}/packs`)
+}

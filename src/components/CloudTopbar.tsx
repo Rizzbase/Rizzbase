@@ -4,7 +4,26 @@ import { Logo, ThemeToggle } from "./ui"
 
 export interface CloudNavItem {
   label: string
+  hint?: string
+  active?: boolean
   onClick: () => void
+}
+
+// One menu for every cloud page, so the hamburger always shows the
+// full map: what each page is for, in plain words.
+export function cloudNavItems(active: string): CloudNavItem[] {
+  const go = (path: string) => () => window.location.assign(path)
+  return [
+    { label: "Overview", hint: "Projects, usage, create and push", active: active === "main", onClick: go("/cloud") },
+    { label: "Data", hint: "Encrypted project files and app setup", active: active === "data", onClick: go("/cloud/data") },
+    { label: "Storage", hint: "Sealed files beside your database", active: active === "storage", onClick: go("/cloud/storage") },
+    { label: "Realtime", hint: "Encrypted change packs and live sync", active: active === "realtime", onClick: go("/cloud/realtime") },
+    { label: "Rules", hint: "Roles, simulator, members and audit", active: active === "rules", onClick: go("/cloud/rules") },
+    { label: "Auth", hint: "Account, verification, password and keys", active: active === "auth", onClick: go("/cloud/auth") },
+    { label: "Members", hint: "Who can read or write each project", active: active === "members", onClick: go("/cloud/members") },
+    { label: "API Keys", hint: "Keys for your app server", active: active === "keys", onClick: go("/cloud/keys") },
+    { label: "Log out", hint: "Revoke this dashboard session", onClick: () => { void import("../cloud-api").then((m) => m.logout()) } },
+  ]
 }
 
 // Shared cloud top bar. Desktop shows the actions inline. On mobile the
@@ -88,15 +107,17 @@ export function CloudTopbar({
               {items.map((item) => (
                 <button
                   key={item.label}
-                  className="cloud-menu-item"
+                  className={`cloud-menu-item${item.active ? " active" : ""}`}
                   type="button"
                   role="menuitem"
+                  aria-current={item.active ? "page" : undefined}
                   onClick={() => {
                     setOpen(false)
                     item.onClick()
                   }}
                 >
-                  {item.label}
+                  <span>{item.label}</span>
+                  {item.hint ? <small>{item.hint}</small> : null}
                 </button>
               ))}
             </div>
