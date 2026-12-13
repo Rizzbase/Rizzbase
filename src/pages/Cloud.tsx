@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { ChangeEvent, FormEvent } from "react"
 import type { PageProps } from "../types"
-import { Icon, Logo, ThemeToggle } from "../components/ui"
+import { Icon } from "../components/ui"
+import { CloudTopbar } from "../components/CloudTopbar"
 import {
   changePassword,
   CloudApiError,
@@ -217,34 +218,17 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
 
   return (
     <main className="cloud-page">
-      <header className="cloud-topbar">
-        <Logo onClick={() => go("home")} onDark={theme === "dark"} />
-        <div className="cloud-topbar-actions">
-          <span className="cloud-email">{getStoredCloudEmail() ?? ""}</span>
-          <button
-            className="cloud-nav-btn"
-            type="button"
-            onClick={() => {
-              window.location.assign("/cloud/members")
-            }}
-          >
-            MEMBERS
-          </button>
-          <button
-            className="cloud-nav-btn"
-            type="button"
-            onClick={() => {
-              window.location.assign("/cloud/keys")
-            }}
-          >
-            API KEYS
-          </button>
-          <button className="cloud-nav-btn" type="button" onClick={handleLogout}>
-            LOG OUT
-          </button>
-          <ThemeToggle theme={theme} toggle={toggle} />
-        </div>
-      </header>
+      <CloudTopbar
+        theme={theme}
+        toggle={toggle}
+        go={go}
+        email={getStoredCloudEmail() ?? ""}
+        items={[
+          { label: "MEMBERS", onClick: () => window.location.assign("/cloud/members") },
+          { label: "API KEYS", onClick: () => window.location.assign("/cloud/keys") },
+          { label: "LOG OUT", onClick: handleLogout },
+        ]}
+      />
 
       <div className="cloud-wrap">
         <div className="cloud-heading">
