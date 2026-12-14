@@ -1,0 +1,322 @@
+/*
+  Rizzbase design polish layer.
+  Imported last in main.tsx so these guardrails win over index.css and
+  glass.css without rewriting either file. Each numbered block maps to one
+  of the 17 polish tips Paul approved on 14 December 2026.
+*/
+
+/* 10. Use the design system: one token set for colour, radius, shadow,
+   motion and focus. 4. Every shade below is the same teal hue family as
+   --teal (#00A99D), so tints never drift into a second hue.
+   16. Shadows are tinted with that hue, never plain black on colour. */
+:root {
+  --polish-hue: 174;
+  --polish-accent: hsl(var(--polish-hue) 100% 33%);
+  --polish-accent-strong: hsl(var(--polish-hue) 92% 26%);
+  --polish-accent-soft: hsl(var(--polish-hue) 62% 90%);
+  --polish-focus: hsl(var(--polish-hue) 100% 30%);
+  --polish-shadow-sm: 0 4px 16px hsl(var(--polish-hue) 60% 22% / 0.10);
+  --polish-shadow-md: 0 14px 34px hsl(var(--polish-hue) 60% 22% / 0.16);
+  --polish-shadow-lg: 0 24px 60px hsl(var(--polish-hue) 70% 24% / 0.16),
+    0 4px 16px hsl(var(--polish-hue) 40% 16% / 0.06);
+  --polish-radius-sm: 14px;
+  --polish-radius-md: 24px;
+  --polish-radius-lg: 32px;
+  --polish-radius-pill: 999px;
+  --polish-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --polish-duration: 220ms;
+  /* 6. Eased gradient: extra stops fake an ease curve so fades never
+     leave the hard line a two stop linear gradient leaves. */
+  --polish-fade-down: linear-gradient(
+    180deg,
+    hsl(var(--polish-hue) 62% 90% / 0.55) 0%,
+    hsl(var(--polish-hue) 62% 90% / 0.38) 22%,
+    hsl(var(--polish-hue) 62% 90% / 0.20) 48%,
+    hsl(var(--polish-hue) 62% 90% / 0.08) 74%,
+    hsl(var(--polish-hue) 62% 90% / 0) 100%
+  );
+}
+
+[data-theme="dark"] {
+  --polish-accent: hsl(var(--polish-hue) 72% 52%);
+  --polish-accent-strong: hsl(var(--polish-hue) 78% 62%);
+  --polish-accent-soft: hsl(var(--polish-hue) 45% 18%);
+  --polish-focus: hsl(var(--polish-hue) 85% 58%);
+  --polish-shadow-sm: 0 4px 16px hsl(var(--polish-hue) 80% 6% / 0.45);
+  --polish-shadow-md: 0 14px 34px hsl(var(--polish-hue) 80% 5% / 0.55);
+  --polish-shadow-lg: 0 24px 60px hsl(var(--polish-hue) 85% 4% / 0.60),
+    0 4px 16px hsl(var(--polish-hue) 80% 4% / 0.40);
+}
+
+/* 15. Full screens in svh so mobile pages do not jump when the browser
+   address bar hides. vh stays first as the fallback for old browsers. */
+body,
+#root,
+.app-shell,
+.auth-page,
+.cloud-page,
+.studio-start,
+.studio-main {
+  min-height: 100vh;
+  min-height: 100svh;
+}
+.app-sidebar,
+.studio-sidebar {
+  height: 100vh;
+  height: 100svh;
+}
+.field {
+  height: 100vh;
+  height: 100svh;
+}
+.cmdk-panel {
+  margin-top: 11vh;
+  margin-top: 11svh;
+}
+.cmdk-list {
+  max-height: min(46vh, 420px);
+  max-height: min(46svh, 420px);
+}
+.cloud-menu {
+  max-height: min(78vh, 640px);
+  max-height: min(78svh, 640px);
+}
+
+/* 12. Nothing scrolls sideways. */
+html,
+body {
+  overflow-x: clip;
+  max-width: 100%;
+}
+img,
+video,
+canvas,
+iframe {
+  max-width: 100%;
+  height: auto;
+}
+pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+code,
+kbd,
+samp {
+  overflow-wrap: anywhere;
+}
+
+/* 1. Fewer alignment lines: the grain dot field and hairlines get
+   quieter so content, not the grid, carries the page. */
+.grain {
+  opacity: 0.16;
+}
+body {
+  background-image: none;
+}
+
+/* 5. Buttons on one line: label text never wraps inside a button. */
+button,
+.btn,
+.nav .cta,
+.nav a.link,
+.peak-btn,
+.cloud-btn {
+  white-space: nowrap;
+}
+.btn,
+.nav .cta {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 3. Motion at a smooth frame rate: animate transform and opacity only,
+   on the shared ease, so nothing animates layout properties. */
+.btn,
+.nav a.link,
+.nav .cta,
+.feature-card,
+.proof .stat,
+.sdk,
+.limit,
+.plan,
+.sec-item,
+.bento .cell,
+.cloud-panel {
+  transition:
+    transform var(--polish-duration) var(--polish-ease),
+    opacity var(--polish-duration) var(--polish-ease),
+    box-shadow var(--polish-duration) var(--polish-ease),
+    background-color var(--polish-duration) var(--polish-ease),
+    color var(--polish-duration) var(--polish-ease);
+}
+
+/* 8. Fade overlaps as a group: hero pieces rise together with a short
+   stagger instead of popping in one by one. */
+@keyframes polishRise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.hero .badge,
+.hero h1,
+.hero .sub,
+.hero .hero-actions,
+.hero .hero-note {
+  animation: polishRise 560ms var(--polish-ease) both;
+}
+.hero h1 {
+  animation-delay: 60ms;
+}
+.hero .sub {
+  animation-delay: 130ms;
+}
+.hero .hero-actions {
+  animation-delay: 200ms;
+}
+.hero .hero-note {
+  animation-delay: 260ms;
+}
+
+/* 7. Slashed zeros in code and numbers, tabular so columns line up. */
+code,
+pre,
+kbd,
+samp,
+table,
+.addr,
+.filechip b,
+.side .item span {
+  font-variant-numeric: slashed-zero tabular-nums;
+  font-feature-settings: "zero" 1, "tnum" 1;
+}
+
+/* 9. Highlights stick out past the text on both sides. */
+mark {
+  background: var(--polish-accent-soft);
+  color: inherit;
+  padding: 0.05em 0.22em;
+  margin: 0 -0.22em;
+  border-radius: 0.28em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+::selection {
+  background: var(--polish-accent-soft);
+  color: var(--text, inherit);
+}
+
+/* 11. Keep the focus ring. Every interactive element gets a visible,
+   same hue ring; nothing removes it. */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 3px solid var(--polish-focus);
+  outline-offset: 2px;
+  border-radius: var(--polish-radius-sm);
+}
+.cmdk-inputrow input:focus-visible,
+.peak input:focus-visible {
+  outline: 3px solid var(--polish-focus);
+  outline-offset: 1px;
+}
+
+/* 13. No thin small text: small copy keeps a readable weight and size. */
+small,
+.hero-note,
+.main-head p,
+.side .filechip small,
+.peak-note {
+  font-weight: 600;
+}
+small {
+  font-size: max(12px, 0.82em);
+  line-height: 1.5;
+}
+
+/* 14. Urgency in words, never colour alone. Status and error states
+   carry a text label, a weight change and a border, so the meaning
+   survives for anyone who cannot see the colour. */
+.status-urgent,
+.status-error,
+.peak-err,
+[aria-invalid="true"] {
+  font-weight: 800;
+}
+.status-urgent::before {
+  content: "Urgent: ";
+}
+.status-error::before {
+  content: "Error: ";
+}
+[aria-invalid="true"] {
+  border: 2px solid currentColor;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+/* 17. Hang the quote marks outside the text so every line of a quote
+   starts on one clean edge. */
+blockquote,
+q {
+  hanging-punctuation: first last;
+}
+blockquote {
+  margin-left: 0;
+  padding-left: 1.1em;
+  text-indent: -0.45em;
+}
+blockquote p {
+  text-indent: 0;
+}
+blockquote p:first-child {
+  text-indent: -0.45em;
+}
+
+/* 16. Tinted shadows on the main coloured surfaces. */
+.btn-dark {
+  box-shadow: var(--polish-shadow-md);
+}
+.panel,
+.peak-card {
+  box-shadow: var(--polish-shadow-lg);
+}
+.nav {
+  box-shadow: var(--polish-shadow-sm);
+}
+
+/* 6. Eased fade where the ambient field meets the page. */
+.field::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 38svh;
+  background: var(--polish-fade-down);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero .badge,
+  .hero h1,
+  .hero .sub,
+  .hero .hero-actions,
+  .hero .hero-note {
+    animation: none;
+  }
+  .btn,
+  .nav a.link,
+  .nav .cta,
+  .feature-card,
+  .proof .stat,
+  .sdk,
+  .limit,
+  .plan,
+  .sec-item,
+  .bento .cell,
+  .cloud-panel {
+    transition: none;
+  }
+}
