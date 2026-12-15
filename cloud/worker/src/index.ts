@@ -29,6 +29,7 @@ import {
   verifyBachsSignature,
   type EntitlementRow,
 } from "./billing.ts";
+import { captureSentryError } from "./sentry.ts";
 import {
   cleanObjectId,
   decideObjectPut,
@@ -69,6 +70,11 @@ export interface Env {
   // so billing can never half work on a missing secret.
   BACHS_API_KEY?: string;
   BACHS_WEBHOOK_SECRET?: string;
+  // Sentry error reporting for the cloud API only. The DSN is supplied by
+  // deployment config and never committed. When unset, reporting is off
+  // and the Worker serves exactly as before.
+  SENTRY_DSN?: string;
+  SENTRY_RELEASE?: string;
 }
 
 interface AuthContext {
@@ -2151,6 +2157,30 @@ interface AdminOverviewRow {
   applications_rejected: number; audit_events: number;
 }
 
+async function sentryTest(
+  _request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  const gate = await adminGate(env, auth, "manage");
+  if (gate) return gate;
+  const result = await captureSentryError(
+    {
+      dsn: env.SENTRY_DSN,
+      environment: env.ENVIRONMENT || "production",
+      release: env.SENTRY_RELEASE,
+    },
+    new Error("Rizzbase Sentry test error from cloud API"),
+    { route: "admin/sentry-test", method: "POST", source: "manual-test" }
+  );
+  if (!result.configured) {
+    return jsonError(503, "SENTRY_UNAVAILABLE", "Sentry is not configured yet.");
+  }
+  return json({
+    ok: result.ok,
+    sentryStatus: result.status,
+    eventId: result.eventId,
+  }, result.ok ? 200 : 502);
+}
+
 async function adminOverview(
   _request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
 ): Promise<Response> {
@@ -2810,6 +2840,7 @@ const routes: Route[] = [
   { method: "GET", segments: ["admin", "early-access"], requiresAuth: true, handler: listApplications },
   { method: "POST", segments: ["admin", "early-access", ":id"], requiresAuth: true, handler: reviewApplication },
   { method: "GET", segments: ["admin", "overview"], requiresAuth: true, handler: adminOverview },
+  { method: "POST", segments: ["admin", "sentry-test"], requiresAuth: true, handler: sentryTest },
   { method: "GET", segments: ["admin", "users"], requiresAuth: true, handler: adminUsers },
   { method: "GET", segments: ["admin", "projects"], requiresAuth: true, handler: adminProjects },
   { method: "GET", segments: ["admin", "audit"], requiresAuth: true, handler: adminAudit },
@@ -2871,8 +2902,9 @@ function withCors(
   return stamped;
 }
 
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+async function handleFetch(
+  request: Request, env: Env, ctx: ExecutionContext
+): Promise<Response> {
     const cors = corsHeaders(request);
 
     // Preflight requests are answered before route matching and never reach
@@ -2923,12 +2955,61 @@ export default {
           }
         }
       }
-      return withCors(await route.handler(request, env, params, auth), cors);
+      const response = await route.handler(request, env, params, auth);
+      if (response.status >= 500) {
+        const routePattern = route.segments.join("/");
+        ctx.waitUntil(captureSentryError(
+          {
+            dsn: env.SENTRY_DSN,
+            environment: env.ENVIRONMENT || "production",
+            release: env.SENTRY_RELEASE,
+          },
+          new Error(
+            `Cloud API returned ${response.status} for ${request.method} /${routePattern}`
+          ),
+          {
+            route: routePattern,
+            method: request.method,
+            status: response.status,
+            source: "http-5xx",
+          }
+        ));
+      }
+      return withCors(response, cors);
     }
 
     return withCors(
       jsonError(404, "NOT_FOUND", "No route matches that path."),
       cors
     );
+}
+
+export default {
+  async fetch(
+    request: Request, env: Env, ctx: ExecutionContext
+  ): Promise<Response> {
+    try {
+      return await handleFetch(request, env, ctx);
+    } catch (error) {
+      const url = new URL(request.url);
+      ctx.waitUntil(captureSentryError(
+        {
+          dsn: env.SENTRY_DSN,
+          environment: env.ENVIRONMENT || "production",
+          release: env.SENTRY_RELEASE,
+        },
+        error,
+        {
+          route: url.pathname,
+          method: request.method,
+          status: 500,
+          source: "unhandled",
+        }
+      ));
+      return withCors(
+        jsonError(500, "INTERNAL_ERROR", "Something went wrong. Try again."),
+        corsHeaders(request)
+      );
+    }
   },
 };
