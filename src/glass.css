@@ -429,6 +429,15 @@
   .effchip{display:inline-flex; align-items:center; gap:8px; margin-top:18px; font-size:13px; font-weight:800; color:var(--accent); background:var(--fill); border:1px solid var(--edge); padding:9px 15px; border-radius:999px; box-shadow:inset 0 1px 0 #fff;}
   @media (max-width:640px){ .policy{padding:28px 22px;} }
 
+  .compare-policy{max-width:960px;}
+  .compare-table-wrap{overflow-x:auto; margin-top:16px; border:1px solid var(--line); border-radius:18px;}
+  .compare-table{min-width:760px; margin-top:0; font-size:14px; line-height:1.55;}
+  .compare-table th,.compare-table td{padding:14px; text-align:left; vertical-align:top; border-bottom:1px solid var(--line);}
+  .compare-table thead th{color:var(--text); background:var(--fill);}
+  .compare-table tbody th{color:var(--text); width:20%;}
+  .compare-table td{color:var(--text-soft); font-weight:500;}
+  .compare-table tbody tr:last-child th,.compare-table tbody tr:last-child td{border-bottom:0;}
+
   /* footer */
   .foot{flex-direction:column; align-items:stretch; gap:0; padding:30px 30px 22px;}
   .foot-grid{display:grid; grid-template-columns:1.4fr 1fr 1fr 1fr; gap:26px;}
@@ -688,10 +697,10 @@
 .glass-site .brand-mark{width:38px;height:38px;flex:none;color:var(--text)}
 .glass-site .brand-mark.sm{width:26px;height:26px}
 .glass-site .sdk .glyph svg{width:46px;height:46px}
-.glass-site .nav{max-width:1120px;flex-wrap:nowrap}
+.glass-site .nav{max-width:1200px;flex-wrap:nowrap}
 .glass-site .nav a.link{padding:10px 10px}
-@media (max-width:1180px){.glass-site .nav .ext-link{display:none}}
-@media (max-width:1080px){.glass-site .nav a.link{display:none}.glass-site .nav-toggle{display:inline-flex}}
+@media (max-width:1320px){.glass-site .nav .ext-link{display:none}}
+@media (max-width:1140px){.glass-site .nav a.link{display:none}.glass-site .nav-toggle{display:inline-flex}}
 .glass-site .nav .brand,.glass-site .nav a.link,.glass-site .nav .cta,.glass-site .nav .search-btn,.glass-site .nav .theme-switch{flex:none;white-space:nowrap}
 .glass-site .nav a.link{white-space:nowrap}
 .glass-site .hero{display:block;max-width:var(--max);min-height:0;margin:0 auto;padding:168px 0 30px;grid-template-columns:none;gap:0}
