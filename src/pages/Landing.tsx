@@ -116,9 +116,9 @@ export default function Landing({ theme, toggle, go }: PageProps) {
               The database that <span>never phones home.</span>
             </h1>
             <p>
-              One encrypted file per project on the owner’s device. No server
-              or account is required for local use. Build with Go, Python or
-              Node.
+              V1 uses one encrypted file per project on the owner’s device. V2
+              preview uses an encrypted project directory. No server or
+              account is required for local use. Build with Go, Python or Node.
             </p>
             <div className="button-row">
               <a
