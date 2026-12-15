@@ -48,9 +48,9 @@ function parseDsn(dsn: string | undefined): ParsedDsn | null {
 }
 
 export function scrubWebsiteSentryText(value: unknown): string {
-  let text = value instanceof Error ? value.message : String(value ?? "");
+  let text = (value instanceof Error ? value.message : String(value ?? "")).slice(0, 2000);
   text = text
-    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
+    .replace(/[A-Z0-9._%+-]{1,64}@[A-Z0-9.-]{1,253}\.[A-Z]{2,24}/gi, "[email]")
     .replace(/https?:\/\/[^\s"'<>]+/gi, (match) => {
       try {
         const url = new URL(match);
