@@ -22,6 +22,7 @@ export function cloudNavItems(active: string): CloudNavItem[] {
     { label: "Auth", hint: "Account, verification, password and keys", active: active === "auth", onClick: go("/cloud/auth") },
     { label: "Members", hint: "Who can read or write each project", active: active === "members", onClick: go("/cloud/members") },
     { label: "API Keys", hint: "Keys for your app server", active: active === "keys", onClick: go("/cloud/keys") },
+    { label: "Billing", hint: "Plan, pricing and payment", active: active === "billing", onClick: go("/cloud/billing") },
     { label: "Log out", hint: "Revoke this dashboard session", onClick: () => { void import("../cloud-api").then((m) => m.logout()) } },
   ]
 }
