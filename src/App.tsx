@@ -45,6 +45,7 @@ export default function App() {
       "verify",
       "reset-password",
       "cloud",
+      "compare",
       "pricing",
       "docs",
       "studio",
@@ -120,7 +121,7 @@ export default function App() {
 
   // Public pages run the glass theme system, which owns data-theme and
   // the rizzbase-theme preference while it is mounted.
-  const isPublic = ["home", "studio", "docs", "pricing", "privacy"].includes(
+  const isPublic = ["home", "studio", "docs", "compare", "pricing", "privacy"].includes(
     page,
   )
   useEffect(() => {

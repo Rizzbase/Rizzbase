@@ -1,6 +1,6 @@
 # Rizzbase, SQLite, and SQLCipher
 
-Rizzbase is not a replacement for SQLite in general. It is a narrower tool
+Rizzbase is a local encrypted document database. It is not a replacement for SQLite in general. It is a narrower tool
 for a specific job: private, offline, personal data stored as JSON documents
 in an encrypted local Project, with no account and no hosted database.
 

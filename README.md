@@ -5,7 +5,7 @@
 <h1 align="center">The database that never phones home.</h1>
 
 <p align="center"><strong>One encrypted file. Your device. Your keys.</strong><br/>
-Local first encrypted database for Node, Python and Go. No account and no server for local use.</p>
+Local encrypted document database for Node, Python and Go. No account and no server for local use.</p>
 
 <p align="center">
   <a href="https://rizzbase.tech"><strong>Try the live playground</strong></a> ·
