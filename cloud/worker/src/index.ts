@@ -16,6 +16,20 @@ import {
   type ProjectRole,
 } from "./roles.ts";
 import {
+  bachsBaseUrl,
+  checkoutBody,
+  entitlementIsPro,
+  eventIsStale,
+  limitsFor,
+  parseBachsEvent,
+  passExpiry,
+  passPaymentFromEvent,
+  planByCode,
+  subscriptionStateFromEvent,
+  verifyBachsSignature,
+  type EntitlementRow,
+} from "./billing.ts";
+import {
   cleanObjectId,
   decideObjectPut,
   objectR2Key,
@@ -49,6 +63,12 @@ export interface Env {
   // by hand, or "early_access_only" to force it outside production.
   CLOUD_ACCESS_MODE?: string;
   CLOUD_LAUNCH_AT?: string;
+  // Bachs billing. Secrets only, set with wrangler secret put. The API
+  // key decides sandbox against live by its own prefix. When either is
+  // unset, checkout answers 503 and the webhook refuses every delivery,
+  // so billing can never half work on a missing secret.
+  BACHS_API_KEY?: string;
+  BACHS_WEBHOOK_SECRET?: string;
 }
 
 interface AuthContext {
@@ -71,11 +91,9 @@ interface Route {
   handler: Handler;
 }
 
-// Version one applies the Free allowance from the SPEC to every account,
-// because the schema carries no plan field yet. When plans land, these two
-// numbers become a lookup instead of a constant.
-const FREE_PROJECT_LIMIT = 3;
-const FREE_STORAGE_LIMIT_BYTES = 100 * 1024 * 1024;
+// Plan allowances live in billing.ts. Free is 3 projects and 100 MB.
+// Pro, by dollar subscription or Nigeria pass, is 25 projects and 5 GB.
+// Every limit check reads the account entitlement first.
 
 // Password hashing for account sign up and log in: PBKDF2 with HMAC SHA 256
 // through WebCrypto, the same KDF and cost the Rizzbase engine uses for
@@ -397,7 +415,8 @@ async function createProject(
   )
     .bind(userId)
     .first<{ n: number }>();
-  if ((countRow?.n ?? 0) >= FREE_PROJECT_LIMIT) {
+  const limits = limitsFor(await loadEntitlement(env, userId));
+  if ((countRow?.n ?? 0) >= limits.projectLimit) {
     return jsonError(
       403,
       "PROJECT_LIMIT_REACHED",
@@ -526,7 +545,8 @@ async function uploadProjectFile(
     .first<{ total: number }>();
   const projectedTotal =
     (totalRow?.total ?? 0) - row.size_bytes + bytes.byteLength;
-  if (projectedTotal > FREE_STORAGE_LIMIT_BYTES) {
+  const ownerLimits = limitsFor(await loadEntitlement(env, row.user_id));
+  if (projectedTotal > ownerLimits.storageLimitBytes) {
     return jsonError(
       403,
       "STORAGE_LIMIT_REACHED",
@@ -874,7 +894,7 @@ async function putObject(
     bytes.byteLength,
     existing?.size_bytes ?? 0,
     used,
-    FREE_STORAGE_LIMIT_BYTES
+    limitsFor(await loadEntitlement(env, project.user_id)).storageLimitBytes
   );
   if (!decision.ok) {
     return jsonError(decision.status, decision.code, decision.message);
@@ -1331,13 +1351,14 @@ async function getUsage(
     .bind(userId)
     .first<{ n: number }>();
   const total = await storageUsedBytes(env, userId);
-  // Same Free constants the create and upload routes enforce. When plans
-  // land, this route reads the plan instead and callers do not change.
+  const entitlement = await loadEntitlement(env, userId);
+  const limits = limitsFor(entitlement);
   return json({
     projectCount: countRow?.n ?? 0,
-    projectLimit: FREE_PROJECT_LIMIT,
+    projectLimit: limits.projectLimit,
     storageBytes: total,
-    storageLimitBytes: FREE_STORAGE_LIMIT_BYTES,
+    storageLimitBytes: limits.storageLimitBytes,
+    plan: entitlementIsPro(entitlement) ? "pro" : "free",
   });
 }
 
@@ -2482,6 +2503,279 @@ async function acceptAdminInvite(
   });
 }
 
+
+// --- Bachs billing ----------------------------------------------------------
+//
+// Checkout creation and webhook fulfilment. The browser sends a plan
+// code only; billing.ts owns product, price, currency and corridors.
+// Access is granted from signed webhooks only, never from the success
+// redirect, and a repeated webhook never extends a plan twice.
+
+async function loadEntitlement(
+  env: Env,
+  userId: string
+): Promise<EntitlementRow | null> {
+  try {
+    return await env.DB.prepare(
+      "SELECT user_id, plan_code, kind, status, currency, current_period_end, cancel_at_period_end, bachs_customer_id, bachs_subscription_id, last_event_at, updated_at FROM billing_entitlements WHERE user_id = ?"
+    )
+      .bind(userId)
+      .first<EntitlementRow>();
+  } catch {
+    // Migration 0009 not applied yet. Every account reads as Free,
+    // which is the safe side to fail on.
+    return null;
+  }
+}
+
+async function userExists(env: Env, userId: string): Promise<boolean> {
+  const row = await env.DB.prepare("SELECT id FROM users WHERE id = ?")
+    .bind(userId)
+    .first<{ id: string }>();
+  return row !== null;
+}
+
+async function billingStatus(
+  _request: Request,
+  env: Env,
+  _params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const row = await loadEntitlement(env, auth!.userId);
+  const pro = entitlementIsPro(row);
+  return json({
+    plan: pro ? "pro" : "free",
+    entitlement: row
+      ? {
+          planCode: row.plan_code,
+          kind: row.kind,
+          status: row.status,
+          currency: row.currency,
+          currentPeriodEnd: row.current_period_end,
+          cancelAtPeriodEnd: row.cancel_at_period_end === 1,
+          renewsAutomatically: row.kind === "subscription",
+        }
+      : null,
+  });
+}
+
+async function createBillingCheckout(
+  request: Request,
+  env: Env,
+  _params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  // Checkout is a dashboard act. An API key must never start a charge.
+  if (!auth?.sessionId) {
+    return jsonError(403, "FORBIDDEN", "Sign in to the dashboard to upgrade.");
+  }
+  if (!env.BACHS_API_KEY) {
+    return jsonError(503, "BILLING_UNAVAILABLE", "Billing is not switched on yet.");
+  }
+  const body = await readJsonBody(request);
+  const plan = planByCode(body?.plan);
+  if (!plan) {
+    return jsonError(400, "VALIDATION_FAILED", "Send a known plan code.");
+  }
+  const user = await env.DB.prepare(
+    "SELECT id, email FROM users WHERE id = ?"
+  )
+    .bind(auth.userId)
+    .first<{ id: string; email: string }>();
+  if (!user) return jsonError(404, "NOT_FOUND", "That account no longer exists.");
+
+  const reference = `rzb_${crypto.randomUUID().replace(/-/g, "")}`;
+  const appBaseUrl = env.APP_BASE_URL ?? "https://www.rizzbase.tech";
+  let response: Response;
+  try {
+    response = await fetch(`${bachsBaseUrl(env.BACHS_API_KEY)}/v1/checkout-sessions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${env.BACHS_API_KEY}`,
+        "content-type": "application/json",
+        "idempotency-key": reference,
+      },
+      body: JSON.stringify(
+        checkoutBody({
+          plan,
+          userId: user.id,
+          email: user.email,
+          reference,
+          appBaseUrl,
+        })
+      ),
+    });
+  } catch {
+    return jsonError(502, "BILLING_UNAVAILABLE", "The payment provider could not be reached. Try again.");
+  }
+  const payload = (await response.json().catch(() => null)) as
+    | { checkout_url?: unknown; checkout_id?: unknown }
+    | null;
+  if (!response.ok || typeof payload?.checkout_url !== "string") {
+    return jsonError(502, "BILLING_UNAVAILABLE", "Checkout could not be created. Try again.");
+  }
+  await audit(env, null, user.id, "billing.checkout_created", null, plan.code);
+  return json({
+    checkoutUrl: payload.checkout_url,
+    checkoutId: typeof payload.checkout_id === "string" ? payload.checkout_id : null,
+    plan: plan.code,
+    reference,
+  });
+}
+
+async function bachsWebhook(request: Request, env: Env): Promise<Response> {
+  if (!env.BACHS_WEBHOOK_SECRET) {
+    return jsonError(503, "BILLING_UNAVAILABLE", "Billing is not switched on yet.");
+  }
+  const rawBody = await request.text();
+  const verified = await verifyBachsSignature(
+    rawBody,
+    request.headers.get("X-Bachs-Signature-V2"),
+    env.BACHS_WEBHOOK_SECRET
+  );
+  if (!verified) {
+    return jsonError(400, "INVALID_SIGNATURE", "That delivery did not verify.");
+  }
+  const event = parseBachsEvent(rawBody);
+  if (!event) {
+    return jsonError(400, "VALIDATION_FAILED", "That delivery could not be read.");
+  }
+
+  // Replay guard first. The event id primary key admits each delivery
+  // once; a repeat answers 200 and changes nothing.
+  const seen = await env.DB.prepare(
+    "INSERT OR IGNORE INTO billing_events (event_id, event_type) VALUES (?, ?)"
+  )
+    .bind(event.id, event.type)
+    .run();
+  if ((seen.meta.changes ?? 0) === 0) {
+    return json({ ok: true, duplicate: true });
+  }
+
+  if (
+    event.type === "customer.subscription.created" ||
+    event.type === "customer.subscription.updated" ||
+    event.type === "customer.subscription.deleted"
+  ) {
+    const state = subscriptionStateFromEvent(event);
+    if (state && (await userExists(env, state.userId))) {
+      const existing = await loadEntitlement(env, state.userId);
+      if (!eventIsStale(state.eventAt, existing?.last_event_at ?? null)) {
+        await env.DB.prepare(
+          `INSERT INTO billing_entitlements
+             (user_id, plan_code, kind, status, currency, current_period_end,
+              cancel_at_period_end, bachs_customer_id, bachs_subscription_id,
+              last_event_at, updated_at)
+           VALUES (?, ?, 'subscription', ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+           ON CONFLICT (user_id) DO UPDATE SET
+             plan_code = excluded.plan_code,
+             kind = 'subscription',
+             status = excluded.status,
+             currency = excluded.currency,
+             current_period_end = excluded.current_period_end,
+             cancel_at_period_end = excluded.cancel_at_period_end,
+             bachs_customer_id = excluded.bachs_customer_id,
+             bachs_subscription_id = excluded.bachs_subscription_id,
+             last_event_at = excluded.last_event_at,
+             updated_at = datetime('now')`
+        )
+          .bind(
+            state.userId,
+            state.plan.code,
+            event.type === "customer.subscription.deleted" ? "canceled" : state.status,
+            state.plan.currency,
+            state.currentPeriodEnd,
+            state.cancelAtPeriodEnd ? 1 : 0,
+            state.customerId,
+            state.subscriptionId,
+            state.eventAt
+          )
+          .run();
+        await env.DB.prepare(
+          "UPDATE billing_events SET user_id = ? WHERE event_id = ?"
+        )
+          .bind(state.userId, event.id)
+          .run();
+        await audit(env, null, state.userId, "billing.subscription", null,
+          `${state.plan.code}:${state.status}`);
+      }
+    }
+    return json({ ok: true });
+  }
+
+  if (event.type === "collection.succeeded") {
+    const payment = passPaymentFromEvent(event);
+    if (payment && (await userExists(env, payment.userId))) {
+      const existing = await loadEntitlement(env, payment.userId);
+      const grantedUntil = passExpiry(
+        existing?.kind === "pass" ? existing.current_period_end : null,
+        payment.plan.passDays ?? 30
+      );
+      // Fulfil once per checkout reference. The insert claims the
+      // payment; only the claim winner extends the pass.
+      const claim = await env.DB.prepare(
+        `INSERT OR IGNORE INTO billing_pass_payments
+           (reference, user_id, plan_code, checkout_id, charge_id, amount,
+            currency, granted_until)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          payment.reference,
+          payment.userId,
+          payment.plan.code,
+          payment.checkoutId,
+          payment.chargeId,
+          payment.amount,
+          payment.currency,
+          grantedUntil
+        )
+        .run();
+      if ((claim.meta.changes ?? 0) > 0) {
+        await env.DB.prepare(
+          `INSERT INTO billing_entitlements
+             (user_id, plan_code, kind, status, currency, current_period_end,
+              cancel_at_period_end, bachs_customer_id, bachs_subscription_id,
+              last_event_at, updated_at)
+           VALUES (?, ?, 'pass', 'active', ?, ?, 0, ?, NULL, ?, datetime('now'))
+           ON CONFLICT (user_id) DO UPDATE SET
+             plan_code = excluded.plan_code,
+             kind = 'pass',
+             status = 'active',
+             currency = excluded.currency,
+             current_period_end = excluded.current_period_end,
+             cancel_at_period_end = 0,
+             bachs_customer_id = excluded.bachs_customer_id,
+             bachs_subscription_id = NULL,
+             last_event_at = excluded.last_event_at,
+             updated_at = datetime('now')`
+        )
+          .bind(
+            payment.userId,
+            payment.plan.code,
+            payment.plan.currency,
+            grantedUntil,
+            payment.customerId,
+            payment.eventAt
+          )
+          .run();
+        await env.DB.prepare(
+          "UPDATE billing_events SET user_id = ? WHERE event_id = ?"
+        )
+          .bind(payment.userId, event.id)
+          .run();
+        await audit(env, null, payment.userId, "billing.pass_granted", null,
+          `${payment.plan.code}:${grantedUntil}`);
+      }
+    }
+    return json({ ok: true });
+  }
+
+  // Every other verified event is recorded above and acknowledged.
+  // Invoice and failure events need no state change of their own;
+  // subscription events carry the status that decides access.
+  return json({ ok: true, ignored: event.type });
+}
+
 const routes: Route[] = [
   { method: "GET", segments: ["health"], requiresAuth: false, handler: health },
   { method: "POST", segments: ["projects"], requiresAuth: true, handler: createProject },
@@ -2525,6 +2819,9 @@ const routes: Route[] = [
   { method: "DELETE", segments: ["admin", "admins", ":userId"], requiresAuth: true, handler: removeAdminMember },
   { method: "POST", segments: ["admin", "invites", "accept"], requiresAuth: false, handler: acceptAdminInvite },
   { method: "POST", segments: ["auth", "change-password"], requiresAuth: true, handler: changePassword },
+  { method: "GET", segments: ["billing", "status"], requiresAuth: true, handler: billingStatus },
+  { method: "POST", segments: ["billing", "checkout"], requiresAuth: true, handler: createBillingCheckout },
+  { method: "POST", segments: ["billing", "webhook"], requiresAuth: false, handler: bachsWebhook },
 ];
 
 function matchSegments(
