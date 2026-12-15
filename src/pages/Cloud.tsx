@@ -318,6 +318,11 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
                 <i style={{ width: `${storagePct}%` }} />
               </div>
             </div>
+            <div className="cloud-actions">
+              <button className="cloud-btn accent" type="button" onClick={() => window.location.assign("/cloud/billing")}>
+                {usage.plan === "pro" ? "VIEW BILLING" : "UPGRADE TO PRO"}
+              </button>
+            </div>
           </section>
         ) : null}
 

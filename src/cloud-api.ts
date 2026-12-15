@@ -58,6 +58,7 @@ export interface IssuedCloudKey {
 }
 
 export interface CloudUsage {
+  plan?: "free" | "pro"
   projectCount: number
   projectLimit: number
   storageBytes: number
@@ -621,4 +622,38 @@ export async function listPacks(
   projectId: string,
 ): Promise<{ currentVersion: number; packs: CloudPack[] }> {
   return request(`/projects/${encodeURIComponent(projectId)}/packs`)
+}
+
+export type BillingPlanCode =
+  | "pro_monthly_usd"
+  | "pro_yearly_usd"
+  | "pro_pass_30d_ngn"
+  | "pro_pass_year_ngn"
+
+export interface BillingEntitlement {
+  planCode: string
+  kind: string
+  status: string
+  currency: string
+  currentPeriodEnd: string | null
+  cancelAtPeriodEnd: boolean
+  renewsAutomatically: boolean
+}
+
+export interface BillingStatus {
+  plan: "free" | "pro"
+  entitlement: BillingEntitlement | null
+}
+
+export async function getBillingStatus(): Promise<BillingStatus> {
+  return request<BillingStatus>("/billing/status")
+}
+
+// The browser sends a plan code only. The server decides product, price,
+// currency and payment corridors, then answers with the Bachs checkout
+// address to open. Checkout needs a dashboard session, never an API key.
+export async function createBillingCheckout(
+  plan: BillingPlanCode,
+): Promise<{ checkoutUrl: string; checkoutId: string | null; plan: string; reference: string }> {
+  return request("/billing/checkout", { method: "POST", body: { plan } })
 }
