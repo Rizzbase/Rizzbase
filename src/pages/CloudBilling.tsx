@@ -16,8 +16,11 @@ function errorText(err: unknown, fallback: string): string {
   return err instanceof CloudApiError ? err.message : fallback
 }
 
+type BillingCurrency = "USD" | "NGN"
+
 interface PlanCard {
   code: BillingPlanCode
+  currency: BillingCurrency
   title: string
   price: string
   cadence: string
@@ -31,6 +34,7 @@ interface PlanCard {
 const PLANS: PlanCard[] = [
   {
     code: "pro_monthly_usd",
+    currency: "USD",
     title: "PRO MONTHLY",
     price: "$5",
     cadence: "per month, USD card",
@@ -39,6 +43,7 @@ const PLANS: PlanCard[] = [
   },
   {
     code: "pro_yearly_usd",
+    currency: "USD",
     title: "PRO YEARLY",
     price: "$50",
     cadence: "per year, USD card",
@@ -47,6 +52,7 @@ const PLANS: PlanCard[] = [
   },
   {
     code: "pro_pass_30d_ngn",
+    currency: "NGN",
     title: "NIGERIA 30 DAY PASS",
     price: "₦7,500",
     cadence: "one payment, 30 days",
@@ -55,6 +61,7 @@ const PLANS: PlanCard[] = [
   },
   {
     code: "pro_pass_year_ngn",
+    currency: "NGN",
     title: "NIGERIA YEARLY PASS",
     price: "₦75,000",
     cadence: "one payment, one year",
@@ -82,6 +89,12 @@ export default function CloudBilling({ theme, toggle, go }: PageProps) {
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
   const [busyPlan, setBusyPlan] = useState<BillingPlanCode | "">("")
+  // Start in the currency the visitor most likely pays in, then let the
+  // toggle decide. Only the selected currency plans are shown, so dollar
+  // automatic renewal and naira manual passes never compete on screen.
+  const [currency, setCurrency] = useState<BillingCurrency>(() =>
+    Intl.DateTimeFormat().resolvedOptions().timeZone === "Africa/Lagos" ? "NGN" : "USD",
+  )
 
   const load = useCallback(async () => {
     const [statusResult, usageResult] = await Promise.all([
@@ -152,6 +165,7 @@ export default function CloudBilling({ theme, toggle, go }: PageProps) {
 
   const entitlement = status?.entitlement ?? null
   const isPro = status?.plan === "pro"
+  const visiblePlans = PLANS.filter((plan) => plan.currency === currency)
 
   return (
     <main className="cloud-page">
@@ -234,6 +248,50 @@ export default function CloudBilling({ theme, toggle, go }: PageProps) {
         ) : null}
 
         {!loading ? (
+          <section className="cloud-panel" aria-label="Choose payment currency">
+            <div className="card-title">
+              <span>HOW DO YOU WANT TO PAY?</span>
+              <b>{currency === "USD" ? "DOLLARS" : "NAIRA"}</b>
+            </div>
+            <div
+              role="group"
+              aria-label="Payment currency"
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))",
+                gap: 12,
+                padding: "0 20px 20px",
+              }}
+            >
+              <button
+                className={currency === "USD" ? "cloud-btn accent" : "cloud-btn"}
+                type="button"
+                aria-pressed={currency === "USD"}
+                onClick={() => setCurrency("USD")}
+                style={{ minHeight: 56, whiteSpace: "normal" }}
+              >
+                Pay in dollars
+                <span style={{ display: "block", fontWeight: 600, opacity: 0.85 }}>
+                  USD card, renews automatically
+                </span>
+              </button>
+              <button
+                className={currency === "NGN" ? "cloud-btn accent" : "cloud-btn"}
+                type="button"
+                aria-pressed={currency === "NGN"}
+                onClick={() => setCurrency("NGN")}
+                style={{ minHeight: 56, whiteSpace: "normal" }}
+              >
+                Pay in naira
+                <span style={{ display: "block", fontWeight: 600, opacity: 0.85 }}>
+                  Bank transfer or Nigerian card, renew by hand
+                </span>
+              </button>
+            </div>
+          </section>
+        ) : null}
+
+        {!loading ? (
           <div
             style={{
               display: "grid",
@@ -252,7 +310,7 @@ export default function CloudBilling({ theme, toggle, go }: PageProps) {
                 {isPro ? "Your account returns here if Pro lapses. Data is kept." : "Your current plan. No card needed."}
               </p>
             </section>
-            {PLANS.map((plan) => (
+            {visiblePlans.map((plan) => (
               <section className="cloud-panel" key={plan.code}>
                 <div className="card-title"><span>{plan.title}</span><b>{plan.price}</b></div>
                 <div className="cloud-rows">
