@@ -31,11 +31,11 @@ function validateProject(p:any,lines:string[]){
  }
  if(p.events!==undefined&&!Array.isArray(p.events))throw new Error("Project events is not an array.")
  lines.push("Project: "+p.name+", "+Object.keys(lobbies).length+" lobbies, "+count+" records, "+(Array.isArray(p.events)?p.events.length:0)+" events.")
- if(p.sync!==undefined){lines.push("Sync extension present. Outer envelope verified; sync signatures are not verified in browser.");lines.push("Verdict: envelope sound, full project verdict withheld until sync checks run in the Doctor tool.")}
- else lines.push("Verdict: sound V1 file.")
+ if(p.sync!==undefined){lines.push("Sync extension present. Outer envelope verified; sync signatures are not verified in browser.");lines.push("Verdict: Authentication and basic structure passed. Full V1 validation not performed, and sync signatures were not verified.")}
+ else lines.push("Verdict: Authentication and basic structure passed. Full V1 validation not performed.")
 }
 
-const TABS=[["play","Live playground"],["doctor","Doctor"],["sync","Sync conflict"]] as const
+const TABS=[["play","Live playground"],["doctor","Doctor"],["sync","Sync simulation"]] as const
 type Tab=typeof TABS[number][0]
 
 export default function Peak(){
@@ -50,7 +50,7 @@ export default function Peak(){
   if(n!==null){e.preventDefault();setTab(TABS[n][0]);tabRefs.current[n]?.focus()}
  }
  const [records,setRecords]=useState<Rec[]>([{id:"seed-ada",key:"ada",value:"Ada Lovelace"},{id:"seed-grace",key:"grace",value:"Grace Hopper"}])
- const [k,setK]=useState(""),[v,setV]=useState(""),[q,setQ]=useState(""),[pass,setPass]=useState(""),[busy,setBusy]=useState(""),[msg,setMsg]=useState(""),[err,setErr]=useState(false)
+ const [k,setK]=useState(""),[v,setV]=useState(""),[q,setQ]=useState(""),[pass,setPass]=useState(""),[busy,setBusy]=useState(""),[msg,setMsg]=useState(""),[err,setErr]=useState(false),[downloaded,setDownloaded]=useState(false)
  const shown=useMemo(()=>records.filter(r=>(r.key+" "+r.value).toLowerCase().includes(q.trim().toLowerCase())),[records,q])
  function say(text:string,isErr=false){setMsg(text);setErr(isErr)}
  function addRecord(e:React.FormEvent){
@@ -76,7 +76,7 @@ export default function Peak(){
    const url=URL.createObjectURL(new Blob([text],{type:"text/plain"}))
    const a=document.createElement("a");a.href=url;a.download="playground.rizz";document.body.appendChild(a);a.click();a.remove()
    setTimeout(()=>URL.revokeObjectURL(url),4000)
-   say("Downloaded a real V1 .rizz file with "+records.length+" records. Open it with the Doctor tab or an SDK.")
+   setDownloaded(true);say("Downloaded a real V1 .rizz file with "+records.length+" records. Verify this file in Doctor, or open it with an SDK.")
   }catch{say("Encryption failed in this browser.",true)}
   finally{setBusy("")}
  }
@@ -119,17 +119,17 @@ export default function Peak(){
   if(laptop.trim()===phone.trim()){setKept(laptop.trim());setStep(3);setSyncMsg("Both devices agree. No conflict copy needed.")}
   else{setStep(2);setSyncMsg("Conflict found. Both copies are kept.")}
  }
- function keep(value:string){setLaptop(value);setPhone(value);setKept(value);setStep(3);setSyncMsg("Merged by you. Final value: "+value)}
+ function keep(value:string){setLaptop(value);setPhone(value);setKept(value);setStep(3);setSyncMsg("Selected by you. Final value: "+value)}
  function resetSync(){setStep(0);setLaptop("Launch Friday");setPhone("Launch Friday");setKept("");setSyncMsg("")}
- const status=step===0?"Online":step===1?"Offline edit":step===2?"Reconnected, conflict":"Merged"
+ const status=step===0?"Online":step===1?"Offline edit":step===2?"Reconnected, conflict":"Selected"
  return <section className="wrap peak" aria-label="Try Rizzbase live">
-  <div className="sec-head"><span className="kicker">TRY IT LIVE</span><h2>Proof, not <em>promises.</em></h2><p className="sec-sub">Three live demos. Everything runs in your browser. Nothing is uploaded.</p></div>
+  <div className="sec-head"><span className="kicker">TRY IT LIVE</span><h2>Proof, not <em>promises.</em></h2><p className="sec-sub">Three browser demos: a playground, a Doctor check and a sync simulation. Everything runs in your browser. Nothing is uploaded.</p></div>
   <div className="peak-card">
    <div className="peak-tabs" role="tablist" aria-label="Live demos">
     {TABS.map(([id,label],i)=><button key={id} ref={el=>{tabRefs.current[i]=el}} role="tab" id={"peak-tab-"+id} aria-controls={"peak-panel-"+id} aria-selected={tab===id} tabIndex={tab===id?0:-1} className={tab===id?"on":""} onClick={()=>setTab(id)} onKeyDown={e=>onTabKey(e,i)}>{label}</button>)}
    </div>
    {tab==="play"&&<div className="peak-grid" role="tabpanel" id="peak-panel-play" aria-labelledby="peak-tab-play"><div>
-     <h3>Create a real encrypted project</h3><p>Add records, query them, then download a real V1 <code>.rizz</code> file encrypted with AES 256 GCM and PBKDF2 at 600000 rounds. Same format the SDKs read. Reloading starts fresh; nothing is stored.</p>
+     <h3>Create a real encrypted project</h3><p>Creates a real V1 format file in your browser. This demo does not run the Rizzbase engine or an SDK. Add records, query them, then download the file encrypted with AES 256 GCM and PBKDF2 at 600000 rounds. Reloading starts fresh; nothing is stored.</p>
      <form className="peak-row" onSubmit={addRecord}><input aria-label="Record key" placeholder="key" value={k} maxLength={128} onChange={e=>setK(e.target.value)}/><input aria-label="Record value" placeholder="value" value={v} maxLength={2000} onChange={e=>setV(e.target.value)}/><button type="submit" className="peak-btn">Add record</button></form>
      <input aria-label="Query records" placeholder="Query records" value={q} onChange={e=>setQ(e.target.value)}/>
      <p className="peak-note">{shown.length} of {records.length} records shown.</p>
@@ -139,9 +139,10 @@ export default function Peak(){
      <input id="peak-pass" type="password" autoComplete="new-password" value={pass} onChange={e=>setPass(e.target.value)} placeholder="At least 8 characters, never leaves this tab"/>
      <button className="peak-btn dark" disabled={!!busy} onClick={download}>{busy||"Download playground.rizz"}</button>
      {msg&&<p className={err?"peak-msg peak-err":"peak-msg"} role="status" aria-live="polite">{msg}</p>}
+     {downloaded&&<button className="peak-btn" onClick={()=>{setDocPass(pass);setTab("doctor")}}>Verify this file in Doctor</button>}
     </div></div>}
    {tab==="doctor"&&<div className="peak-grid" role="tabpanel" id="peak-panel-doctor" aria-labelledby="peak-tab-doctor"><div>
-     <h3>Doctor in your browser</h3><p>Drop a V1 <code>.rizz</code> file. It is read locally, never uploaded. With the passphrase, Doctor verifies authentication and contents. V2 projects are directories and are reported as unsupported here.</p>
+     <h3>Doctor in your browser</h3><p>Drop a V1 <code>.rizz</code> file. It is read locally, never uploaded. With the passphrase, this check verifies authentication and basic structure only. Full V1 validation is not performed. V2 preview projects are encrypted directories and are reported as unsupported here.</p>
      <div className={drag?"peak-drop drag":"peak-drop"} role="button" tabIndex={0} aria-label="Choose a .rizz file to verify"
        onDragOver={e=>{e.preventDefault();setDrag(true)}} onDragLeave={()=>setDrag(false)}
        onDrop={e=>{e.preventDefault();setDrag(false);pickFiles(e.dataTransfer.files)}}
@@ -155,7 +156,7 @@ export default function Peak(){
      <p className="peak-note">Tip: try the playground download. You can enter the passphrase before or after choosing the file.</p>
     </div><div><h3>Integrity report</h3><div aria-live="polite">{report.length?<ul className="peak-list report">{report.map((l,i)=><li key={i}>{l}</li>)}</ul>:<p>No file checked yet.</p>}</div></div></div>}
    {tab==="sync"&&<div role="tabpanel" id="peak-panel-sync" aria-labelledby="peak-tab-sync">
-     <h3>Offline edits, honest conflict</h3><p>Laptop and phone start in sync, edit the same record offline, then reconnect. Neither edit is silently lost. One becomes the live value, the other is kept as a conflict copy for manual merge.</p>
+     <h3>Offline edits, honest conflict</h3><p>Interactive simulation of the proposed conflict policy, not a live sync engine test. Laptop and phone start in sync, edit the same record offline, then reconnect. Neither edit is silently lost. One is selected as the live value, the other is kept as a conflict copy.</p>
      <div className="peak-devices">
       <div className="peak-device"><strong>Laptop</strong><span>{status}</span><input aria-label="Laptop value" value={laptop} maxLength={120} onChange={e=>setLaptop(e.target.value)} disabled={step!==1}/></div>
       <div className="peak-device"><strong>Phone</strong><span>{status}</span><input aria-label="Phone value" value={phone} maxLength={120} onChange={e=>setPhone(e.target.value)} disabled={step!==1}/></div>
@@ -163,7 +164,7 @@ export default function Peak(){
      {step===0&&<button className="peak-btn dark" onClick={goOffline}>Go offline and edit both</button>}
      {step===1&&<div className="peak-row"><button className="peak-btn dark" onClick={reconnect}>Reconnect both devices</button><button className="peak-btn" onClick={resetSync}>Reset simulator</button></div>}
      {step===2&&<div className="peak-conflict"><strong>Conflict copy kept.</strong><p>Live value: {laptop}. Conflict copy: {phone}. Nothing was overwritten silently.</p><div className="peak-row"><button className="peak-btn" onClick={()=>keep(laptop)}>Keep laptop value</button><button className="peak-btn" onClick={()=>keep(phone)}>Keep phone value</button><button className="peak-btn" onClick={resetSync}>Reset simulator</button></div></div>}
-     {step===3&&<div className="peak-conflict"><strong>Merged.</strong><p>Final value on both devices: {kept}</p><button className="peak-btn" onClick={resetSync}>Reset simulator</button></div>}
+     {step===3&&<div className="peak-conflict"><strong>Selected.</strong><p>Final value on both simulated devices: {kept}</p><button className="peak-btn" onClick={resetSync}>Reset simulator</button></div>}
      {syncMsg&&<p className="peak-msg" role="status" aria-live="polite">{syncMsg}</p>}
    </div>}
   </div>
