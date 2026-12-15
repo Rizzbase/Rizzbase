@@ -1,13 +1,22 @@
+import './instrument'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { Analytics } from '@vercel/analytics/react'
 import { SpeedInsights } from '@vercel/speed-insights/react'
 import App from './App'
+import { captureWebsiteError } from './sentry'
 import './index.css'
 import './glass.css'
 import './design-polish.css'
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
+ReactDOM.createRoot(document.getElementById('root')!, {
+  onUncaughtError: (error) => {
+    void captureWebsiteError(error, 'react-uncaught')
+  },
+  onRecoverableError: (error) => {
+    void captureWebsiteError(error, 'react-recoverable')
+  },
+}).render(
   <React.StrictMode>
     <App />
     {import.meta.env.MODE !== 'studio' && <Analytics />}
