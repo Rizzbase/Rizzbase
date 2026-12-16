@@ -170,6 +170,9 @@ export async function captureWebsiteError(
       route,
       source: scrubWebsiteSentryText(source).slice(0, 80),
     },
+    // Sentry infers IP for JavaScript events when user is omitted.
+    // Explicit null stops that inference. No identity is sent.
+    user: { ip_address: null },
     contexts: {
       runtime: { name: "browser" },
     },

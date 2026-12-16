@@ -56,7 +56,7 @@ test("Sentry event is allowlist only", () => {
   assert.equal(event.request.url, "https://api.rizzbase.tech/billing/webhook");
   assert.equal(event.tags.status, "502");
   assert.equal(text.includes("paul@example.com"), false);
-  assert.equal("user" in event, false);
+  assert.deepEqual(event.user, { ip_address: null });
   assert.equal("breadcrumbs" in event, false);
   assert.equal("headers" in event.request, false);
   assert.equal("data" in event.request, false);
