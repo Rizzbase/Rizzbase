@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>What Is a Database File? .db, .sqlite and .rizz Explained | Rizzbase</title>
+<meta name="description" content="A database file stores structured records in one file on your device. Learn what .db and .sqlite files are, how to open one safely, and how an encrypted .rizz file differs.">
+<link rel="canonical" href="https://www.rizzbase.tech/database-file/">
+<meta name="robots" content="index, follow">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Rizzbase">
+<meta property="og:title" content="What Is a Database File? .db, .sqlite and .rizz Explained | Rizzbase">
+<meta property="og:description" content="A database file stores structured records in one file on your device. Learn what .db and .sqlite files are, how to open one safely, and how an encrypted .rizz file differs.">
+<meta property="og:url" content="https://www.rizzbase.tech/database-file/">
+<meta property="og:image" content="https://www.rizzbase.tech/og-image.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="/brand/rizzbase-mark-light.svg">
+<style>
+:root{color-scheme:light dark}body{font-family:system-ui,sans-serif;margin:0;background:#f7f3ea;color:#14201c;line-height:1.65}
+@media(prefers-color-scheme:dark){body{background:#0c1410;color:#e8f0ea}a{color:#5eead4}}
+main{max-width:760px;margin:0 auto;padding:48px 24px 72px}h1{font-size:2.2rem;line-height:1.15}h2{margin-top:2rem}
+a{color:#0f766e}code{background:rgba(127,127,127,.18);padding:.1em .35em;border-radius:6px}
+pre{background:rgba(127,127,127,.14);padding:16px;border-radius:12px;overflow:auto}pre code{background:none;padding:0}
+nav{font-size:.95rem;margin-bottom:2rem}footer{margin-top:3rem;font-size:.95rem;opacity:.85}
+table{border-collapse:collapse;width:100%}th,td{border:1px solid rgba(127,127,127,.4);padding:8px;text-align:left}
+</style>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"What is a database file?","description":"A database file stores structured records in one file on your device. Learn what .db and .sqlite files are, how to open one safely, and how an encrypted .rizz file differs.","url":"https://www.rizzbase.tech/database-file/","publisher":{"@type":"Organization","name":"Rizzbase","url":"https://www.rizzbase.tech/"}}</script>
+</head>
+<body><main>
+<nav><a href="/">Rizzbase home</a> · <a href="/compare">Compare</a> · <a href="/docs/overview">Docs</a> · <a href="https://github.com/Rizzbase/Rizzbase">GitHub</a></nav>
+<h1>What is a database file?</h1>
+<h2>The short answer</h2><p>A database file is one file that holds structured records, indexes and the rules for reading them back. SQLite made the pattern famous with <code>.db</code> and <code>.sqlite</code> files. Desktop apps, phones and browsers all ship database files because one file is easy to copy, back up and move.</p><h2>What the extension tells you</h2><p>The extension is a hint, not a promise. A <code>.db</code> file is often SQLite, but other tools use the same ending for their own formats. Opening an unknown database file in a text editor shows noise because the records are stored in a binary layout. The safe way to inspect one is with the tool that created it, or a viewer that understands that format.</p><h2>Where Rizzbase fits</h2><p>Rizzbase V1 stores one project in one encrypted <code>.rizz</code> file. The whole file is sealed with AES 256 GCM and a key derived from your passphrase, so copying the file does not copy readable records. There is no server and no account for local use. The database that never phones home.</p><h2>Honest limits</h2><p>SQLite wins on SQL, joins, maturity and tooling. If your app needs relational queries across many tables, choose SQLite or SQLCipher. Rizzbase fits document records that must stay private on the device, such as notes, health records, finance entries and offline app data. A forgotten passphrase means the file cannot be opened, so backups of the passphrase matter as much as backups of the file.</p>
+<h2>Start with Rizzbase</h2>
+<p>Rizzbase is free and open source for local use, with Node, Python, Go and Rust SDKs. Read the <a href="/docs/overview">documentation</a>, see the <a href="/compare">honest comparison</a>, or open the <a href="https://github.com/Rizzbase/Rizzbase">source on GitHub</a>. The database that never phones home.</p>
+<footer><p>More guides: <a href="/local-storage/">Local Storage Limits and a Safer Option for App Data</a> <a href="/electron-store/">Electron Store Alternative With Encryption</a> <a href="/upsert/">What Does Upsert Mean? Insert or Update Explained</a> <a href="/crdt/">What Is a CRDT? Conflict Free Sync Explained</a> <a href="/in-memory-database/">In Memory Database vs a Persistent Local Database</a> <a href="/sql-database/">SQL Database or Document Database? An Honest Guide</a> <a href="/tanstack-db/">TanStack DB and Local Encrypted Storage</a></p><p>Contact <a href="mailto:hello@rizzbase.tech">hello@rizzbase.tech</a></p></footer>
+</main></body></html>

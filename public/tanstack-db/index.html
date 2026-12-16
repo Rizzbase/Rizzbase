@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TanStack DB and Local Encrypted Storage | Rizzbase</title>
+<meta name="description" content="TanStack DB brings reactive collections to the frontend. Rizzbase is an encrypted local database file underneath. See how the layers differ and when each one fits.">
+<link rel="canonical" href="https://www.rizzbase.tech/tanstack-db/">
+<meta name="robots" content="index, follow">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Rizzbase">
+<meta property="og:title" content="TanStack DB and Local Encrypted Storage | Rizzbase">
+<meta property="og:description" content="TanStack DB brings reactive collections to the frontend. Rizzbase is an encrypted local database file underneath. See how the layers differ and when each one fits.">
+<meta property="og:url" content="https://www.rizzbase.tech/tanstack-db/">
+<meta property="og:image" content="https://www.rizzbase.tech/og-image.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="/brand/rizzbase-mark-light.svg">
+<style>
+:root{color-scheme:light dark}body{font-family:system-ui,sans-serif;margin:0;background:#f7f3ea;color:#14201c;line-height:1.65}
+@media(prefers-color-scheme:dark){body{background:#0c1410;color:#e8f0ea}a{color:#5eead4}}
+main{max-width:760px;margin:0 auto;padding:48px 24px 72px}h1{font-size:2.2rem;line-height:1.15}h2{margin-top:2rem}
+a{color:#0f766e}code{background:rgba(127,127,127,.18);padding:.1em .35em;border-radius:6px}
+pre{background:rgba(127,127,127,.14);padding:16px;border-radius:12px;overflow:auto}pre code{background:none;padding:0}
+nav{font-size:.95rem;margin-bottom:2rem}footer{margin-top:3rem;font-size:.95rem;opacity:.85}
+table{border-collapse:collapse;width:100%}th,td{border:1px solid rgba(127,127,127,.4);padding:8px;text-align:left}
+</style>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"TanStack DB and the storage layer beneath it","description":"TanStack DB brings reactive collections to the frontend. Rizzbase is an encrypted local database file underneath. See how the layers differ and when each one fits.","url":"https://www.rizzbase.tech/tanstack-db/","publisher":{"@type":"Organization","name":"Rizzbase","url":"https://www.rizzbase.tech/"}}</script>
+</head>
+<body><main>
+<nav><a href="/">Rizzbase home</a> · <a href="/compare">Compare</a> · <a href="/docs/overview">Docs</a> · <a href="https://github.com/Rizzbase/Rizzbase">GitHub</a></nav>
+<h1>TanStack DB and the storage layer beneath it</h1>
+<h2>What TanStack DB is</h2><p>TanStack DB is a reactive client store from the TanStack team. It gives frontend apps live collections, optimistic updates and sync friendly queries over data that usually lives on a server or in browser storage.</p><h2>The question underneath</h2><p>A reactive layer still needs a home for records. Browser storage is plain text and small. A server means accounts, hosting and records leaving the device. For private offline records, neither home is ideal.</p><h2>Where Rizzbase fits</h2><p>Rizzbase is the storage layer: one encrypted <code>.rizz</code> file on the device, documents sealed with AES 256 GCM, opened with a passphrase, no server for local use. An app can read documents from Rizzbase and present them through whatever reactive layer it prefers.</p><h2>Honest limits</h2><p>Rizzbase does not replace TanStack DB and TanStack DB does not encrypt records at rest. They solve different layers. If your data is public or server owned, a reactive sync layer alone may be enough.</p>
+<h2>Start with Rizzbase</h2>
+<p>Rizzbase is free and open source for local use, with Node, Python, Go and Rust SDKs. Read the <a href="/docs/overview">documentation</a>, see the <a href="/compare">honest comparison</a>, or open the <a href="https://github.com/Rizzbase/Rizzbase">source on GitHub</a>. The database that never phones home.</p>
+<footer><p>More guides: <a href="/database-file/">What Is a Database File? .db, .sqlite and .rizz Explained</a> <a href="/local-storage/">Local Storage Limits and a Safer Option for App Data</a> <a href="/electron-store/">Electron Store Alternative With Encryption</a> <a href="/upsert/">What Does Upsert Mean? Insert or Update Explained</a> <a href="/crdt/">What Is a CRDT? Conflict Free Sync Explained</a> <a href="/in-memory-database/">In Memory Database vs a Persistent Local Database</a> <a href="/sql-database/">SQL Database or Document Database? An Honest Guide</a></p><p>Contact <a href="mailto:hello@rizzbase.tech">hello@rizzbase.tech</a></p></footer>
+</main></body></html>
