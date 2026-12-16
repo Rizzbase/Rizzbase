@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>In Memory Database vs a Persistent Local Database | Rizzbase</title>
+<meta name="description" content="An in memory database is fast because records live in RAM, and gone when the process stops. Compare that trade with a persistent encrypted database file on the device.">
+<link rel="canonical" href="https://www.rizzbase.tech/in-memory-database/">
+<meta name="robots" content="index, follow">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Rizzbase">
+<meta property="og:title" content="In Memory Database vs a Persistent Local Database | Rizzbase">
+<meta property="og:description" content="An in memory database is fast because records live in RAM, and gone when the process stops. Compare that trade with a persistent encrypted database file on the device.">
+<meta property="og:url" content="https://www.rizzbase.tech/in-memory-database/">
+<meta property="og:image" content="https://www.rizzbase.tech/og-image.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="/brand/rizzbase-mark-light.svg">
+<style>
+:root{color-scheme:light dark}body{font-family:system-ui,sans-serif;margin:0;background:#f7f3ea;color:#14201c;line-height:1.65}
+@media(prefers-color-scheme:dark){body{background:#0c1410;color:#e8f0ea}a{color:#5eead4}}
+main{max-width:760px;margin:0 auto;padding:48px 24px 72px}h1{font-size:2.2rem;line-height:1.15}h2{margin-top:2rem}
+a{color:#0f766e}code{background:rgba(127,127,127,.18);padding:.1em .35em;border-radius:6px}
+pre{background:rgba(127,127,127,.14);padding:16px;border-radius:12px;overflow:auto}pre code{background:none;padding:0}
+nav{font-size:.95rem;margin-bottom:2rem}footer{margin-top:3rem;font-size:.95rem;opacity:.85}
+table{border-collapse:collapse;width:100%}th,td{border:1px solid rgba(127,127,127,.4);padding:8px;text-align:left}
+</style>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"In memory database, or a file that survives?","description":"An in memory database is fast because records live in RAM, and gone when the process stops. Compare that trade with a persistent encrypted database file on the device.","url":"https://www.rizzbase.tech/in-memory-database/","publisher":{"@type":"Organization","name":"Rizzbase","url":"https://www.rizzbase.tech/"}}</script>
+</head>
+<body><main>
+<nav><a href="/">Rizzbase home</a> · <a href="/compare">Compare</a> · <a href="/docs/overview">Docs</a> · <a href="https://github.com/Rizzbase/Rizzbase">GitHub</a></nav>
+<h1>In memory database, or a file that survives?</h1>
+<h2>Why memory is fast</h2><p>An in memory database keeps records in RAM, so reads and writes skip the disk entirely. Caches, session stores and live leaderboards love that speed. Redis is the best known example.</p><h2>The price of speed</h2><p>RAM forgets. When the process stops or the machine restarts, records that were never written to disk are gone. Memory is also finite and usually pricier than storage, so in memory systems suit hot, rebuildable data rather than the only copy of a record.</p><h2>The persistent local option</h2><p>Rizzbase stores documents in one encrypted <code>.rizz</code> file on the device. Records survive restarts, work offline and stay private under AES 256 GCM. For app data that must still exist tomorrow, persistence beats raw speed.</p><h2>Honest limits</h2><p>Rizzbase will not match an in memory store for throughput, and it is not a shared server database. Use memory for cache and speed, and a local encrypted file for private records that must last.</p>
+<h2>Start with Rizzbase</h2>
+<p>Rizzbase is free and open source for local use, with Node, Python, Go and Rust SDKs. Read the <a href="/docs/overview">documentation</a>, see the <a href="/compare">honest comparison</a>, or open the <a href="https://github.com/Rizzbase/Rizzbase">source on GitHub</a>. The database that never phones home.</p>
+<footer><p>More guides: <a href="/database-file/">What Is a Database File? .db, .sqlite and .rizz Explained</a> <a href="/local-storage/">Local Storage Limits and a Safer Option for App Data</a> <a href="/electron-store/">Electron Store Alternative With Encryption</a> <a href="/upsert/">What Does Upsert Mean? Insert or Update Explained</a> <a href="/crdt/">What Is a CRDT? Conflict Free Sync Explained</a> <a href="/sql-database/">SQL Database or Document Database? An Honest Guide</a> <a href="/tanstack-db/">TanStack DB and Local Encrypted Storage</a></p><p>Contact <a href="mailto:hello@rizzbase.tech">hello@rizzbase.tech</a></p></footer>
+</main></body></html>

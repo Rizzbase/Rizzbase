@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SQL Database or Document Database? An Honest Guide | Rizzbase</title>
+<meta name="description" content="SQL databases win on joins, reporting and maturity. Document databases win on flexible records and simple local storage. A plain guide to choosing, with Rizzbase limits stated.">
+<link rel="canonical" href="https://www.rizzbase.tech/sql-database/">
+<meta name="robots" content="index, follow">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Rizzbase">
+<meta property="og:title" content="SQL Database or Document Database? An Honest Guide | Rizzbase">
+<meta property="og:description" content="SQL databases win on joins, reporting and maturity. Document databases win on flexible records and simple local storage. A plain guide to choosing, with Rizzbase limits stated.">
+<meta property="og:url" content="https://www.rizzbase.tech/sql-database/">
+<meta property="og:image" content="https://www.rizzbase.tech/og-image.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="/brand/rizzbase-mark-light.svg">
+<style>
+:root{color-scheme:light dark}body{font-family:system-ui,sans-serif;margin:0;background:#f7f3ea;color:#14201c;line-height:1.65}
+@media(prefers-color-scheme:dark){body{background:#0c1410;color:#e8f0ea}a{color:#5eead4}}
+main{max-width:760px;margin:0 auto;padding:48px 24px 72px}h1{font-size:2.2rem;line-height:1.15}h2{margin-top:2rem}
+a{color:#0f766e}code{background:rgba(127,127,127,.18);padding:.1em .35em;border-radius:6px}
+pre{background:rgba(127,127,127,.14);padding:16px;border-radius:12px;overflow:auto}pre code{background:none;padding:0}
+nav{font-size:.95rem;margin-bottom:2rem}footer{margin-top:3rem;font-size:.95rem;opacity:.85}
+table{border-collapse:collapse;width:100%}th,td{border:1px solid rgba(127,127,127,.4);padding:8px;text-align:left}
+</style>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"SQL database or document database?","description":"SQL databases win on joins, reporting and maturity. Document databases win on flexible records and simple local storage. A plain guide to choosing, with Rizzbase limits stated.","url":"https://www.rizzbase.tech/sql-database/","publisher":{"@type":"Organization","name":"Rizzbase","url":"https://www.rizzbase.tech/"}}</script>
+</head>
+<body><main>
+<nav><a href="/">Rizzbase home</a> · <a href="/compare">Compare</a> · <a href="/docs/overview">Docs</a> · <a href="https://github.com/Rizzbase/Rizzbase">GitHub</a></nav>
+<h1>SQL database or document database?</h1>
+<h2>Choose SQL when</h2><p>Your data is relational, you join tables often, you run reports across records, or your team already speaks SQL. SQLite is the strongest local SQL option, and SQLCipher adds encryption with decades of maturity behind it.</p><h2>Choose documents when</h2><p>Records vary in shape, the app reads and writes whole objects, and the data belongs to one user on one device. Notes, journals, health logs and offline app state fit documents naturally.</p><h2>Where Rizzbase sits</h2><p>Rizzbase is a local encrypted document database. One encrypted <code>.rizz</code> file per V1 project, AES 256 GCM, Node, Python, Go and Rust SDKs, and no server for local use. It trades SQL power for privacy, portability and a file the user truly owns.</p><h2>Honest limits</h2><p>Rizzbase has no SQL, no joins and a younger ecosystem than SQLite. If your queries need relations, do not force documents to pretend. Our comparison page states the trade in full.</p>
+<h2>Start with Rizzbase</h2>
+<p>Rizzbase is free and open source for local use, with Node, Python, Go and Rust SDKs. Read the <a href="/docs/overview">documentation</a>, see the <a href="/compare">honest comparison</a>, or open the <a href="https://github.com/Rizzbase/Rizzbase">source on GitHub</a>. The database that never phones home.</p>
+<footer><p>More guides: <a href="/database-file/">What Is a Database File? .db, .sqlite and .rizz Explained</a> <a href="/local-storage/">Local Storage Limits and a Safer Option for App Data</a> <a href="/electron-store/">Electron Store Alternative With Encryption</a> <a href="/upsert/">What Does Upsert Mean? Insert or Update Explained</a> <a href="/crdt/">What Is a CRDT? Conflict Free Sync Explained</a> <a href="/in-memory-database/">In Memory Database vs a Persistent Local Database</a> <a href="/tanstack-db/">TanStack DB and Local Encrypted Storage</a></p><p>Contact <a href="mailto:hello@rizzbase.tech">hello@rizzbase.tech</a></p></footer>
+</main></body></html>

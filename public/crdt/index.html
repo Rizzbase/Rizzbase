@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>What Is a CRDT? Conflict Free Sync Explained | Rizzbase</title>
+<meta name="description" content="A CRDT lets devices edit shared data offline and merge without a central referee. Learn how CRDTs work, where they shine, and how Rizzbase handles conflicts differently.">
+<link rel="canonical" href="https://www.rizzbase.tech/crdt/">
+<meta name="robots" content="index, follow">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Rizzbase">
+<meta property="og:title" content="What Is a CRDT? Conflict Free Sync Explained | Rizzbase">
+<meta property="og:description" content="A CRDT lets devices edit shared data offline and merge without a central referee. Learn how CRDTs work, where they shine, and how Rizzbase handles conflicts differently.">
+<meta property="og:url" content="https://www.rizzbase.tech/crdt/">
+<meta property="og:image" content="https://www.rizzbase.tech/og-image.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="/brand/rizzbase-mark-light.svg">
+<style>
+:root{color-scheme:light dark}body{font-family:system-ui,sans-serif;margin:0;background:#f7f3ea;color:#14201c;line-height:1.65}
+@media(prefers-color-scheme:dark){body{background:#0c1410;color:#e8f0ea}a{color:#5eead4}}
+main{max-width:760px;margin:0 auto;padding:48px 24px 72px}h1{font-size:2.2rem;line-height:1.15}h2{margin-top:2rem}
+a{color:#0f766e}code{background:rgba(127,127,127,.18);padding:.1em .35em;border-radius:6px}
+pre{background:rgba(127,127,127,.14);padding:16px;border-radius:12px;overflow:auto}pre code{background:none;padding:0}
+nav{font-size:.95rem;margin-bottom:2rem}footer{margin-top:3rem;font-size:.95rem;opacity:.85}
+table{border-collapse:collapse;width:100%}th,td{border:1px solid rgba(127,127,127,.4);padding:8px;text-align:left}
+</style>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"What is a CRDT?","description":"A CRDT lets devices edit shared data offline and merge without a central referee. Learn how CRDTs work, where they shine, and how Rizzbase handles conflicts differently.","url":"https://www.rizzbase.tech/crdt/","publisher":{"@type":"Organization","name":"Rizzbase","url":"https://www.rizzbase.tech/"}}</script>
+</head>
+<body><main>
+<nav><a href="/">Rizzbase home</a> · <a href="/compare">Compare</a> · <a href="/docs/overview">Docs</a> · <a href="https://github.com/Rizzbase/Rizzbase">GitHub</a></nav>
+<h1>What is a CRDT?</h1>
+<h2>The idea in plain words</h2><p>A CRDT is a data structure designed so that edits made on different devices can always be merged into the same result, in any order, without a server deciding who won. Counters, sets and collaborative text are classic examples. Libraries such as Automerge and Yjs bring CRDTs to everyday apps.</p><h2>Where CRDTs shine</h2><p>Live collaboration, shared documents and multi device editing with no central authority. If ten people type in one document at once, a CRDT keeps every keystroke and converges for everyone.</p><h2>How Rizzbase differs</h2><p>Rizzbase is a local encrypted document database, not a CRDT. When the same record changes offline in two places, Rizzbase keeps both versions visible as a conflict for a person or the app to resolve, instead of merging silently. For private records such as health notes or money entries, a visible conflict is safer than a quiet merge.</p><h2>Honest limits</h2><p>If you need real time collaboration, choose a CRDT library. Rizzbase fits private local records where encryption, one file ownership and explicit conflict handling matter more than automatic merging.</p>
+<h2>Start with Rizzbase</h2>
+<p>Rizzbase is free and open source for local use, with Node, Python, Go and Rust SDKs. Read the <a href="/docs/overview">documentation</a>, see the <a href="/compare">honest comparison</a>, or open the <a href="https://github.com/Rizzbase/Rizzbase">source on GitHub</a>. The database that never phones home.</p>
+<footer><p>More guides: <a href="/database-file/">What Is a Database File? .db, .sqlite and .rizz Explained</a> <a href="/local-storage/">Local Storage Limits and a Safer Option for App Data</a> <a href="/electron-store/">Electron Store Alternative With Encryption</a> <a href="/upsert/">What Does Upsert Mean? Insert or Update Explained</a> <a href="/in-memory-database/">In Memory Database vs a Persistent Local Database</a> <a href="/sql-database/">SQL Database or Document Database? An Honest Guide</a> <a href="/tanstack-db/">TanStack DB and Local Encrypted Storage</a></p><p>Contact <a href="mailto:hello@rizzbase.tech">hello@rizzbase.tech</a></p></footer>
+</main></body></html>

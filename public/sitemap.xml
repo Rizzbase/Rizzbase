@@ -15,4 +15,28 @@
   <url>
     <loc>https://www.rizzbase.tech/privacy/</loc>
   </url>
+  <url>
+    <loc>https://www.rizzbase.tech/database-file/</loc>
+  </url>
+  <url>
+    <loc>https://www.rizzbase.tech/local-storage/</loc>
+  </url>
+  <url>
+    <loc>https://www.rizzbase.tech/electron-store/</loc>
+  </url>
+  <url>
+    <loc>https://www.rizzbase.tech/upsert/</loc>
+  </url>
+  <url>
+    <loc>https://www.rizzbase.tech/crdt/</loc>
+  </url>
+  <url>
+    <loc>https://www.rizzbase.tech/in-memory-database/</loc>
+  </url>
+  <url>
+    <loc>https://www.rizzbase.tech/sql-database/</loc>
+  </url>
+  <url>
+    <loc>https://www.rizzbase.tech/tanstack-db/</loc>
+  </url>
 </urlset>

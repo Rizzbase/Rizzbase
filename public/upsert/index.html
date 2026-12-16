@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>What Does Upsert Mean? Insert or Update Explained | Rizzbase</title>
+<meta name="description" content="Upsert means insert a record if it is new and update it if it already exists. See how upsert works in SQL and how the same idea looks in a local document database.">
+<link rel="canonical" href="https://www.rizzbase.tech/upsert/">
+<meta name="robots" content="index, follow">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Rizzbase">
+<meta property="og:title" content="What Does Upsert Mean? Insert or Update Explained | Rizzbase">
+<meta property="og:description" content="Upsert means insert a record if it is new and update it if it already exists. See how upsert works in SQL and how the same idea looks in a local document database.">
+<meta property="og:url" content="https://www.rizzbase.tech/upsert/">
+<meta property="og:image" content="https://www.rizzbase.tech/og-image.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="/brand/rizzbase-mark-light.svg">
+<style>
+:root{color-scheme:light dark}body{font-family:system-ui,sans-serif;margin:0;background:#f7f3ea;color:#14201c;line-height:1.65}
+@media(prefers-color-scheme:dark){body{background:#0c1410;color:#e8f0ea}a{color:#5eead4}}
+main{max-width:760px;margin:0 auto;padding:48px 24px 72px}h1{font-size:2.2rem;line-height:1.15}h2{margin-top:2rem}
+a{color:#0f766e}code{background:rgba(127,127,127,.18);padding:.1em .35em;border-radius:6px}
+pre{background:rgba(127,127,127,.14);padding:16px;border-radius:12px;overflow:auto}pre code{background:none;padding:0}
+nav{font-size:.95rem;margin-bottom:2rem}footer{margin-top:3rem;font-size:.95rem;opacity:.85}
+table{border-collapse:collapse;width:100%}th,td{border:1px solid rgba(127,127,127,.4);padding:8px;text-align:left}
+</style>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"What does upsert mean?","description":"Upsert means insert a record if it is new and update it if it already exists. See how upsert works in SQL and how the same idea looks in a local document database.","url":"https://www.rizzbase.tech/upsert/","publisher":{"@type":"Organization","name":"Rizzbase","url":"https://www.rizzbase.tech/"}}</script>
+</head>
+<body><main>
+<nav><a href="/">Rizzbase home</a> · <a href="/compare">Compare</a> · <a href="/docs/overview">Docs</a> · <a href="https://github.com/Rizzbase/Rizzbase">GitHub</a></nav>
+<h1>What does upsert mean?</h1>
+<h2>The plain meaning</h2><p>Upsert blends update and insert. You hand the database a record with an identity. If no record with that identity exists, the database inserts it. If one exists, the database updates it. One call, no checking first, no race between the check and the write.</p><h2>Upsert in SQL</h2><p>Relational databases spell it differently. PostgreSQL uses <code>INSERT ... ON CONFLICT DO UPDATE</code>. SQLite supports the same syntax. MySQL uses <code>INSERT ... ON DUPLICATE KEY UPDATE</code>. The idea is identical even though the spelling changes.</p><h2>Upsert in Rizzbase</h2><p>Rizzbase documents carry an id inside a lobby. The <code>put</code> operation inserts or replaces the document with that id, which is the document database form of upsert. A separate <code>insert</code> operation fails when the id already exists, for the cases where a silent overwrite would hide a bug.</p><h2>Honest limits</h2><p>Upsert replaces the whole document in Rizzbase. If two parts of your app edit different fields of the same record, the later write wins unless you merge fields before saving. Plan record ownership so one writer owns each document, or merge deliberately.</p>
+<h2>Start with Rizzbase</h2>
+<p>Rizzbase is free and open source for local use, with Node, Python, Go and Rust SDKs. Read the <a href="/docs/overview">documentation</a>, see the <a href="/compare">honest comparison</a>, or open the <a href="https://github.com/Rizzbase/Rizzbase">source on GitHub</a>. The database that never phones home.</p>
+<footer><p>More guides: <a href="/database-file/">What Is a Database File? .db, .sqlite and .rizz Explained</a> <a href="/local-storage/">Local Storage Limits and a Safer Option for App Data</a> <a href="/electron-store/">Electron Store Alternative With Encryption</a> <a href="/crdt/">What Is a CRDT? Conflict Free Sync Explained</a> <a href="/in-memory-database/">In Memory Database vs a Persistent Local Database</a> <a href="/sql-database/">SQL Database or Document Database? An Honest Guide</a> <a href="/tanstack-db/">TanStack DB and Local Encrypted Storage</a></p><p>Contact <a href="mailto:hello@rizzbase.tech">hello@rizzbase.tech</a></p></footer>
+</main></body></html>
