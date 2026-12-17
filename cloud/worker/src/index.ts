@@ -44,6 +44,21 @@ import {
   type ProjectKeyType,
 } from "./keys.ts";
 import {
+  cleanAppEmail,
+  cleanAppPassword,
+  cleanExternalId,
+  cleanMigrationSource,
+  cleanRuleAction,
+  cleanRuleActor,
+  cleanRulePreset,
+  decideRule,
+  DEFAULT_RULE_PRESET,
+  RULE_PRESETS,
+  type RuleAction,
+  type RuleActor,
+  type RulePreset,
+} from "./appAuth.ts";
+import {
   cleanObjectId,
   decideObjectPut,
   objectR2Key,
@@ -98,6 +113,8 @@ interface AuthContext {
   projectKeyType?: ProjectKeyType;
   projectKeyScopes?: ProjectKeyScope[];
   allowedOrigins?: string[];
+  appUserId?: string;
+  appSessionId?: string;
 }
 
 type Handler = (
@@ -148,7 +165,8 @@ const ALLOWED_ORIGINS = [
   "http://127.0.0.1:5173",
 ];
 const CORS_ALLOW_METHODS = "GET, POST, PUT, DELETE, OPTIONS";
-const CORS_ALLOW_HEADERS = "Content-Type, X-Api-Key, X-Expected-Version, X-Device-Id";
+const CORS_ALLOW_HEADERS =
+  "Content-Type, X-Api-Key, X-App-Session, X-Expected-Version, X-Device-Id";
 const CORS_EXPOSE_HEADERS =
   "X-Project-Version, X-Pack-Version, X-Base-Version, X-Object-Size";
 
@@ -303,6 +321,34 @@ async function authenticate(
       return jsonError(401, "INVALID_API_KEY", "That session is not active.");
     }
     return { userId: session.user_id, keyId: session.id, sessionId: session.id };
+  }
+  if (rawKey.startsWith("rzb_app_")) {
+    const appSession = await env.DB.prepare(
+      "SELECT s.id AS session_id, s.project_id, s.app_user_id, p.user_id AS owner_user_id FROM app_sessions s JOIN app_users u ON u.id = s.app_user_id JOIN projects p ON p.id = s.project_id WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > datetime('now') AND u.status = 'active'"
+    )
+      .bind(keyHash)
+      .first<{
+        session_id: string;
+        project_id: string;
+        app_user_id: string;
+        owner_user_id: string;
+      }>();
+    if (!appSession) {
+      return jsonError(401, "INVALID_API_KEY", "That app session is not active.");
+    }
+    await env.DB.prepare(
+      "UPDATE app_sessions SET last_seen_at = datetime('now') WHERE id = ?"
+    )
+      .bind(appSession.session_id)
+      .run()
+      .catch(() => {});
+    return {
+      userId: appSession.owner_user_id,
+      keyId: appSession.session_id,
+      projectId: appSession.project_id,
+      appUserId: appSession.app_user_id,
+      appSessionId: appSession.session_id,
+    };
   }
   if (rawKey.startsWith("rzb_pk_") || rawKey.startsWith("rzb_sk_")) {
     const projectKey = await env.DB.prepare(
@@ -1677,6 +1723,7 @@ interface ProjectRecordRow {
   sealed: string;
   size_bytes: number;
   version: number;
+  owner_app_user_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -1689,6 +1736,7 @@ function recordJson(row: ProjectRecordRow, includeSealed = true): Record<string,
     ...(includeSealed ? { sealed: row.sealed } : {}),
     sizeBytes: row.size_bytes,
     version: row.version,
+    ownerAppUserId: row.owner_app_user_id ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -1742,10 +1790,75 @@ async function loadRecordProject(
   }
   const project = await loadProject(env, auth.userId, params.id);
   if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
-  if (!auth.projectKeyType && write && !roleAllows(project.role ?? null, "write")) {
+  if (!auth.projectKeyType && !auth.appUserId && write && !roleAllows(project.role ?? null, "write")) {
     return forbidden();
   }
   return project;
+}
+
+
+async function loadRulePreset(env: Env, projectId: string): Promise<RulePreset> {
+  try {
+    const row = await env.DB.prepare(
+      "SELECT preset FROM project_rule_presets WHERE project_id = ?"
+    )
+      .bind(projectId)
+      .first<{ preset: string }>();
+    return cleanRulePreset(row?.preset) ?? DEFAULT_RULE_PRESET;
+  } catch {
+    return DEFAULT_RULE_PRESET;
+  }
+}
+
+function ruleActor(auth: AuthContext): RuleActor {
+  if (auth.appUserId) return "app_user";
+  if (auth.projectKeyType === "publishable") return "publishable";
+  if (auth.projectKeyType === "secret") return "secret";
+  return "dashboard";
+}
+
+async function enforceRecordRule(
+  env: Env,
+  project: ProjectRow,
+  auth: AuthContext,
+  action: RuleAction,
+  ownerAppUserId?: string | null
+): Promise<Response | null> {
+  const preset = await loadRulePreset(env, project.id);
+  const decision = decideRule({
+    preset,
+    actor: ruleActor(auth),
+    action,
+    ownsRecord: Boolean(auth.appUserId && ownerAppUserId === auth.appUserId),
+  });
+  return decision.allowed
+    ? null
+    : jsonError(403, "RULE_DENIED", decision.reason);
+}
+
+async function bucketRateLimited(
+  request: Request,
+  env: Env,
+  bucket: string,
+  limit: number
+): Promise<boolean> {
+  const address =
+    request.headers.get("CF-Connecting-IP") ??
+    request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ??
+    "unknown";
+  const bucketHash = await hashApiKey(`${bucket}:${address}`);
+  const windowStart = Math.floor(Date.now() / 60000);
+  await env.DB.prepare(
+    "INSERT INTO direct_rate_limits (bucket_hash, window_start, request_count) VALUES (?, ?, 1) ON CONFLICT (bucket_hash, window_start) DO UPDATE SET request_count = request_count + 1"
+  )
+    .bind(bucketHash, windowStart)
+    .run();
+  const row = await env.DB.prepare(
+    "SELECT request_count FROM direct_rate_limits WHERE bucket_hash = ? AND window_start = ?"
+  )
+    .bind(bucketHash, windowStart)
+    .first<{ request_count: number }>();
+  return (row?.request_count ?? 0) > limit;
 }
 
 async function recordQuotaAllows(
@@ -1774,6 +1887,8 @@ async function createRecord(
   if (!collection || !recordId || !sealed) {
     return jsonError(400, "VALIDATION_FAILED", "Send a plain collection, an optional plain record id and one sealed envelope.");
   }
+  const denied = await enforceRecordRule(env, project, auth!, "create");
+  if (denied) return denied;
   const sizeBytes = new TextEncoder().encode(sealed).byteLength;
   if (!(await recordQuotaAllows(env, project, sizeBytes, 0))) {
     return jsonError(403, "STORAGE_LIMIT_REACHED", "This record would take the account past its storage allowance.");
@@ -1781,15 +1896,15 @@ async function createRecord(
   const id = crypto.randomUUID();
   try {
     await env.DB.prepare(
-      "INSERT INTO project_records (id, project_id, collection, record_id, sealed, size_bytes, created_by_key_id) VALUES (?, ?, ?, ?, ?, ?, ?)"
+      "INSERT INTO project_records (id, project_id, collection, record_id, sealed, size_bytes, created_by_key_id, owner_app_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
     )
-      .bind(id, project.id, collection, recordId, sealed, sizeBytes, auth!.projectKeyType ? auth!.keyId : null)
+      .bind(id, project.id, collection, recordId, sealed, sizeBytes, auth!.projectKeyType ? auth!.keyId : null, auth!.appUserId ?? null)
       .run();
   } catch {
     return jsonError(409, "RECORD_EXISTS", "That record already exists. Publishable keys cannot replace records.");
   }
   const row = await env.DB.prepare(
-    "SELECT id, project_id, collection, record_id, sealed, size_bytes, version, created_at, updated_at FROM project_records WHERE id = ?"
+    "SELECT id, project_id, collection, record_id, sealed, size_bytes, version, owner_app_user_id, created_at, updated_at FROM project_records WHERE id = ?"
   )
     .bind(id)
     .first<ProjectRecordRow>();
@@ -1817,10 +1932,18 @@ async function putRecord(
     return jsonError(400, "VALIDATION_FAILED", "Send one sealed envelope and an optional expected version.");
   }
   const existing = await env.DB.prepare(
-    "SELECT id, project_id, collection, record_id, sealed, size_bytes, version, created_at, updated_at FROM project_records WHERE project_id = ? AND collection = ? AND record_id = ?"
+    "SELECT id, project_id, collection, record_id, sealed, size_bytes, version, owner_app_user_id, created_at, updated_at FROM project_records WHERE project_id = ? AND collection = ? AND record_id = ?"
   )
     .bind(project.id, collection, recordId)
     .first<ProjectRecordRow>();
+  const denied = await enforceRecordRule(
+    env,
+    project,
+    auth!,
+    existing ? "update" : "create",
+    existing?.owner_app_user_id
+  );
+  if (denied) return denied;
   if (existing && expected !== undefined && expected !== existing.version) {
     return json(
       { error: { code: "VERSION_CONFLICT", message: "The record changed since you pulled it.", currentVersion: existing.version } },
@@ -1834,9 +1957,9 @@ async function putRecord(
   if (!existing) {
     const id = crypto.randomUUID();
     await env.DB.prepare(
-      "INSERT INTO project_records (id, project_id, collection, record_id, sealed, size_bytes, created_by_key_id) VALUES (?, ?, ?, ?, ?, ?, ?)"
+      "INSERT INTO project_records (id, project_id, collection, record_id, sealed, size_bytes, created_by_key_id, owner_app_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
     )
-      .bind(id, project.id, collection, recordId, sealed, sizeBytes, auth!.projectKeyType ? auth!.keyId : null)
+      .bind(id, project.id, collection, recordId, sealed, sizeBytes, auth!.projectKeyType ? auth!.keyId : null, auth!.appUserId ?? null)
       .run();
   } else {
     const result = await env.DB.prepare(
@@ -1849,7 +1972,7 @@ async function putRecord(
     }
   }
   const row = await env.DB.prepare(
-    "SELECT id, project_id, collection, record_id, sealed, size_bytes, version, created_at, updated_at FROM project_records WHERE project_id = ? AND collection = ? AND record_id = ?"
+    "SELECT id, project_id, collection, record_id, sealed, size_bytes, version, owner_app_user_id, created_at, updated_at FROM project_records WHERE project_id = ? AND collection = ? AND record_id = ?"
   )
     .bind(project.id, collection, recordId)
     .first<ProjectRecordRow>();
@@ -1871,11 +1994,21 @@ async function listRecords(
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
     return jsonError(400, "VALIDATION_FAILED", "Send limit from 1 to 100.");
   }
-  const result = await env.DB.prepare(
-    "SELECT id, project_id, collection, record_id, sealed, size_bytes, version, created_at, updated_at FROM project_records WHERE project_id = ? AND collection = ? ORDER BY created_at DESC LIMIT ?"
-  )
-    .bind(project.id, collection, limit)
-    .all<ProjectRecordRow>();
+  const preset = await loadRulePreset(env, project.id);
+  const denied = await enforceRecordRule(env, project, auth!, "read", auth!.appUserId);
+  if (denied && preset !== "shared_workspace") return denied;
+  const ownOnly = Boolean(auth!.appUserId && preset !== "shared_workspace");
+  const result = ownOnly
+    ? await env.DB.prepare(
+        "SELECT id, project_id, collection, record_id, sealed, size_bytes, version, owner_app_user_id, created_at, updated_at FROM project_records WHERE project_id = ? AND collection = ? AND owner_app_user_id = ? ORDER BY created_at DESC LIMIT ?"
+      )
+        .bind(project.id, collection, auth!.appUserId, limit)
+        .all<ProjectRecordRow>()
+    : await env.DB.prepare(
+        "SELECT id, project_id, collection, record_id, sealed, size_bytes, version, owner_app_user_id, created_at, updated_at FROM project_records WHERE project_id = ? AND collection = ? ORDER BY created_at DESC LIMIT ?"
+      )
+        .bind(project.id, collection, limit)
+        .all<ProjectRecordRow>();
   return json({ records: (result.results ?? []).map((row) => recordJson(row)) });
 }
 
@@ -1891,12 +2024,18 @@ async function getRecord(
   const recordId = cleanRecordLabel(params.recordId);
   const row = collection && recordId
     ? await env.DB.prepare(
-        "SELECT id, project_id, collection, record_id, sealed, size_bytes, version, created_at, updated_at FROM project_records WHERE project_id = ? AND collection = ? AND record_id = ?"
+        "SELECT id, project_id, collection, record_id, sealed, size_bytes, version, owner_app_user_id, created_at, updated_at FROM project_records WHERE project_id = ? AND collection = ? AND record_id = ?"
       )
         .bind(project.id, collection, recordId)
         .first<ProjectRecordRow>()
     : null;
   if (!row) return jsonError(404, "NOT_FOUND", "That record does not exist.");
+  const denied = await enforceRecordRule(env, project, auth!, "read", row.owner_app_user_id);
+  if (denied) {
+    return auth!.appUserId
+      ? jsonError(404, "NOT_FOUND", "That record does not exist.")
+      : denied;
+  }
   return json({ record: recordJson(row) });
 }
 
@@ -1911,6 +2050,18 @@ async function deleteRecord(
   const collection = cleanRecordLabel(params.collection);
   const recordId = cleanRecordLabel(params.recordId);
   if (!collection || !recordId) return jsonError(400, "VALIDATION_FAILED", "Send plain collection and record ids.");
+  const existing = await env.DB.prepare(
+    "SELECT id, project_id, collection, record_id, sealed, size_bytes, version, owner_app_user_id, created_at, updated_at FROM project_records WHERE project_id = ? AND collection = ? AND record_id = ?"
+  )
+    .bind(project.id, collection, recordId)
+    .first<ProjectRecordRow>();
+  if (!existing) return jsonError(404, "NOT_FOUND", "That record does not exist.");
+  const denied = await enforceRecordRule(env, project, auth!, "delete", existing.owner_app_user_id);
+  if (denied) {
+    return auth!.appUserId
+      ? jsonError(404, "NOT_FOUND", "That record does not exist.")
+      : denied;
+  }
   const result = await env.DB.prepare(
     "DELETE FROM project_records WHERE project_id = ? AND collection = ? AND record_id = ?"
   )
@@ -1919,6 +2070,764 @@ async function deleteRecord(
   if ((result.meta.changes ?? 0) === 0) return jsonError(404, "NOT_FOUND", "That record does not exist.");
   await audit(env, project.id, auth!.userId, "record.delete", null, collection);
   return json({ record: { id: recordId, collection, deleted: true } });
+}
+
+
+// --- App user auth, rules, editor and migration ---------------------------
+// App users belong to one project. Publishable and secret project keys
+// open signup and login. App sessions then act under the project rule
+// preset. Dashboard members manage users and rules. Secret keys can
+// import users from a developer server. Source password hashes never
+// cross into Rizzbase.
+
+interface AppUserRow {
+  id: string;
+  project_id: string;
+  email: string | null;
+  password_hash: string | null;
+  status: string;
+  is_anonymous: number;
+  external_id: string | null;
+  source: string | null;
+  created_at: string;
+  updated_at: string;
+  last_login_at: string | null;
+}
+
+function appUserJson(row: AppUserRow): Record<string, unknown> {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    email: row.email,
+    status: row.status,
+    isAnonymous: Boolean(row.is_anonymous),
+    externalId: row.external_id,
+    source: row.source,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    lastLoginAt: row.last_login_at,
+  };
+}
+
+async function loadAppUser(
+  env: Env,
+  projectId: string,
+  appUserId: string
+): Promise<AppUserRow | null> {
+  return env.DB.prepare(
+    "SELECT id, project_id, email, password_hash, status, is_anonymous, external_id, source, created_at, updated_at, last_login_at FROM app_users WHERE id = ? AND project_id = ?"
+  )
+    .bind(appUserId, projectId)
+    .first<AppUserRow>();
+}
+
+async function issueAppSession(
+  env: Env,
+  projectId: string,
+  appUserId: string
+): Promise<{ token: string; expiresAt: string }> {
+  const rawBytes = new Uint8Array(32);
+  crypto.getRandomValues(rawBytes);
+  const token = `rzb_app_${bytesToHex(rawBytes)}`;
+  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  await env.DB.prepare(
+    "INSERT INTO app_sessions (id, project_id, app_user_id, token_hash, expires_at) VALUES (?, ?, ?, ?, ?)"
+  )
+    .bind(
+      crypto.randomUUID(),
+      projectId,
+      appUserId,
+      await hashApiKey(token),
+      expiresAt
+    )
+    .run();
+  await env.DB.prepare(
+    "UPDATE app_users SET last_login_at = datetime('now'), updated_at = datetime('now') WHERE id = ?"
+  )
+    .bind(appUserId)
+    .run()
+    .catch(() => {});
+  return { token, expiresAt };
+}
+
+async function requireProjectKeyProject(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext
+): Promise<ProjectRow | Response> {
+  if (!auth.projectKeyType || auth.projectId !== params.id) {
+    return jsonError(
+      403,
+      "FORBIDDEN",
+      "Use a publishable key in a browser or a secret key on a server for app auth."
+    );
+  }
+  if (await bucketRateLimited(request, env, `app-auth:${auth.keyId}`, 60)) {
+    return jsonError(429, "RATE_LIMITED", "Too many app auth calls. Wait a minute and try again.");
+  }
+  const project = await loadProject(env, auth.userId, params.id);
+  return project ?? jsonError(404, "NOT_FOUND", "That project does not exist.");
+}
+
+async function appAuthSignup(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const project = await requireProjectKeyProject(request, env, params, auth!);
+  if (project instanceof Response) return project;
+  const body = await readJsonBody(request);
+  const email = body ? cleanAppEmail(body.email) : null;
+  const password = body ? cleanAppPassword(body.password) : null;
+  if (!email || !password) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "Send a valid email and a password of 10 to 128 characters."
+    );
+  }
+  const existing = await env.DB.prepare(
+    "SELECT id FROM app_users WHERE project_id = ? AND email = ?"
+  )
+    .bind(project.id, email)
+    .first<{ id: string }>();
+  if (existing) {
+    return jsonError(409, "ACCOUNT_EXISTS", "That app account already exists. Sign in instead.");
+  }
+  const id = crypto.randomUUID();
+  await env.DB.prepare(
+    "INSERT INTO app_users (id, project_id, email, password_hash, status, is_anonymous) VALUES (?, ?, ?, ?, 'active', 0)"
+  )
+    .bind(id, project.id, email, await hashPassword(password))
+    .run();
+  const user = await loadAppUser(env, project.id, id);
+  const session = await issueAppSession(env, project.id, id);
+  await audit(env, project.id, project.user_id, "app_user.signup", null, null);
+  return json({ user: appUserJson(user!), session }, 201);
+}
+
+async function appAuthLogin(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const project = await requireProjectKeyProject(request, env, params, auth!);
+  if (project instanceof Response) return project;
+  const body = await readJsonBody(request);
+  const email = body ? cleanAppEmail(body.email) : null;
+  const password = body && typeof body.password === "string" ? body.password : null;
+  if (!email || !password) {
+    return jsonError(400, "VALIDATION_FAILED", "Send email and password.");
+  }
+  const user = await env.DB.prepare(
+    "SELECT id, project_id, email, password_hash, status, is_anonymous, external_id, source, created_at, updated_at, last_login_at FROM app_users WHERE project_id = ? AND email = ?"
+  )
+    .bind(project.id, email)
+    .first<AppUserRow>();
+  const matches = await verifyPassword(
+    password,
+    user?.password_hash ?? DUMMY_PASSWORD_HASH
+  );
+  if (!user || user.status !== "active" || !user.password_hash || !matches) {
+    return jsonError(401, "INVALID_CREDENTIALS", "Email or password is not correct.");
+  }
+  const session = await issueAppSession(env, project.id, user.id);
+  return json({ user: appUserJson(user), session });
+}
+
+async function appAuthAnonymous(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const project = await requireProjectKeyProject(request, env, params, auth!);
+  if (project instanceof Response) return project;
+  const id = crypto.randomUUID();
+  await env.DB.prepare(
+    "INSERT INTO app_users (id, project_id, email, password_hash, status, is_anonymous) VALUES (?, ?, NULL, NULL, 'active', 1)"
+  )
+    .bind(id, project.id)
+    .run();
+  const user = await loadAppUser(env, project.id, id);
+  const session = await issueAppSession(env, project.id, id);
+  await audit(env, project.id, project.user_id, "app_user.anonymous", null, null);
+  return json({ user: appUserJson(user!), session }, 201);
+}
+
+async function appAuthUpgrade(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  if (!auth!.appUserId || auth!.projectId !== params.id) return forbidden();
+  const user = await loadAppUser(env, params.id, auth!.appUserId);
+  if (!user || !user.is_anonymous) {
+    return jsonError(409, "UPGRADE_NOT_AVAILABLE", "Only an anonymous app user can upgrade.");
+  }
+  const body = await readJsonBody(request);
+  const email = body ? cleanAppEmail(body.email) : null;
+  const password = body ? cleanAppPassword(body.password) : null;
+  if (!email || !password) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "Send a valid email and a password of 10 to 128 characters."
+    );
+  }
+  const existing = await env.DB.prepare(
+    "SELECT id FROM app_users WHERE project_id = ? AND email = ? AND id != ?"
+  )
+    .bind(params.id, email, user.id)
+    .first<{ id: string }>();
+  if (existing) {
+    return jsonError(409, "ACCOUNT_EXISTS", "That app account already exists. Sign in instead.");
+  }
+  await env.DB.prepare(
+    "UPDATE app_users SET email = ?, password_hash = ?, is_anonymous = 0, updated_at = datetime('now') WHERE id = ? AND project_id = ?"
+  )
+    .bind(email, await hashPassword(password), user.id, params.id)
+    .run();
+  const upgraded = await loadAppUser(env, params.id, user.id);
+  await audit(env, params.id, auth!.userId, "app_user.upgrade", null, null);
+  return json({ user: appUserJson(upgraded!) });
+}
+
+async function appAuthMe(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  if (!auth!.appUserId || auth!.projectId !== params.id) return forbidden();
+  const user = await loadAppUser(env, params.id, auth!.appUserId);
+  if (!user) return jsonError(404, "NOT_FOUND", "That app user does not exist.");
+  return json({ user: appUserJson(user) });
+}
+
+async function appAuthLogout(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  if (!auth!.appSessionId || auth!.projectId !== params.id) return forbidden();
+  await env.DB.prepare(
+    "UPDATE app_sessions SET revoked_at = datetime('now') WHERE id = ? AND revoked_at IS NULL"
+  )
+    .bind(auth!.appSessionId)
+    .run();
+  return json({ ok: true });
+}
+
+async function appAuthPasswordReset(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const project = await requireProjectKeyProject(request, env, params, auth!);
+  if (project instanceof Response) return project;
+  const body = await readJsonBody(request);
+  const token = body && typeof body.token === "string" ? body.token : null;
+  const password = body ? cleanAppPassword(body.password) : null;
+  if (!token || !password) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "Send the reset token and a password of 10 to 128 characters."
+    );
+  }
+  const row = await env.DB.prepare(
+    "SELECT id, app_user_id FROM app_auth_tokens WHERE project_id = ? AND purpose = 'reset' AND token_hash = ? AND used_at IS NULL AND expires_at > datetime('now')"
+  )
+    .bind(project.id, await hashApiKey(token))
+    .first<{ id: string; app_user_id: string }>();
+  if (!row) {
+    return jsonError(401, "INVALID_TOKEN", "That reset token is not active.");
+  }
+  await env.DB.prepare(
+    "UPDATE app_users SET password_hash = ?, status = 'active', is_anonymous = 0, updated_at = datetime('now') WHERE id = ? AND project_id = ?"
+  )
+    .bind(await hashPassword(password), row.app_user_id, project.id)
+    .run();
+  await env.DB.prepare(
+    "UPDATE app_auth_tokens SET used_at = datetime('now') WHERE id = ?"
+  )
+    .bind(row.id)
+    .run();
+  await env.DB.prepare(
+    "UPDATE app_sessions SET revoked_at = datetime('now') WHERE app_user_id = ? AND revoked_at IS NULL"
+  )
+    .bind(row.app_user_id)
+    .run();
+  const user = await loadAppUser(env, project.id, row.app_user_id);
+  const session = await issueAppSession(env, project.id, row.app_user_id);
+  await audit(env, project.id, project.user_id, "app_user.password_reset", null, null);
+  return json({ user: appUserJson(user!), session });
+}
+
+async function requireProjectManager(
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext,
+  allowSecret = false
+): Promise<ProjectRow | Response> {
+  if (auth.appUserId) return forbidden();
+  if (auth.projectKeyType) {
+    if (!allowSecret || auth.projectKeyType !== "secret" || auth.projectId !== params.id) {
+      return forbidden();
+    }
+  }
+  const project = await loadProject(env, auth.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  if (!auth.projectKeyType && !roleAllows(project.role ?? null, "manage")) {
+    return forbidden();
+  }
+  return project;
+}
+
+async function listAppUsers(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const project = await requireProjectManager(env, params, auth!);
+  if (project instanceof Response) return project;
+  const result = await env.DB.prepare(
+    "SELECT id, project_id, email, password_hash, status, is_anonymous, external_id, source, created_at, updated_at, last_login_at FROM app_users WHERE project_id = ? ORDER BY created_at DESC LIMIT 500"
+  )
+    .bind(project.id)
+    .all<AppUserRow>();
+  return json({ users: (result.results ?? []).map(appUserJson) });
+}
+
+async function setAppUserStatus(
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext,
+  status: "active" | "disabled"
+): Promise<Response> {
+  const project = await requireProjectManager(env, params, auth);
+  if (project instanceof Response) return project;
+  const user = await loadAppUser(env, project.id, params.userId);
+  if (!user) return jsonError(404, "NOT_FOUND", "That app user does not exist.");
+  await env.DB.prepare(
+    "UPDATE app_users SET status = ?, updated_at = datetime('now') WHERE id = ? AND project_id = ?"
+  )
+    .bind(status, user.id, project.id)
+    .run();
+  if (status === "disabled") {
+    await env.DB.prepare(
+      "UPDATE app_sessions SET revoked_at = datetime('now') WHERE app_user_id = ? AND revoked_at IS NULL"
+    )
+      .bind(user.id)
+      .run();
+  }
+  await audit(env, project.id, auth.userId, `app_user.${status}`, null, null);
+  const updated = await loadAppUser(env, project.id, user.id);
+  return json({ user: appUserJson(updated!) });
+}
+
+async function disableAppUser(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  return setAppUserStatus(env, params, auth!, "disabled");
+}
+
+async function enableAppUser(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  return setAppUserStatus(env, params, auth!, "active");
+}
+
+async function deleteAppUser(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const project = await requireProjectManager(env, params, auth!);
+  if (project instanceof Response) return project;
+  const user = await loadAppUser(env, project.id, params.userId);
+  if (!user) return jsonError(404, "NOT_FOUND", "That app user does not exist.");
+  await env.DB.prepare("DELETE FROM app_sessions WHERE app_user_id = ?")
+    .bind(user.id)
+    .run();
+  await env.DB.prepare("DELETE FROM app_auth_tokens WHERE app_user_id = ?")
+    .bind(user.id)
+    .run();
+  await env.DB.prepare(
+    "UPDATE project_records SET owner_app_user_id = NULL WHERE owner_app_user_id = ?"
+  )
+    .bind(user.id)
+    .run()
+    .catch(() => {});
+  await env.DB.prepare("DELETE FROM app_users WHERE id = ? AND project_id = ?")
+    .bind(user.id, project.id)
+    .run();
+  await audit(env, project.id, auth!.userId, "app_user.delete", null, null);
+  return json({ user: { id: user.id, deleted: true } });
+}
+
+async function revokeAppUserSessions(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const project = await requireProjectManager(env, params, auth!);
+  if (project instanceof Response) return project;
+  const user = await loadAppUser(env, project.id, params.userId);
+  if (!user) return jsonError(404, "NOT_FOUND", "That app user does not exist.");
+  await env.DB.prepare(
+    "UPDATE app_sessions SET revoked_at = datetime('now') WHERE app_user_id = ? AND revoked_at IS NULL"
+  )
+    .bind(user.id)
+    .run();
+  await audit(env, project.id, auth!.userId, "app_user.revoke_sessions", null, null);
+  return json({ ok: true });
+}
+
+async function createAppUserResetToken(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const project = await requireProjectManager(env, params, auth!, true);
+  if (project instanceof Response) return project;
+  const user = await loadAppUser(env, project.id, params.userId);
+  if (!user || !user.email) {
+    return jsonError(404, "NOT_FOUND", "That app user does not exist.");
+  }
+  const rawBytes = new Uint8Array(32);
+  crypto.getRandomValues(rawBytes);
+  const token = `rzb_reset_${bytesToHex(rawBytes)}`;
+  const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  await env.DB.prepare(
+    "INSERT INTO app_auth_tokens (id, project_id, app_user_id, purpose, token_hash, expires_at) VALUES (?, ?, ?, 'reset', ?, ?)"
+  )
+    .bind(
+      crypto.randomUUID(),
+      project.id,
+      user.id,
+      await hashApiKey(token),
+      expiresAt
+    )
+    .run();
+  await audit(env, project.id, auth!.userId, "app_user.reset_token", null, null);
+  return json({ token, expiresAt }, 201);
+}
+
+async function importAppUsers(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const project = await requireProjectManager(env, params, auth!, true);
+  if (project instanceof Response) return project;
+  const body = await readJsonBody(request);
+  const source = body ? cleanMigrationSource(body.source) : null;
+  const users = body && Array.isArray(body.users) ? body.users : null;
+  if (!source || !users || users.length === 0 || users.length > 500) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "Send source supabase, firebase or generic with 1 to 500 users."
+    );
+  }
+  const mapping: Array<Record<string, unknown>> = [];
+  let created = 0;
+  let existingCount = 0;
+  for (const item of users) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      return jsonError(400, "VALIDATION_FAILED", "Each imported user must be an object.");
+    }
+    const row = item as Record<string, unknown>;
+    const externalId = cleanExternalId(row.externalId ?? row.id);
+    const email = cleanAppEmail(row.email);
+    if (!externalId || !email) {
+      return jsonError(
+        400,
+        "VALIDATION_FAILED",
+        "Each imported user needs an external id and a valid email."
+      );
+    }
+    let user = await env.DB.prepare(
+      "SELECT id, project_id, email, password_hash, status, is_anonymous, external_id, source, created_at, updated_at, last_login_at FROM app_users WHERE project_id = ? AND source = ? AND external_id = ?"
+    )
+      .bind(project.id, source, externalId)
+      .first<AppUserRow>();
+    if (!user) {
+      user = await env.DB.prepare(
+        "SELECT id, project_id, email, password_hash, status, is_anonymous, external_id, source, created_at, updated_at, last_login_at FROM app_users WHERE project_id = ? AND email = ?"
+      )
+        .bind(project.id, email)
+        .first<AppUserRow>();
+    }
+    if (user) {
+      existingCount += 1;
+    } else {
+      const id = crypto.randomUUID();
+      await env.DB.prepare(
+        "INSERT INTO app_users (id, project_id, email, password_hash, status, is_anonymous, external_id, source) VALUES (?, ?, ?, NULL, 'invited', 0, ?, ?)"
+      )
+        .bind(id, project.id, email, externalId, source)
+        .run();
+      user = await loadAppUser(env, project.id, id);
+      created += 1;
+    }
+    mapping.push({
+      externalId,
+      appUserId: user!.id,
+      email,
+      status: user!.status,
+    });
+  }
+  await audit(
+    env,
+    project.id,
+    auth!.userId,
+    "app_user.import",
+    null,
+    `${source}:${created}:${existingCount}`
+  );
+  return json({ mapping, created, existing: existingCount });
+}
+
+async function getProjectRules(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  if (auth!.appUserId || auth!.projectKeyType) return forbidden();
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  return json({
+    preset: await loadRulePreset(env, project.id),
+    presets: RULE_PRESETS,
+  });
+}
+
+async function putProjectRules(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const project = await requireProjectManager(env, params, auth!);
+  if (project instanceof Response) return project;
+  const body = await readJsonBody(request);
+  const preset = body ? cleanRulePreset(body.preset) : null;
+  if (!preset) {
+    return jsonError(400, "VALIDATION_FAILED", "Send a known rule preset.");
+  }
+  await env.DB.prepare(
+    "INSERT INTO project_rule_presets (project_id, preset, updated_by) VALUES (?, ?, ?) ON CONFLICT (project_id) DO UPDATE SET preset = excluded.preset, updated_by = excluded.updated_by, updated_at = datetime('now')"
+  )
+    .bind(project.id, preset, auth!.userId)
+    .run();
+  await audit(env, project.id, auth!.userId, "rules.update", null, preset);
+  return json({ preset, presets: RULE_PRESETS });
+}
+
+async function simulateProjectRules(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  if (auth!.appUserId || auth!.projectKeyType) return forbidden();
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  const body = await readJsonBody(request);
+  const preset = body?.preset === undefined
+    ? await loadRulePreset(env, project.id)
+    : cleanRulePreset(body.preset);
+  const actor = body ? cleanRuleActor(body.actor) : null;
+  const action = body ? cleanRuleAction(body.action) : null;
+  if (!preset || !actor || !action) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "Send preset, actor and action from the rule simulator lists."
+    );
+  }
+  const decision = decideRule({
+    preset,
+    actor,
+    action,
+    ownsRecord: body?.ownsRecord === true,
+  });
+  return json({ preset, actor, action, ...decision });
+}
+
+async function listCollections(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  if (auth!.appUserId || auth!.projectKeyType) return forbidden();
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  const result = await env.DB.prepare(
+    "SELECT collection AS name, COUNT(*) AS record_count, COALESCE(SUM(size_bytes), 0) AS size_bytes, MAX(updated_at) AS updated_at FROM project_records WHERE project_id = ? GROUP BY collection ORDER BY collection ASC"
+  )
+    .bind(project.id)
+    .all<{
+      name: string;
+      record_count: number;
+      size_bytes: number;
+      updated_at: string | null;
+    }>();
+  return json({
+    collections: (result.results ?? []).map((row) => ({
+      name: row.name,
+      recordCount: row.record_count,
+      sizeBytes: row.size_bytes,
+      updatedAt: row.updated_at,
+    })),
+  });
+}
+
+async function editorAudit(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  if (auth!.appUserId || auth!.projectKeyType) return forbidden();
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  const body = await readJsonBody(request);
+  const collection = body ? cleanRecordLabel(body.collection) : null;
+  const action = body && typeof body.action === "string" ? body.action : null;
+  const resultCount = body?.resultCount;
+  if (
+    !collection ||
+    !["query", "insert", "delete", "export", "import"].includes(action ?? "") ||
+    !Number.isInteger(resultCount) ||
+    (resultCount as number) < 0 ||
+    (resultCount as number) > 100000
+  ) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "Send collection, editor action and result count. Record content never belongs in audit detail."
+    );
+  }
+  await audit(
+    env,
+    project.id,
+    auth!.userId,
+    `editor.${action}`,
+    null,
+    `${collection}:${resultCount}`
+  );
+  return json({ ok: true });
+}
+
+interface SavedQueryRow {
+  id: string;
+  name: string;
+  query: string;
+  created_at: string;
+  updated_at: string;
+}
+
+function savedQueryJson(row: SavedQueryRow): Record<string, unknown> {
+  return {
+    id: row.id,
+    name: row.name,
+    query: row.query,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+async function listSavedQueries(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  if (auth!.appUserId || auth!.projectKeyType) return forbidden();
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  const result = await env.DB.prepare(
+    "SELECT id, name, query, created_at, updated_at FROM editor_saved_queries WHERE project_id = ? AND user_id = ? ORDER BY updated_at DESC LIMIT 100"
+  )
+    .bind(project.id, auth!.userId)
+    .all<SavedQueryRow>();
+  return json({ queries: (result.results ?? []).map(savedQueryJson) });
+}
+
+async function createSavedQuery(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  if (auth!.appUserId || auth!.projectKeyType) return forbidden();
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  const body = await readJsonBody(request);
+  const name = body ? cleanName(body.name, 80) : null;
+  const query = body && typeof body.query === "string" ? body.query.trim() : null;
+  if (!name || !query || query.length > 4000) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "Send a saved query name and query text up to 4000 characters."
+    );
+  }
+  const id = crypto.randomUUID();
+  await env.DB.prepare(
+    "INSERT INTO editor_saved_queries (id, user_id, project_id, name, query) VALUES (?, ?, ?, ?, ?)"
+  )
+    .bind(id, auth!.userId, project.id, name, query)
+    .run();
+  const row = await env.DB.prepare(
+    "SELECT id, name, query, created_at, updated_at FROM editor_saved_queries WHERE id = ?"
+  )
+    .bind(id)
+    .first<SavedQueryRow>();
+  return json({ query: savedQueryJson(row!) }, 201);
+}
+
+async function deleteSavedQuery(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  if (auth!.appUserId || auth!.projectKeyType) return forbidden();
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  const result = await env.DB.prepare(
+    "DELETE FROM editor_saved_queries WHERE id = ? AND project_id = ? AND user_id = ?"
+  )
+    .bind(params.queryId, project.id, auth!.userId)
+    .run();
+  if ((result.meta.changes ?? 0) === 0) {
+    return jsonError(404, "NOT_FOUND", "That saved query does not exist.");
+  }
+  return json({ query: { id: params.queryId, deleted: true } });
 }
 
 // --- Account sign up and log in -------------------------------------------
@@ -3361,6 +4270,28 @@ const routes: Route[] = [
   { method: "GET", segments: ["projects", ":id", "collections", ":collection", "records"], requiresAuth: true, handler: listRecords },
   { method: "GET", segments: ["projects", ":id", "collections", ":collection", "records", ":recordId"], requiresAuth: true, handler: getRecord },
   { method: "DELETE", segments: ["projects", ":id", "collections", ":collection", "records", ":recordId"], requiresAuth: true, handler: deleteRecord },
+  { method: "GET", segments: ["projects", ":id", "collections"], requiresAuth: true, handler: listCollections },
+  { method: "POST", segments: ["projects", ":id", "editor", "audit"], requiresAuth: true, handler: editorAudit },
+  { method: "GET", segments: ["projects", ":id", "editor", "saved-queries"], requiresAuth: true, handler: listSavedQueries },
+  { method: "POST", segments: ["projects", ":id", "editor", "saved-queries"], requiresAuth: true, handler: createSavedQuery },
+  { method: "DELETE", segments: ["projects", ":id", "editor", "saved-queries", ":queryId"], requiresAuth: true, handler: deleteSavedQuery },
+  { method: "GET", segments: ["projects", ":id", "rules"], requiresAuth: true, handler: getProjectRules },
+  { method: "PUT", segments: ["projects", ":id", "rules"], requiresAuth: true, handler: putProjectRules },
+  { method: "POST", segments: ["projects", ":id", "rules", "simulate"], requiresAuth: true, handler: simulateProjectRules },
+  { method: "POST", segments: ["projects", ":id", "app-auth", "signup"], requiresAuth: true, handler: appAuthSignup },
+  { method: "POST", segments: ["projects", ":id", "app-auth", "login"], requiresAuth: true, handler: appAuthLogin },
+  { method: "POST", segments: ["projects", ":id", "app-auth", "anonymous"], requiresAuth: true, handler: appAuthAnonymous },
+  { method: "POST", segments: ["projects", ":id", "app-auth", "upgrade"], requiresAuth: true, handler: appAuthUpgrade },
+  { method: "GET", segments: ["projects", ":id", "app-auth", "me"], requiresAuth: true, handler: appAuthMe },
+  { method: "POST", segments: ["projects", ":id", "app-auth", "logout"], requiresAuth: true, handler: appAuthLogout },
+  { method: "POST", segments: ["projects", ":id", "app-auth", "password-reset"], requiresAuth: true, handler: appAuthPasswordReset },
+  { method: "GET", segments: ["projects", ":id", "app-users"], requiresAuth: true, handler: listAppUsers },
+  { method: "POST", segments: ["projects", ":id", "app-users", "import"], requiresAuth: true, handler: importAppUsers },
+  { method: "POST", segments: ["projects", ":id", "app-users", ":userId", "disable"], requiresAuth: true, handler: disableAppUser },
+  { method: "POST", segments: ["projects", ":id", "app-users", ":userId", "enable"], requiresAuth: true, handler: enableAppUser },
+  { method: "DELETE", segments: ["projects", ":id", "app-users", ":userId"], requiresAuth: true, handler: deleteAppUser },
+  { method: "POST", segments: ["projects", ":id", "app-users", ":userId", "revoke-sessions"], requiresAuth: true, handler: revokeAppUserSessions },
+  { method: "POST", segments: ["projects", ":id", "app-users", ":userId", "reset-token"], requiresAuth: true, handler: createAppUserResetToken },
   { method: "POST", segments: ["keys"], requiresAuth: true, handler: createApiKey },
   { method: "GET", segments: ["keys"], requiresAuth: true, handler: listApiKeys },
   { method: "DELETE", segments: ["keys", ":id"], requiresAuth: true, handler: revokeApiKey },
@@ -3419,7 +4350,9 @@ function corsHeaders(request: Request): Record<string, string> {
   const origin = request.headers.get("Origin");
   if (!origin) return {};
   const url = new URL(request.url);
-  const recordRoute = /^\/projects\/[^/]+\/collections\/[^/]+\/records(?:\/[^/]+)?$/.test(url.pathname);
+  const recordRoute =
+    /^\/projects\/[^/]+\/collections\/[^/]+\/records(?:\/[^/]+)?$/.test(url.pathname) ||
+    /^\/projects\/[^/]+\/app-auth\/(signup|login|anonymous|upgrade|me|logout|password-reset)$/.test(url.pathname);
   let browserOrigin = false;
   try {
     const parsed = new URL(origin);
@@ -3507,11 +4440,28 @@ async function handleFetch(
       }
       if (auth?.projectKeyType) {
         const key = route.segments.join("/");
-        const recordRoute =
-          key.startsWith("projects/:id/collections/:collection/records");
-        if (!recordRoute || params.id !== auth.projectId) {
+        const projectKeyRoute =
+          key.startsWith("projects/:id/collections/:collection/records") ||
+          key.startsWith("projects/:id/app-auth/") ||
+          key === "projects/:id/app-users/import" ||
+          key === "projects/:id/app-users/:userId/reset-token";
+        if (!projectKeyRoute || params.id !== auth.projectId) {
           return withCors(
             jsonError(403, "FORBIDDEN", "That project key cannot use this route."),
+            cors
+          );
+        }
+      }
+      if (auth?.appUserId) {
+        const key = route.segments.join("/");
+        const appRoute =
+          key.startsWith("projects/:id/collections/:collection/records") ||
+          key === "projects/:id/app-auth/me" ||
+          key === "projects/:id/app-auth/logout" ||
+          key === "projects/:id/app-auth/upgrade";
+        if (!appRoute || params.id !== auth.projectId) {
+          return withCors(
+            jsonError(403, "FORBIDDEN", "That app session cannot use this route."),
             cors
           );
         }

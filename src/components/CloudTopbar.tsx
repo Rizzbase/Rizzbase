@@ -16,6 +16,8 @@ export function cloudNavItems(active: string): CloudNavItem[] {
   return [
     { label: "Overview", hint: "Projects, usage, create and push", active: active === "main", onClick: go("/cloud") },
     { label: "Data", hint: "Encrypted project files and app setup", active: active === "data", onClick: go("/cloud/data") },
+    { label: "Editor", hint: "Query sealed collections in your browser", active: active === "editor", onClick: go("/cloud/editor") },
+    { label: "Migrate", hint: "Import records and app users, sealed here", active: active === "migrate", onClick: go("/cloud/migrate") },
     { label: "Storage", hint: "Sealed files beside your database", active: active === "storage", onClick: go("/cloud/storage") },
     { label: "Realtime", hint: "Encrypted change packs and live sync", active: active === "realtime", onClick: go("/cloud/realtime") },
     { label: "Rules", hint: "Roles, simulator, members and audit", active: active === "rules", onClick: go("/cloud/rules") },

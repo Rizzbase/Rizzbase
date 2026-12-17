@@ -41,6 +41,19 @@ const client = createClient({
 const entries = await client.list("waitlist");
 ```
 
+## App users and private records
+
+When your app needs accounts, sign app users in through the same client. The publishable key starts auth, and the app session that comes back carries record access under the rule preset of each collection.
+
+```js
+const { user, session } = await client.auth.signUp("ada@example.com", "a long password");
+await client.put("notes", "first", { text: "hello" });
+const notes = await client.list("notes");
+await client.auth.signOut();
+```
+
+Guests can start with `client.auth.signInAnonymously()` and later claim the account with `client.auth.upgrade(email, password)`, keeping the same user id and every record written as a guest. The [editor and auth guide](cloud-editor-auth.md) covers the four rule presets, the simulator that tests them before you save, and the query syntax of the dashboard editor. Moving an existing app across is covered by the [migration guide](cloud-migration.md).
+
 ## Safety rules
 
 1. Publishable keys create sealed records only. They cannot read, list, replace or delete.
@@ -48,4 +61,4 @@ const entries = await client.list("waitlist");
 3. Secret keys never ship in browser or mobile code.
 4. Rotate keys when people leave or a key leaks. Rotation revokes the old key at once.
 5. Lost record passphrase means Rizzbase cannot open sealed records.
-6. App user auth and rule presets come next. Until then, do not use a publishable key for private user reads.
+6. A publishable key alone never reads records. Private reads need a signed in app user whose collection preset allows them, or a secret key on a server.

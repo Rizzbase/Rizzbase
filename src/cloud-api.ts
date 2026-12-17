@@ -752,3 +752,235 @@ export async function createBillingCheckout(
 ): Promise<{ checkoutUrl: string; checkoutId: string | null; plan: string; reference: string }> {
   return request("/billing/checkout", { method: "POST", body: { plan } })
 }
+
+// Editor, rules and app user additions. Record bodies stay sealed in the
+// browser. These calls carry metadata, sealed text and account labels only.
+
+export interface CloudCollectionSummary {
+  name: string
+  recordCount: number
+  sizeBytes: number
+  updatedAt: string
+}
+
+export async function listCollections(
+  projectId: string,
+): Promise<CloudCollectionSummary[]> {
+  const body = await request<{ collections: CloudCollectionSummary[] }>(
+    `/projects/${encodeURIComponent(projectId)}/collections`,
+  )
+  return body.collections
+}
+
+export async function listSealedRecordsWithLimit(
+  projectId: string,
+  collection: string,
+  limit: number,
+): Promise<CloudSealedRecord[]> {
+  const safeLimit = Math.max(1, Math.min(1000, Math.floor(limit) || 100))
+  const body = await request<{ records: CloudSealedRecord[] }>(
+    `/projects/${encodeURIComponent(projectId)}/collections/${encodeURIComponent(collection)}/records?limit=${safeLimit}`,
+  )
+  return body.records
+}
+
+export async function putSealedRecord(
+  projectId: string,
+  collection: string,
+  recordId: string,
+  sealed: string,
+  expectedVersion?: number,
+): Promise<CloudSealedRecord> {
+  const body = await request<{ record?: CloudSealedRecord } & Partial<CloudSealedRecord>>(
+    `/projects/${encodeURIComponent(projectId)}/collections/${encodeURIComponent(collection)}/records/${encodeURIComponent(recordId)}`,
+    {
+      method: "PUT",
+      body:
+        expectedVersion === undefined
+          ? { sealed }
+          : { sealed, expectedVersion },
+    },
+  )
+  return (body.record ?? body) as CloudSealedRecord
+}
+
+export async function recordEditorAudit(
+  projectId: string,
+  input: { collection: string; action: string; resultCount: number },
+): Promise<void> {
+  await request<{ ok: boolean }>(
+    `/projects/${encodeURIComponent(projectId)}/editor/audit`,
+    { method: "POST", body: input },
+  )
+}
+
+export interface CloudSavedQuery {
+  id: string
+  name: string
+  query: string
+  createdAt: string
+  updatedAt: string
+}
+
+export async function listSavedQueries(
+  projectId: string,
+): Promise<CloudSavedQuery[]> {
+  const body = await request<{ queries: CloudSavedQuery[] }>(
+    `/projects/${encodeURIComponent(projectId)}/editor/saved-queries`,
+  )
+  return body.queries
+}
+
+export async function createSavedQuery(
+  projectId: string,
+  input: { name: string; query: string },
+): Promise<CloudSavedQuery> {
+  const body = await request<
+    { query?: CloudSavedQuery; savedQuery?: CloudSavedQuery } & Partial<CloudSavedQuery>
+  >(`/projects/${encodeURIComponent(projectId)}/editor/saved-queries`, {
+    method: "POST",
+    body: input,
+  })
+  return (body.query ?? body.savedQuery ?? body) as CloudSavedQuery
+}
+
+export async function deleteSavedQuery(
+  projectId: string,
+  queryId: string,
+): Promise<void> {
+  await request<{ ok: boolean }>(
+    `/projects/${encodeURIComponent(projectId)}/editor/saved-queries/${encodeURIComponent(queryId)}`,
+    { method: "DELETE" },
+  )
+}
+
+export interface CloudRulesPreset {
+  id: string
+  label: string
+  description: string
+}
+
+export interface CloudRules {
+  preset: string
+  presets: CloudRulesPreset[]
+}
+
+export type CloudRuleActor = "publishable" | "app_user" | "secret" | "dashboard"
+export type CloudRuleAction = "create" | "read" | "update" | "delete"
+
+export async function getProjectRules(projectId: string): Promise<CloudRules> {
+  return request<CloudRules>(`/projects/${encodeURIComponent(projectId)}/rules`)
+}
+
+export async function updateProjectRules(
+  projectId: string,
+  preset: string,
+): Promise<CloudRules> {
+  const body = await request<Partial<CloudRules>>(
+    `/projects/${encodeURIComponent(projectId)}/rules`,
+    {
+      method: "PUT",
+      body: { preset },
+    },
+  )
+  return body.presets && body.preset ? (body as CloudRules) : getProjectRules(projectId)
+}
+
+export async function simulateProjectRules(
+  projectId: string,
+  input: {
+    preset: string
+    actor: CloudRuleActor
+    action: CloudRuleAction
+    ownsRecord: boolean
+  },
+): Promise<{ allowed: boolean; reason: string }> {
+  return request(`/projects/${encodeURIComponent(projectId)}/rules/simulate`, {
+    method: "POST",
+    body: input,
+  })
+}
+
+export interface CloudAppUser {
+  id: string
+  email: string | null
+  status: string
+  isAnonymous: boolean
+  externalId: string | null
+  source: string | null
+  createdAt: string
+  lastLoginAt: string | null
+}
+
+export async function listAppUsers(projectId: string): Promise<CloudAppUser[]> {
+  const body = await request<{ users: CloudAppUser[] }>(
+    `/projects/${encodeURIComponent(projectId)}/app-users`,
+  )
+  return body.users
+}
+
+async function appUserAction(
+  projectId: string,
+  userId: string,
+  action: "disable" | "enable" | "revoke-sessions",
+): Promise<void> {
+  await request<{ ok: boolean }>(
+    `/projects/${encodeURIComponent(projectId)}/app-users/${encodeURIComponent(userId)}/${action}`,
+    { method: "POST", body: {} },
+  )
+}
+
+export async function disableAppUser(
+  projectId: string,
+  userId: string,
+): Promise<void> {
+  return appUserAction(projectId, userId, "disable")
+}
+
+export async function enableAppUser(
+  projectId: string,
+  userId: string,
+): Promise<void> {
+  return appUserAction(projectId, userId, "enable")
+}
+
+export async function revokeAppUserSessions(
+  projectId: string,
+  userId: string,
+): Promise<void> {
+  return appUserAction(projectId, userId, "revoke-sessions")
+}
+
+export async function deleteAppUser(
+  projectId: string,
+  userId: string,
+): Promise<void> {
+  await request<{ ok: boolean }>(
+    `/projects/${encodeURIComponent(projectId)}/app-users/${encodeURIComponent(userId)}`,
+    { method: "DELETE" },
+  )
+}
+
+export interface CloudAppUserImportResult {
+  mapping: {
+    externalId: string
+    appUserId: string
+    email: string | null
+    status: string
+  }[]
+  created: number
+  existing: number
+}
+
+export async function importAppUsers(
+  projectId: string,
+  input: {
+    source: string
+    users: { externalId: string; email: string }[]
+  },
+): Promise<CloudAppUserImportResult> {
+  return request(`/projects/${encodeURIComponent(projectId)}/app-users/import`, {
+    method: "POST",
+    body: input,
+  })
+}
