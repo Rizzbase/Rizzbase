@@ -10,16 +10,24 @@ Requests and responses speak JSON, with one exception: the two file routes move 
 
 Every route except the health check and the two account routes (sign up and log in) needs an API key. The caller sends the key in the `X-Api-Key` header. The Worker hashes the key with SHA 256 and looks the hash up in D1. The plain key is never stored. A key that is missing, unknown, or revoked gets a 401 response.
 
-Keys are account keys, not project scoped keys. One key can reach every
-project on the account, so app servers must hold keys in server secrets and
-never ship them to browsers or mobile clients. For Supabase Auth apps, use
-the server side bridge in `docs/supabase-auth-bridge.md`.
+Account keys reach every project on the account and belong in server
+secrets. Project keys reach one project only. A publishable key belongs in
+browser code, is bound to exact origins, and can create sealed records
+only. A secret key belongs on a server and can read and manage sealed
+records in its project. Plain project keys show once at creation or
+rotation. D1 holds hashes only.
 
 Accounts sign up and log in with an email and a password. The Worker keeps no sessions: sign up and log in each answer with a fresh API key, and every later call uses that key. Passwords are hashed with PBKDF2 (HMAC SHA 256, 100,000 iterations, the production Workers WebCrypto ceiling, 16 byte salt, 32 byte output) through WebCrypto and stored as one self describing string, `pbkdf2-sha256$<iterations>$<salt hex>$<hash hex>`, in the `users.password_hash` column. Passwords must be 10 to 128 characters; length is the only rule.
 
 ## CORS
 
-Browser pages on `rizzbase.tech` call this API cross origin, so the Worker answers CORS preflights and stamps CORS headers on every response, errors included. Only three origins are allowed: `https://rizzbase.tech`, `http://localhost:5173`, and `http://127.0.0.1:5173`. Allowed methods are GET, POST, PUT, DELETE, and OPTIONS. Allowed request headers are `Content-Type`, `X-Api-Key`, and `X-Expected-Version`. The `X-Project-Version` response header is exposed, so the dashboard can read the version after a download. Requests from any other origin get no CORS headers, which is what makes the browser block them.
+Dashboard pages on `rizzbase.tech` call this API cross origin. Sealed
+record routes also answer browser preflights from https origins and
+localhost development origins, then the publishable key origin allowlist
+decides whether the real request may proceed. A blocked origin receives
+403 `ORIGIN_NOT_ALLOWED` before record storage is touched. Secret keys
+sent with a browser Origin header receive 403
+`SECRET_KEY_BROWSER_FORBIDDEN`.
 
 ## Endpoints
 
@@ -92,6 +100,18 @@ Roles: super admin is Paul through `ADMIN_EMAILS` and manages admins. Admin read
 
 Admin security, since this repo is open source: the check runs on the server on every admin call, so hiding the page is never the protection. Admin needs a dashboard session, never a long lived API key, and the session must be under 12 hours old even though dashboard sessions live 30 days. Admin calls rate limit at 120 per minute per account in the Worker, with the Cloudflare rate limiting rule as the outer wall. Denied admin attempts and every approve or reject write audit events. API answers carry `Cache-Control: no-store`. No secret lives in code: passwords, keys and tokens rest in D1 as hashes only, and provider secrets rest in Worker secrets.
 
+46. `POST /projects/:id/keys`. Owner only through a dashboard session or account key. Body carries `name`, `type` of `publishable` or `secret`, optional `scopes`, optional `allowedOrigins`, and optional `expiresAt` within one year. Publishable keys require at least one exact https origin, or localhost http for development, and accept `records:write` only. Secret keys default to write, read and delete scopes. The plain key shows once.
+47. `GET /projects/:id/keys`. Owner only. Project key metadata, prefix, scopes, origins, expiry, last use and revoked state. Hash material and plain keys never return.
+48. `DELETE /projects/:id/keys/:keyId`. Owner only. Revokes the key at once.
+49. `POST /projects/:id/keys/:keyId/rotate`. Owner only. Issues a replacement with the same type, scopes, origins and expiry, shows it once, and revokes the old key at once.
+50. `POST /projects/:id/collections/:collection/records`. Creates one sealed record. Publishable keys may use this route only. Body carries optional plain `id` and required `sealed` envelope. Existing ids answer 409 `RECORD_EXISTS`; publishable keys cannot replace records.
+51. `PUT /projects/:id/collections/:collection/records/:recordId`. Secret key, dashboard session or account key with write role. Creates or replaces one sealed record. Optional `expectedVersion` refuses stale writes with 409 `VERSION_CONFLICT`.
+52. `GET /projects/:id/collections/:collection/records?limit=100`. Secret key with read scope, dashboard session or account key. Returns sealed envelopes and routing metadata, newest first, limit 1 to 100.
+53. `GET /projects/:id/collections/:collection/records/:recordId`. Secret key with read scope, dashboard session or account key. Returns one sealed envelope.
+54. `DELETE /projects/:id/collections/:collection/records/:recordId`. Secret key with delete scope, dashboard session or account key with write role. Deletes the sealed record and audits the collection name only.
+
+Sealed record envelopes use version 1, AES 256 GCM, PBKDF2 SHA 256, salt, iv and ciphertext fields. One envelope is at most 64 KB and counts against the project owner storage allowance. Direct link calls rate limit by hashed key and network address bucket: publishable keys 30 calls per minute, secret keys 300 calls per minute. App user auth and rule presets are not part of this slice, so publishable keys never read records.
+
 ## Errors
 
 Every error answers with the same shape:
@@ -105,12 +125,12 @@ Every error answers with the same shape:
 }
 ```
 
-Codes in version one: `MISSING_API_KEY`, `INVALID_API_KEY`, `NOT_FOUND`, `VERSION_CONFLICT`, `PROJECT_LIMIT_REACHED`, `STORAGE_LIMIT_REACHED`, `VALIDATION_FAILED`, `NOT_IMPLEMENTED`, `FORBIDDEN` (403, role does not allow the action), `EMAIL_ALREADY_REGISTERED` (409, sign up with an address that already holds an account), `INVALID_CREDENTIALS` (401, log in failed; the answer is the same for an unknown email and a wrong password).
+Codes include `MISSING_API_KEY`, `INVALID_API_KEY`, `NOT_FOUND`, `VERSION_CONFLICT`, `RECORD_EXISTS`, `ORIGIN_NOT_ALLOWED`, `SECRET_KEY_BROWSER_FORBIDDEN`, `RATE_LIMITED`, `PROJECT_LIMIT_REACHED`, `STORAGE_LIMIT_REACHED`, `VALIDATION_FAILED`, `FORBIDDEN`, `EMAIL_ALREADY_REGISTERED`, and `INVALID_CREDENTIALS`.
 
 ## Where things live
 
 1. The `users` table in D1 holds accounts: id, email, password hash, created at.
-2. The `api_keys` table in D1 holds one row per key: id, user id, key hash, name, created at, last used at, revoked at. Auth reads this table on every call.
+2. The `api_keys` table holds account keys. The `project_keys` table holds publishable and secret keys for one project, with hash, prefix, scopes, allowed origins, expiry, last use and revoked state. The `project_records` table holds sealed envelopes and routing facts only.
 3. The `projects` table in D1 holds one row per project: id, user id, name, R2 key, size in bytes, version, created at, updated at. The list route reads this table. The version check reads and updates this table.
 4. Project files live in R2 under one key pattern: `{userId}/{projectId}/{fileName}`, where fileName is the name of the encrypted project file. The matching value is stored on the project row as its R2 key, so the Worker never has to guess a path.
 
