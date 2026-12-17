@@ -12,8 +12,9 @@ Every route except the health check and the two account routes (sign up and log 
 
 Account keys reach every project on the account and belong in server
 secrets. Project keys reach one project only. A publishable key belongs in
-browser code, is bound to exact origins, and can create sealed records
-only. A secret key belongs on a server and can read and manage sealed
+browser code, is bound to exact origins, can create sealed records, and
+can start app user auth for its project. It never reads records by
+itself. A secret key belongs on a server and can read and manage sealed
 records in its project. Plain project keys show once at creation or
 rotation. D1 holds hashes only.
 
@@ -104,13 +105,25 @@ Admin security, since this repo is open source: the check runs on the server on 
 47. `GET /projects/:id/keys`. Owner only. Project key metadata, prefix, scopes, origins, expiry, last use and revoked state. Hash material and plain keys never return.
 48. `DELETE /projects/:id/keys/:keyId`. Owner only. Revokes the key at once.
 49. `POST /projects/:id/keys/:keyId/rotate`. Owner only. Issues a replacement with the same type, scopes, origins and expiry, shows it once, and revokes the old key at once.
-50. `POST /projects/:id/collections/:collection/records`. Creates one sealed record. Publishable keys may use this route only. Body carries optional plain `id` and required `sealed` envelope. Existing ids answer 409 `RECORD_EXISTS`; publishable keys cannot replace records.
-51. `PUT /projects/:id/collections/:collection/records/:recordId`. Secret key, dashboard session or account key with write role. Creates or replaces one sealed record. Optional `expectedVersion` refuses stale writes with 409 `VERSION_CONFLICT`.
-52. `GET /projects/:id/collections/:collection/records?limit=100`. Secret key with read scope, dashboard session or account key. Returns sealed envelopes and routing metadata, newest first, limit 1 to 100.
-53. `GET /projects/:id/collections/:collection/records/:recordId`. Secret key with read scope, dashboard session or account key. Returns one sealed envelope.
-54. `DELETE /projects/:id/collections/:collection/records/:recordId`. Secret key with delete scope, dashboard session or account key with write role. Deletes the sealed record and audits the collection name only.
+50. `POST /projects/:id/collections/:collection/records`. Creates one sealed record. A publishable key may create only, and this route is the whole of its record access. An app session may also create here where the collection preset allows it. Body carries optional plain `id` and required `sealed` envelope. Existing ids answer 409 `RECORD_EXISTS`; a publishable key cannot replace a record.
+51. `PUT /projects/:id/collections/:collection/records/:recordId`. Secret key, app session where the preset allows the write, dashboard session or account key with write role. Creates or replaces one sealed record. Optional `expectedVersion` refuses stale writes with 409 `VERSION_CONFLICT`.
+52. `GET /projects/:id/collections/:collection/records?limit=100`. Secret key with read scope, app session where the preset allows the read, dashboard session or account key. Returns sealed envelopes and routing metadata, newest first, limit 1 to 100. A publishable key alone is refused.
+53. `GET /projects/:id/collections/:collection/records/:recordId`. Secret key with read scope, app session where the preset allows the read, dashboard session or account key. Returns one sealed envelope.
+54. `DELETE /projects/:id/collections/:collection/records/:recordId`. Secret key with delete scope, app session where the preset allows the delete, dashboard session or account key with write role. Deletes the sealed record and audits the collection name only.
+55. `POST /projects/:id/app-auth/signup`. App user sign up for one project, called with a publishable or secret project key in `X-Api-Key`. Body carries `email` and `password`. Answers with `user` and `session`, where the session carries a token with the `rzb_app_` prefix and an `expiresAt` time.
+56. `POST /projects/:id/app-auth/login`. App user sign in with a publishable or secret project key. Body carries `email` and `password`. Answers with `user` and `session` in the same shape as sign up.
+57. `POST /projects/:id/app-auth/anonymous`. Guest sign in with a publishable or secret project key and an empty body. Answers with a guest `user` and a `session`.
+58. `POST /projects/:id/app-auth/upgrade`. Called with the guest app session token in `X-Api-Key`. Body carries `email` and `password`. The guest becomes a full app user with the same user id, so records written as a guest stay attached. Answers with `user` and `session`.
+59. `GET /projects/:id/app-auth/me`. Called with the app session token. Answers with the signed in app user.
+60. `POST /projects/:id/app-auth/logout`. Called with the app session token. Revokes that session at once.
+61. `POST /projects/:id/app-auth/password-reset`. Called with a publishable or secret project key. Body carries the reset `token` and the new `password`. Completes the reset for that app user.
+62. `POST /projects/:id/app-users/import`. Secret key only. Body carries `source` and `users`, where each user carries an `email`, an `externalId` and a reset requirement flag. Password hashes are never accepted or stored, so every imported app user sets a fresh password before signing in.
 
-Sealed record envelopes use version 1, AES 256 GCM, PBKDF2 SHA 256, salt, iv and ciphertext fields. One envelope is at most 64 KB and counts against the project owner storage allowance. Direct link calls rate limit by hashed key and network address bucket: publishable keys 30 calls per minute, secret keys 300 calls per minute. App user auth and rule presets are not part of this slice, so publishable keys never read records.
+App sessions belong to one project and one app user. The token travels in the `X-Api-Key` header exactly like a project key, and the server tells the two apart by prefix and by hash lookup. Record ownership is stamped by the server from the session and is never read from the sealed body.
+
+Each collection carries one rule preset, chosen in the dashboard editor and tested there with the preset simulator before saving. `private` limits a signed in user to records that user owns. `public_write_private_read` lets anyone create, including a publishable key with no sign in, while reads stay with the owning signed in user and the secret key. `shared_workspace` lets every signed in user of the project work with every record in the collection. `admin_only` refuses app users entirely and leaves the collection to the secret key and the dashboard. A publishable key still creates records only under every preset and never reads, lists, replaces or deletes.
+
+Sealed record envelopes use version 1, AES 256 GCM, PBKDF2 SHA 256, salt, iv and ciphertext fields. One envelope is at most 64 KB and counts against the project owner storage allowance. Direct link calls rate limit by hashed key and network address bucket: publishable keys 30 calls per minute, secret keys 300 calls per minute.
 
 ## Errors
 

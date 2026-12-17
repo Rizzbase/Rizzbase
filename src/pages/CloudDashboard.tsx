@@ -3,14 +3,17 @@ import type { FormEvent } from "react"
 import type { PageProps } from "../types"
 import { CloudTopbar, cloudNavItems } from "../components/CloudTopbar"
 import {
-  changePassword, CloudApiError, deleteObject, downloadFile, downloadObject,
-  getMe, getStoredCloudEmail, getStoredCloudKey, getUsage, listAudit,
+  changePassword, CloudApiError, deleteAppUser, deleteObject, disableAppUser,
+  downloadFile, downloadObject, enableAppUser, getMe, getProjectRules,
+  getStoredCloudEmail, getStoredCloudKey, getUsage, listAppUsers, listAudit,
   listKeys, listMembers, listObjects, listPacks, listProjects,
-  resendVerification,
+  resendVerification, revokeAppUserSessions, simulateProjectRules,
+  updateProjectRules,
 } from "../cloud-api"
 import type {
-  CloudAuditEvent, CloudKey, CloudMember, CloudObject, CloudPack,
-  CloudProject, CloudRole, CloudUsage, CloudUser,
+  CloudAppUser, CloudAuditEvent, CloudKey, CloudMember, CloudObject,
+  CloudPack, CloudProject, CloudRole, CloudRuleAction, CloudRuleActor,
+  CloudRules, CloudUsage, CloudUser,
 } from "../cloud-api"
 import { formatApiDate, formatBytes } from "./Cloud"
 
@@ -55,6 +58,13 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
   const [simAction, setSimAction] = useState<string>("write")
   const [currentPassword, setCurrentPassword] = useState("")
   const [newPassword, setNewPassword] = useState("")
+  const [projectRules, setProjectRules] = useState<CloudRules | null>(null)
+  const [rulePreset, setRulePreset] = useState("")
+  const [ruleActor, setRuleActor] = useState<CloudRuleActor>("publishable")
+  const [ruleAction, setRuleAction] = useState<CloudRuleAction>("create")
+  const [ruleOwns, setRuleOwns] = useState(false)
+  const [ruleResult, setRuleResult] = useState<{ allowed: boolean; reason: string } | null>(null)
+  const [appUsers, setAppUsers] = useState<CloudAppUser[]>([])
 
   const project = projects.find((p) => p.id === projectId) ?? projects[0] ?? null
 
@@ -69,6 +79,13 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
     if (section === "rules") {
       setMembers(await listMembers(pid).catch(() => []))
       setAudit(await listAudit(pid).catch(() => []))
+      const rules = await getProjectRules(pid).catch(() => null)
+      setProjectRules(rules)
+      if (rules) setRulePreset(rules.preset)
+      setRuleResult(null)
+    }
+    if (section === "auth") {
+      setAppUsers(await listAppUsers(pid).catch(() => []))
     }
   }, [section])
 
@@ -284,6 +301,75 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
               </p>
             </section>
             <section className="cloud-panel">
+              <div className="card-title"><span>APP RULE PRESET</span><b>{projectRules?.preset ?? "LOADING"}</b></div>
+              <div className="cloud-editor-body cloud-rules-grid">
+                <p className="cloud-empty">Choose how publishable keys, app users, secret keys and dashboard members may act on sealed records. The server checks the actor and ownership labels. It still cannot read record bodies.</p>
+                {projectRules ? projectRules.presets.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`cloud-preset-btn${rulePreset === preset.id ? " active" : ""}`}
+                    aria-pressed={rulePreset === preset.id}
+                    onClick={() => setRulePreset(preset.id)}
+                  >
+                    <span>{preset.label}</span>
+                    <small>{preset.description}</small>
+                  </button>
+                )) : <p className="cloud-empty">Rule presets could not load for this project yet.</p>}
+                <div className="cloud-actions">
+                  <button className="cloud-btn accent" type="button" disabled={!projectRules || !rulePreset || busy === "rules" || project.role !== "owner"} onClick={() => {
+                    setBusy("rules")
+                    void updateProjectRules(project.id, rulePreset)
+                      .then((rules) => { setProjectRules(rules); setRulePreset(rules.preset); setNotice("Rule preset saved.") })
+                      .catch((err) => setError(errText(err, "That rule preset could not be saved.")))
+                      .finally(() => setBusy(""))
+                  }}>{busy === "rules" ? "SAVING…" : "SAVE PRESET"}</button>
+                </div>
+                {project.role !== "owner" ? <p className="cloud-empty">Only the project owner may change the preset.</p> : null}
+              </div>
+            </section>
+            <section className="cloud-panel">
+              <div className="card-title"><span>SERVER RULE SIMULATOR</span><b>TRY IT</b></div>
+              <div className="cloud-editor-body cloud-editor-form">
+                <div className="cloud-editor-three">
+                  <label className="cloud-field" htmlFor="rule-actor"><span>ACTOR</span>
+                    <select id="rule-actor" value={ruleActor} onChange={(e) => setRuleActor(e.target.value as CloudRuleActor)}>
+                      <option value="publishable">Publishable key</option>
+                      <option value="app_user">App user</option>
+                      <option value="secret">Secret key</option>
+                      <option value="dashboard">Dashboard member</option>
+                    </select>
+                  </label>
+                  <label className="cloud-field" htmlFor="rule-action"><span>ACTION</span>
+                    <select id="rule-action" value={ruleAction} onChange={(e) => setRuleAction(e.target.value as CloudRuleAction)}>
+                      <option value="create">Create</option>
+                      <option value="read">Read</option>
+                      <option value="update">Update</option>
+                      <option value="delete">Delete</option>
+                    </select>
+                  </label>
+                  <label className="cloud-check">
+                    <input type="checkbox" checked={ruleOwns} onChange={(e) => setRuleOwns(e.target.checked)} />
+                    <span>Actor owns the record</span>
+                  </label>
+                </div>
+                <div className="cloud-actions">
+                  <button className="cloud-btn" type="button" disabled={!rulePreset || busy === "simulate"} onClick={() => {
+                    setBusy("simulate")
+                    void simulateProjectRules(project.id, { preset: rulePreset, actor: ruleActor, action: ruleAction, ownsRecord: ruleOwns })
+                      .then(setRuleResult)
+                      .catch((err) => setError(errText(err, "That rule check could not run.")))
+                      .finally(() => setBusy(""))
+                  }}>{busy === "simulate" ? "CHECKING…" : "CHECK RULE"}</button>
+                </div>
+                {ruleResult ? (
+                  <p className={ruleResult.allowed ? "cloud-notice" : "cloud-error"} role="status">
+                    {ruleResult.allowed ? "Allowed. " : "Denied. "}{ruleResult.reason}
+                  </p>
+                ) : null}
+              </div>
+            </section>
+            <section className="cloud-panel">
               <div className="card-title"><span>MEMBERS</span><b>{members.length}</b></div>
               {members.length === 0 ? <p className="cloud-empty">Members load for project members. Owners manage the list on the Members page.</p> : (
                 <div className="cloud-rows">{members.map((m) => <div className="cloud-row" key={m.userId}><span>{m.email}</span><b>{m.role}</b></div>)}</div>
@@ -321,6 +407,62 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
                 <button className="cloud-btn" type="button" onClick={() => window.location.assign("/cloud/members")}>PROJECT MEMBERS</button>
               </div>
               <p className="cloud-empty">Keys belong on your app server, never in browser code or a public repo. A revoked key fails at once on every route. Your project passphrase is separate and never leaves your devices.</p>
+            </section>
+            <section className="cloud-panel">
+              <div className="card-title"><span>APP USERS</span><b>{appUsers.length}</b></div>
+              <div className="cloud-editor-body cloud-app-users">
+                {projects.length > 0 ? (
+                  <label className="cloud-field" htmlFor="app-users-project"><span>PROJECT</span>
+                    <select id="app-users-project" value={project?.id ?? ""} onChange={(e) => pickProject(e.target.value)}>
+                      {projects.map((p) => <option key={p.id} value={p.id}>{p.name}{p.role ? ` (${p.role})` : ""}</option>)}
+                    </select>
+                  </label>
+                ) : null}
+                <p className="cloud-empty">People who sign in to your app. Disable blocks new sign in. Revoke sessions signs current devices out. Delete removes the app user record.</p>
+                {appUsers.length === 0 ? <p className="cloud-empty">No app users yet. Import them on the Migrate page or let your app create them.</p> : (
+                  <div className="cloud-rows">
+                    {appUsers.map((user) => {
+                      const label = user.email ?? (user.isAnonymous ? "Anonymous user" : user.id)
+                      const disabled = user.status.toLowerCase() === "disabled"
+                      return (
+                        <div className="cloud-row" key={user.id}>
+                          <span>{label}<small>{user.status} · {user.source ?? "Rizzbase"} · created {formatApiDate(user.createdAt)} · last sign in {formatApiDate(user.lastLoginAt)}{user.externalId ? ` · external id ${user.externalId}` : ""}</small></span>
+                          <span className="cloud-row-actions">
+                            <button className="cloud-btn" type="button" disabled={!project || busy === user.id} onClick={() => {
+                              if (!project) return
+                              setBusy(user.id)
+                              void (disabled ? enableAppUser(project.id, user.id) : disableAppUser(project.id, user.id))
+                                .then(async () => { setNotice(disabled ? "App user enabled." : "App user disabled."); await loadSection(project.id) })
+                                .catch((err) => setError(errText(err, "That app user could not be updated.")))
+                                .finally(() => setBusy(""))
+                            }}>{disabled ? "ENABLE" : "DISABLE"}</button>
+                            <button className="cloud-btn" type="button" disabled={!project || busy === user.id} onClick={() => {
+                              if (!project) return
+                              setBusy(user.id)
+                              void revokeAppUserSessions(project.id, user.id)
+                                .then(() => setNotice("App user sessions revoked."))
+                                .catch((err) => setError(errText(err, "Those sessions could not be revoked.")))
+                                .finally(() => setBusy(""))
+                            }}>REVOKE SESSIONS</button>
+                            <button className="cloud-btn danger" type="button" disabled={!project || busy === user.id} onClick={() => {
+                              if (!project || !window.confirm(`Delete app user ${label}? Their sign in record is removed.`)) return
+                              setBusy(user.id)
+                              void deleteAppUser(project.id, user.id)
+                                .then(async () => { setNotice("App user deleted."); await loadSection(project.id) })
+                                .catch((err) => setError(errText(err, "That app user could not be deleted.")))
+                                .finally(() => setBusy(""))
+                            }}>DELETE</button>
+                          </span>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+                <div className="cloud-actions">
+                  <button className="cloud-btn" type="button" onClick={() => window.location.assign("/cloud/migrate")}>IMPORT APP USERS</button>
+                  <button className="cloud-btn" type="button" disabled={!project} onClick={() => { if (project) void loadSection(project.id).then(() => setNotice("App users refreshed.")).catch((err) => setError(errText(err, "App users could not refresh."))) }}>REFRESH</button>
+                </div>
+              </div>
             </section>
             <section className="cloud-panel">
               <div className="card-title"><span>CHANGE PASSWORD</span><b>ACCOUNT</b></div>
