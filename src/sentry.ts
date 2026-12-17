@@ -230,6 +230,18 @@ declare global {
   }
 }
 
+export function isOpaqueCrossOriginScriptError(event: ErrorEvent): boolean {
+  const message = event.message.trim().toLowerCase();
+  if (message !== "script error" && message !== "script error.") return false;
+  if (event.error) return false;
+  if (!event.filename) return true;
+  try {
+    return new URL(event.filename).origin !== window.location.origin;
+  } catch {
+    return true;
+  }
+}
+
 export function initWebsiteSentry(): boolean {
   if (initialized) return true;
   if (
@@ -241,6 +253,7 @@ export function initWebsiteSentry(): boolean {
   }
   initialized = true;
   window.addEventListener("error", (event) => {
+    if (isOpaqueCrossOriginScriptError(event)) return;
     void captureWebsiteError(event.error ?? event.message, "window-error");
   });
   window.addEventListener("unhandledrejection", (event) => {
