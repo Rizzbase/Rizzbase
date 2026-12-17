@@ -24,6 +24,7 @@ test("publishable client creates a sealed record", async () => {
     projectId: "p1",
     publishableKey: "rzb_pk_test",
     passphrase: "correct horse battery staple",
+    baseUrl: "https://api.example.test////",
     fetch: async (url, init) => {
       calls.push({ url, init });
       return Response.json(
@@ -44,6 +45,10 @@ test("publishable client creates a sealed record", async () => {
   });
   const record = await client.put("waitlist", "ada", { email: "ada@example.com" });
   assert.equal(record.id, "ada");
+  assert.equal(
+    calls[0].url,
+    "https://api.example.test/projects/p1/collections/waitlist/records"
+  );
   assert.equal(calls[0].init.method, "POST");
   assert.equal(calls[0].init.headers["X-Api-Key"], "rzb_pk_test");
   assert.equal(calls[0].init.body.includes("ada@example.com"), false);

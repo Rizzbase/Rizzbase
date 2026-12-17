@@ -145,7 +145,8 @@ export function createClient(options = {}) {
   if (secretKey && !secretKey.startsWith("rzb_sk_")) {
     throw new RizzbaseBrowserError("That is not a secret key.", "INVALID_ARGUMENT");
   }
-  const root = String(baseUrl).replace(/\/+$/, "");
+  let root = String(baseUrl);
+  while (root.endsWith("/")) root = root.slice(0, -1);
 
   async function request(method, path, body) {
     let response;
