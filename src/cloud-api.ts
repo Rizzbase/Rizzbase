@@ -366,6 +366,101 @@ export async function revokeKey(id: string): Promise<void> {
   )
 }
 
+export type ProjectKeyType = "publishable" | "secret"
+export type ProjectKeyScope = "records:write" | "records:read" | "records:delete"
+
+export interface CloudProjectKey {
+  id: string
+  projectId: string
+  name: string
+  type: ProjectKeyType
+  prefix: string
+  scopes: ProjectKeyScope[]
+  allowedOrigins: string[]
+  expiresAt: string | null
+  lastUsedAt: string | null
+  revokedAt: string | null
+  createdAt: string
+}
+
+export interface IssuedProjectKey extends CloudProjectKey {
+  apiKey: string
+}
+
+export interface CloudSealedRecord {
+  id: string
+  projectId: string
+  collection: string
+  sealed?: string
+  sizeBytes: number
+  version: number
+  createdAt: string
+  updatedAt: string
+}
+
+export async function listProjectKeys(projectId: string): Promise<CloudProjectKey[]> {
+  const body = await request<{ keys: CloudProjectKey[] }>(
+    `/projects/${encodeURIComponent(projectId)}/keys`,
+  )
+  return body.keys
+}
+
+export async function createProjectKey(
+  projectId: string,
+  input: {
+    name: string
+    type: ProjectKeyType
+    scopes?: ProjectKeyScope[]
+    allowedOrigins?: string[]
+    expiresAt?: string | null
+  },
+): Promise<IssuedProjectKey> {
+  const body = await request<{ key: IssuedProjectKey }>(
+    `/projects/${encodeURIComponent(projectId)}/keys`,
+    { method: "POST", body: input },
+  )
+  return body.key
+}
+
+export async function revokeProjectKey(projectId: string, keyId: string): Promise<void> {
+  await request<{ key: { id: string; revoked: boolean } }>(
+    `/projects/${encodeURIComponent(projectId)}/keys/${encodeURIComponent(keyId)}`,
+    { method: "DELETE" },
+  )
+}
+
+export async function rotateProjectKey(
+  projectId: string,
+  keyId: string,
+): Promise<IssuedProjectKey> {
+  const body = await request<{ key: IssuedProjectKey }>(
+    `/projects/${encodeURIComponent(projectId)}/keys/${encodeURIComponent(keyId)}/rotate`,
+    { method: "POST", body: {} },
+  )
+  return body.key
+}
+
+export async function listSealedRecords(
+  projectId: string,
+  collection: string,
+): Promise<CloudSealedRecord[]> {
+  const body = await request<{ records: CloudSealedRecord[] }>(
+    `/projects/${encodeURIComponent(projectId)}/collections/${encodeURIComponent(collection)}/records?limit=100`,
+  )
+  return body.records
+}
+
+export async function deleteSealedRecord(
+  projectId: string,
+  collection: string,
+  recordId: string,
+): Promise<void> {
+  await request<{ record: { deleted: boolean } }>(
+    `/projects/${encodeURIComponent(projectId)}/collections/${encodeURIComponent(collection)}/records/${encodeURIComponent(recordId)}`,
+    { method: "DELETE" },
+  )
+}
+
 export async function getUsage(): Promise<CloudUsage> {
   return request<CloudUsage>("/usage")
 }

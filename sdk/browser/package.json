@@ -1,0 +1,1 @@
+{"description":"Browser client for sealed Rizzbase Cloud records","exports":{".":{"import":"./index.js","types":"./index.d.ts"}},"files":["index.js","index.d.ts","README.md","LICENSE"],"license":"MIT","main":"./index.js","name":"@rizzbase/browser","scripts":{"test":"node --test test/*.test.mjs"},"sideEffects":false,"type":"module","types":"./index.d.ts","version":"0.1.0"}
