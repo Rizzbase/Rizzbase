@@ -57,12 +57,44 @@ export interface IssuedCloudKey {
   createdAt?: string
 }
 
+export interface CloudPlanLimit {
+  projectLimit: number
+  storageLimitBytes: number
+  teamSeatsPerProject: number | null
+  projectKeysPerProject: number | null
+  inactivityPause: boolean
+  dollarPrice: string
+  nairaPrice: string
+  renewal: string
+}
+
 export interface CloudUsage {
   plan?: "free" | "pro"
   projectCount: number
+  memberProjectCount?: number
   projectLimit: number
   storageBytes: number
   storageLimitBytes: number
+  storage?: {
+    projectFileBytes: number
+    sealedObjectBytes: number
+    sealedRecordBytes: number
+  }
+  sealedRecordCount?: number
+  collectionCount?: number
+  activeAccountKeys?: number
+  activeProjectKeys?: number
+  teamMemberCount?: number
+  appUserCount?: number
+  lastWriteAt?: string | null
+  limits?: { free: CloudPlanLimit; pro: CloudPlanLimit }
+  sealedBoundary?: {
+    serverReadsRecordContent: boolean
+    dashboardReadsRecordContent: boolean
+    storedForms: string[]
+    metadataOnly: string[]
+  }
+  billing?: { dollar: string; nigeria: string; lapse: string }
 }
 
 export interface CloudAuthResult {
@@ -463,6 +495,48 @@ export async function deleteSealedRecord(
 
 export async function getUsage(): Promise<CloudUsage> {
   return request<CloudUsage>("/usage")
+}
+
+export async function exportProject(projectId: string): Promise<Blob> {
+  const key = getStoredCloudKey()
+  const response = await fetch(
+    `${cloudApiBase()}/projects/${encodeURIComponent(projectId)}/export`,
+    { headers: key ? { "X-Api-Key": key } : {} },
+  )
+  if (!response.ok) {
+    if (response.status === 401) handleUnauthorized(true)
+    throw await readError(response)
+  }
+  return response.blob()
+}
+
+export interface DeleteReceipt {
+  deleted: boolean
+  r2Deleted: number
+  r2Failed: number
+  warning: string
+  counts?: Record<string, number>
+  ownedProjectsDeleted?: number
+}
+
+export async function deleteProject(
+  projectId: string,
+  confirmName: string,
+): Promise<DeleteReceipt> {
+  return request<DeleteReceipt>(`/projects/${encodeURIComponent(projectId)}`, {
+    method: "DELETE",
+    body: { confirmName },
+  })
+}
+
+export async function deleteAccount(
+  confirmEmail: string,
+  password: string,
+): Promise<DeleteReceipt> {
+  return request<DeleteReceipt>("/account", {
+    method: "DELETE",
+    body: { confirmEmail, password },
+  })
 }
 
 export interface EarlyAccessApplication {

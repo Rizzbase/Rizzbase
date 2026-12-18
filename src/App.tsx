@@ -11,6 +11,7 @@ import CloudMembers from "./pages/CloudMembers"
 import CloudDashboard from "./pages/CloudDashboard"
 import CloudBilling from "./pages/CloudBilling"
 import CloudEditor from "./pages/CloudEditor"
+import CloudUsage from "./pages/CloudUsage"
 import type { CloudSection } from "./pages/CloudDashboard"
 import Verify from "./pages/Verify"
 import ResetPassword from "./pages/ResetPassword"
@@ -66,7 +67,7 @@ export default function App() {
   const getCloudView = (): string => {
     const parts = routePath().replace(/^\//, "").split("/")
     return parts[0] === "cloud" &&
-      ["keys", "members", "billing", "data", "storage", "realtime", "rules", "auth", "editor", "migrate"].includes(parts[1])
+      ["keys", "members", "billing", "data", "storage", "realtime", "rules", "auth", "editor", "migrate", "usage"].includes(parts[1])
       ? parts[1]
       : "main"
   }
@@ -185,6 +186,8 @@ export default function App() {
         <CloudMembers theme={theme} toggle={toggle} go={go} />
       ) : cloudView === "editor" ? (
         <CloudEditor theme={theme} toggle={toggle} go={go} mode="editor" />
+      ) : cloudView === "usage" ? (
+        <CloudUsage theme={theme} toggle={toggle} go={go} />
       ) : cloudView === "migrate" ? (
         <CloudEditor theme={theme} toggle={toggle} go={go} mode="migrate" />
       ) : ["data", "storage", "realtime", "rules", "auth"].includes(cloudView) ? (

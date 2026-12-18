@@ -1,0 +1,179 @@
+{
+  "measuredAt": "2026-12-18T17:17:55.257Z",
+  "runtime": "v24.22.1",
+  "platform": "linux",
+  "release": "7.0.0-57-generic",
+  "architecture": "x64",
+  "cpu": "AMD EPYC 9D25 126-Core Processor",
+  "cpuCount": 4,
+  "totalMemoryBytes": 8386371584,
+  "repetitions": 3,
+  "networkUsed": false,
+  "limits": [
+    "JavaScript sealed snapshot only, not Go engine .rizz file performance",
+    "Whole snapshot seals and opens at once",
+    "List page runs in memory after unlock",
+    "Near limit snapshot is about 20 MB plain JSON before sealing, below the 64 MiB engine file cap"
+  ],
+  "results": [
+    {
+      "label": "small",
+      "records": 100,
+      "payloadBytes": 128,
+      "sealedBytes": 25872,
+      "operations": {
+        "saveSealedSnapshot": {
+          "medianMs": 154.261,
+          "meanMs": 165.59,
+          "samplesMs": [
+            147.212,
+            154.261,
+            195.299
+          ]
+        },
+        "openUnlock": {
+          "medianMs": 151.957,
+          "meanMs": 151.857,
+          "samplesMs": [
+            150.149,
+            151.957,
+            153.464
+          ]
+        },
+        "insertOneAndSave": {
+          "medianMs": 150.5,
+          "meanMs": 150.094,
+          "samplesMs": [
+            148.619,
+            150.5,
+            151.162
+          ]
+        },
+        "listOrderedPage100InMemory": {
+          "medianMs": 0.009,
+          "meanMs": 0.069,
+          "samplesMs": [
+            0.007,
+            0.009,
+            0.191
+          ]
+        },
+        "reopenVerify": {
+          "medianMs": 173.167,
+          "meanMs": 174.233,
+          "samplesMs": [
+            151.139,
+            173.167,
+            198.393
+          ]
+        }
+      }
+    },
+    {
+      "label": "medium",
+      "records": 5000,
+      "payloadBytes": 128,
+      "sealedBytes": 1295408,
+      "operations": {
+        "saveSealedSnapshot": {
+          "medianMs": 298.228,
+          "meanMs": 303.437,
+          "samplesMs": [
+            286.541,
+            298.228,
+            325.542
+          ]
+        },
+        "openUnlock": {
+          "medianMs": 288.712,
+          "meanMs": 285.223,
+          "samplesMs": [
+            271.44,
+            288.712,
+            295.516
+          ]
+        },
+        "insertOneAndSave": {
+          "medianMs": 195.568,
+          "meanMs": 194.049,
+          "samplesMs": [
+            182.308,
+            195.568,
+            204.271
+          ]
+        },
+        "listOrderedPage100InMemory": {
+          "medianMs": 0.161,
+          "meanMs": 0.188,
+          "samplesMs": [
+            0.104,
+            0.161,
+            0.298
+          ]
+        },
+        "reopenVerify": {
+          "medianMs": 257.069,
+          "meanMs": 258.148,
+          "samplesMs": [
+            256.012,
+            257.069,
+            261.362
+          ]
+        }
+      }
+    },
+    {
+      "label": "near limit snapshot",
+      "records": 20000,
+      "payloadBytes": 1024,
+      "sealedBytes": 29092072,
+      "operations": {
+        "saveSealedSnapshot": {
+          "medianMs": 3371.399,
+          "meanMs": 4093.905,
+          "samplesMs": [
+            2537.524,
+            3371.399,
+            6372.793
+          ]
+        },
+        "openUnlock": {
+          "medianMs": 4288.559,
+          "meanMs": 6250.718,
+          "samplesMs": [
+            3534.892,
+            4288.559,
+            10928.703
+          ]
+        },
+        "insertOneAndSave": {
+          "medianMs": 2425.052,
+          "meanMs": 2408.079,
+          "samplesMs": [
+            2352.141,
+            2425.052,
+            2447.043
+          ]
+        },
+        "listOrderedPage100InMemory": {
+          "medianMs": 1.125,
+          "meanMs": 1.233,
+          "samplesMs": [
+            1.086,
+            1.125,
+            1.487
+          ]
+        },
+        "reopenVerify": {
+          "medianMs": 3136.165,
+          "meanMs": 3392.123,
+          "samplesMs": [
+            3132.665,
+            3136.165,
+            3907.539
+          ]
+        }
+      }
+    }
+  ]
+}

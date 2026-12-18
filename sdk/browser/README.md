@@ -50,6 +50,19 @@ With a session held, `put` writes through the replace route, and `get`, `list` a
 
 Store a session token like a password. The SDK keeps it in memory only, so persistence between page loads is your choice and your risk.
 
+## Offline queue
+
+Local records can wait for network without storing plain content. The queue seals each record before storage, keeps order, and stops at the first failed send during flush.
+
+```js
+await client.put("notes", "one", { text: "private" }, { queueWhenOffline: true });
+await client.enqueuePut("notes", "two", { text: "also private" });
+console.log(client.queueStatus());
+window.addEventListener("online", () => client.flushQueue());
+```
+
+Queue storage defaults to browser local storage when available. Pass `queueStorage` with `getItem` and `setItem` to use your own store. A queued publishable write still creates only, so a repeated id can fail on flush and stays queued for your app to resolve.
+
 ## Server records
 
 Use a secret key on a server only:

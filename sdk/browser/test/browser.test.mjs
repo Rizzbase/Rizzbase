@@ -383,3 +383,36 @@ test("import app users is secret only and strips password material", async () =>
     ],
   });
 });
+
+test("offline queue seals before storage and flushes in order", async () => {
+  const store = new Map();
+  const queueStorage = {
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, value) => store.set(key, value),
+  };
+  let online = false;
+  const sent = [];
+  const client = createClient({
+    projectId: "p1",
+    publishableKey: "rzb_pk_test",
+    passphrase: "correct horse battery staple",
+    queueStorage,
+    fetch: async (url, init) => {
+      if (!online) throw new Error("network down");
+      sent.push(JSON.parse(init.body).id);
+      return Response.json({ record: { id: JSON.parse(init.body).id, version: 1 } }, { status: 201 });
+    },
+  });
+  const queued = await client.put("notes", "one", { text: "private one" }, { queueWhenOffline: true });
+  assert.equal(queued.queued, true);
+  await client.enqueuePut("notes", "two", { text: "private two" });
+  assert.equal(client.queueStatus().length, 2);
+  assert.equal([...store.values()].join("").includes("private one"), false);
+  const failed = await client.flushQueue();
+  assert.equal(failed.sent, 0);
+  assert.equal(failed.remaining, 2);
+  online = true;
+  const flushed = await client.flushQueue();
+  assert.deepEqual(flushed, { sent: 2, remaining: 0, failed: null });
+  assert.deepEqual(sent, ["one", "two"]);
+});

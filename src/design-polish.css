@@ -610,3 +610,30 @@ blockquote p:first-child {
     padding: 16px;
   }
 }
+
+/* Usage and proof. Desktop first with wide evidence panels. */
+.cloud-usage-wrap { width: min(1320px, calc(100% - 48px)); max-width: 1320px; margin-inline: auto; }
+.cloud-usage-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.cloud-usage-stat { display: grid; gap: 6px; padding: 18px; border: var(--border); border-radius: 8px; background: color-mix(in srgb, var(--panel) 88%, var(--yellow) 12%); }
+.cloud-usage-stat span, .cloud-usage-stat small { color: var(--muted); font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.cloud-usage-stat b { font-size: clamp(24px, 3vw, 40px); line-height: 1; }
+.cloud-usage-bar { height: 12px; margin-bottom: 18px; overflow: hidden; border: var(--border); border-radius: 999px; background: var(--panel); }
+.cloud-usage-bar span { display: block; height: 100%; background: var(--pink); }
+.cloud-usage-two { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+.cloud-usage-two h2 { margin: 0 0 10px; font-size: 22px; }
+.cloud-usage-two ul { margin: 0; padding-left: 20px; color: var(--muted); line-height: 1.7; }
+.cloud-table-wrap { overflow-x: auto; }
+.cloud-table { width: 100%; min-width: 920px; border-collapse: collapse; font-size: 13px; }
+.cloud-table th, .cloud-table td { padding: 14px; border-bottom: var(--border); text-align: left; vertical-align: top; }
+.cloud-table th { font-size: 11px; letter-spacing: .07em; text-transform: uppercase; }
+@media (max-width: 900px) { .cloud-usage-grid { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 760px) {
+  .cloud-usage-wrap { width: calc(100% - 28px); }
+  .cloud-usage-grid, .cloud-usage-two { grid-template-columns: 1fr; }
+}
+
+.cloud-usage-wrap pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .cloud-table { display: block; overflow-x: auto; }
+  .cloud-table th, .cloud-table td { min-width: 112px; }
+}
