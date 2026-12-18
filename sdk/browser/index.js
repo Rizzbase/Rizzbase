@@ -683,6 +683,7 @@ export function createClient(options = {}) {
     passphrase,
     baseUrl = DEFAULT_BASE_URL,
     fetch: fetchImpl = globalThis.fetch,
+    queueStorage,
   } = options;
   if (typeof projectId !== "string" || !projectId.trim()) {
     throw new RizzbaseBrowserError("projectId is required.", "INVALID_ARGUMENT");
@@ -790,32 +791,109 @@ export function createClient(options = {}) {
     return sealRecord(value, explicitPassphrase ?? passphrase);
   }
 
+  // Offline queue. Records are sealed before storage, so local storage
+  // holds ciphertext and routing labels only. Flush keeps order and stops
+  // at the first failure, so a later record never jumps an earlier one.
+  const queueKey = `rizzbase-offline-queue:${projectId}`;
+  let memoryQueue = [];
+  const storage = queueStorage ?? (
+    typeof localStorage !== "undefined" ? localStorage : null
+  );
+  function loadQueue() {
+    if (!storage) return [...memoryQueue];
+    try {
+      const parsed = JSON.parse(storage.getItem(queueKey) ?? "[]");
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter((item) =>
+        item && typeof item.collection === "string" &&
+        typeof item.id === "string" && typeof item.sealed === "string"
+      );
+    } catch {
+      return [];
+    }
+  }
+  function saveQueue(items) {
+    memoryQueue = [...items];
+    if (storage) storage.setItem(queueKey, JSON.stringify(items));
+  }
+  async function enqueueSealed(collection, id, sealed, expectedVersion, replace = false) {
+    const item = {
+      collection: cleanLabel(collection, "collection"),
+      id: cleanLabel(id, "record id"),
+      sealed,
+      replace: replace === true,
+      ...(expectedVersion === undefined ? {} : { expectedVersion }),
+      queuedAt: new Date().toISOString(),
+      attempts: 0,
+    };
+    const items = loadQueue();
+    const existing = items.findIndex((entry) =>
+      entry.collection === item.collection && entry.id === item.id
+    );
+    if (existing >= 0) items[existing] = item;
+    else items.push(item);
+    saveQueue(items);
+    return { queued: true, collection: item.collection, id: item.id, queueLength: items.length };
+  }
+  async function enqueuePut(collection, id, value, queueOptions = {}) {
+    const recordId = id === null || id === undefined
+      ? `rec_${hashHex(`${collection}:${Date.now()}:${Math.random()}`).slice(0, 24)}`
+      : cleanLabel(id, "record id");
+    const sealed = await sealedFor(value, queueOptions.passphrase);
+    return enqueueSealed(collection, recordId, sealed, queueOptions.expectedVersion, Boolean(session || (secretKey && id !== null && id !== undefined)));
+  }
+  function queueStatus() {
+    const items = loadQueue();
+    return {
+      length: items.length,
+      items: items.map((item) => ({
+        collection: item.collection,
+        id: item.id,
+        queuedAt: item.queuedAt ?? null,
+        attempts: item.attempts ?? 0,
+      })),
+    };
+  }
+  async function flushQueue() {
+    let sent = 0;
+    let items = loadQueue();
+    while (items.length > 0) {
+      const item = items[0];
+      try {
+        await putSealed(item.collection, item.id, item.sealed, item.expectedVersion, item.replace === true);
+      } catch (error) {
+        items[0] = { ...item, attempts: (item.attempts ?? 0) + 1 };
+        saveQueue(items);
+        return {
+          sent,
+          remaining: items.length,
+          failed: { collection: item.collection, id: item.id, code: error?.code ?? "FLUSH_FAILED", message: error?.message ?? "That queued record could not be sent." },
+        };
+      }
+      sent += 1;
+      items = items.slice(1);
+      saveQueue(items);
+    }
+    return { sent, remaining: 0, failed: null };
+  }
+
   function adoptSession(payload) {
     if (payload?.session?.token) setSession(payload.session);
     return payload;
   }
 
-  async function put(collection, id, value, putOptions = {}) {
-    const recordId =
-      id === null || id === undefined ? undefined : cleanLabel(id, "record id");
-    const sealed = await sealedFor(value, putOptions.passphrase);
+  async function putSealed(collection, id, sealed, expectedVersion, replace = false) {
+    const recordId = cleanLabel(id, "record id");
     // An app session or a secret key can replace a record, so those writes
     // go through PUT. A publishable key alone can create only, so its
     // writes stay on POST and the server refuses a repeated id.
-    if (session || (secretKey && recordId)) {
-      const targetId =
-        recordId ??
-        `rec_${hashHex(
-          `${collection}:${Date.now()}:${Math.random()}`
-        ).slice(0, 24)}`;
+    if (replace) {
       const payload = await request(
         "PUT",
-        `${collectionPath(collection)}/${encodeURIComponent(targetId)}`,
+        `${collectionPath(collection)}/${encodeURIComponent(recordId)}`,
         {
           sealed,
-          ...(putOptions.expectedVersion === undefined
-            ? {}
-            : { expectedVersion: putOptions.expectedVersion }),
+          ...(expectedVersion === undefined ? {} : { expectedVersion }),
         },
         "record"
       );
@@ -824,13 +902,29 @@ export function createClient(options = {}) {
     const payload = await request(
       "POST",
       collectionPath(collection),
-      {
-        ...(recordId ? { id: recordId } : {}),
-        sealed,
-      },
+      { id: recordId, sealed },
       "project"
     );
     return payload.record;
+  }
+
+  async function put(collection, id, value, putOptions = {}) {
+    const recordId =
+      id === null || id === undefined
+        ? `rec_${hashHex(
+            `${collection}:${Date.now()}:${Math.random()}`
+          ).slice(0, 24)}`
+        : cleanLabel(id, "record id");
+    const sealed = await sealedFor(value, putOptions.passphrase);
+    const replace = Boolean(session || (secretKey && id !== null && id !== undefined));
+    try {
+      return await putSealed(collection, recordId, sealed, putOptions.expectedVersion, replace);
+    } catch (error) {
+      if (putOptions.queueWhenOffline && error?.code === "CLOUD_UNREACHABLE") {
+        return enqueueSealed(collection, recordId, sealed, putOptions.expectedVersion, replace);
+      }
+      throw error;
+    }
   }
 
   const auth = {
@@ -1036,6 +1130,9 @@ export function createClient(options = {}) {
       return session ? { ...session } : null;
     },
     put,
+    enqueuePut,
+    queueStatus,
+    flushQueue,
     async get(collection, id, getOptions = {}) {
       const recordId = cleanLabel(id, "record id");
       const payload = await request(

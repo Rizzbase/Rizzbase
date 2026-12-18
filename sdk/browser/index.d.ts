@@ -21,6 +21,10 @@ export interface RizzbaseBrowserOptions {
   passphrase?: string;
   baseUrl?: string;
   fetch?: typeof fetch;
+  queueStorage?: {
+    getItem(key: string): string | null;
+    setItem(key: string, value: string): void;
+  };
   sessionToken?: string | AppSession;
   session?: string | AppSession;
 }
@@ -147,6 +151,13 @@ export interface ImportRecordsResult {
   warnings: string[];
 }
 
+export interface QueuedRecord {
+  queued: true;
+  collection: string;
+  id: string;
+  queueLength: number;
+}
+
 export interface RizzbaseBrowserClient {
   auth: RizzbaseAppAuth;
   setSession(token: string | AppSession | null): AppSession | null;
@@ -155,8 +166,16 @@ export interface RizzbaseBrowserClient {
     collection: string,
     id: string | null,
     value: T,
+    options?: { passphrase?: string; expectedVersion?: number; queueWhenOffline?: boolean }
+  ): Promise<SealedRecord<T> | QueuedRecord>;
+  enqueuePut<T>(
+    collection: string,
+    id: string | null,
+    value: T,
     options?: { passphrase?: string; expectedVersion?: number }
-  ): Promise<SealedRecord<T>>;
+  ): Promise<QueuedRecord>;
+  queueStatus(): { length: number; items: Array<{ collection: string; id: string; queuedAt: string | null; attempts: number }> };
+  flushQueue(): Promise<{ sent: number; remaining: number; failed: { collection: string; id: string; code: string; message: string } | null }>;
   get<T>(
     collection: string,
     id: string,

@@ -102,6 +102,30 @@ export const PRO_LIMITS = {
   storageLimitBytes: 5 * 1024 * 1024 * 1024,
 };
 
+// Published plan facts for the usage page and agent tools. Team seats and
+// project keys have no numeric cap in current code, so null is the honest
+// value. A future cap must land in enforcement and this table together.
+export const PLAN_LIMIT_TABLE = {
+  free: {
+    ...FREE_LIMITS,
+    teamSeatsPerProject: null,
+    projectKeysPerProject: null,
+    inactivityPause: false,
+    dollarPrice: "0",
+    nairaPrice: "0",
+    renewal: "none",
+  },
+  pro: {
+    ...PRO_LIMITS,
+    teamSeatsPerProject: null,
+    projectKeysPerProject: null,
+    inactivityPause: false,
+    dollarPrice: "5 monthly or 50 yearly",
+    nairaPrice: "7500 for 30 days or 75000 yearly",
+    renewal: "Dollar subscription renews automatically. Nigeria pass renews by hand.",
+  },
+} as const;
+
 export interface EntitlementRow {
   user_id: string;
   plan_code: string;

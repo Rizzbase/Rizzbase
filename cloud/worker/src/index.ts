@@ -21,6 +21,7 @@ import {
   entitlementIsPro,
   eventIsStale,
   limitsFor,
+  PLAN_LIMIT_TABLE,
   parseBachsEvent,
   passExpiry,
   passPaymentFromEvent,
@@ -1468,22 +1469,7 @@ async function getUsage(
   _params: Record<string, string>,
   auth: AuthContext | null
 ): Promise<Response> {
-  const { userId } = auth!;
-  const countRow = await env.DB.prepare(
-    "SELECT COUNT(*) AS n FROM projects WHERE user_id = ?"
-  )
-    .bind(userId)
-    .first<{ n: number }>();
-  const total = await storageUsedBytes(env, userId);
-  const entitlement = await loadEntitlement(env, userId);
-  const limits = limitsFor(entitlement);
-  return json({
-    projectCount: countRow?.n ?? 0,
-    projectLimit: limits.projectLimit,
-    storageBytes: total,
-    storageLimitBytes: limits.storageLimitBytes,
-    plan: entitlementIsPro(entitlement) ? "pro" : "free",
-  });
+  return json(await usagePayload(env, auth!.userId));
 }
 
 async function revokeApiKey(
@@ -4243,11 +4229,535 @@ async function bachsWebhook(request: Request, env: Env): Promise<Response> {
   return json({ ok: true, ignored: event.type });
 }
 
+
+// --- Five point proof surfaces -------------------------------------------
+// Usage, sealed export, delete proof and read only agent access. These
+// routes return metadata and ciphertext only. Plain record content, plain
+// keys, password hashes and session tokens never leave through them.
+
+async function scalarCount(
+  env: Env,
+  sql: string,
+  args: unknown[],
+  field = "n"
+): Promise<number> {
+  try {
+    const row = await env.DB.prepare(sql).bind(...args).first<Record<string, number>>();
+    return Number(row?.[field] ?? row?.total ?? 0) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+async function scalarText(
+  env: Env,
+  sql: string,
+  args: unknown[],
+  field = "value"
+): Promise<string | null> {
+  try {
+    const row = await env.DB.prepare(sql).bind(...args).first<Record<string, string | null>>();
+    return row?.[field] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function usagePayload(env: Env, userId: string) {
+  const entitlement = await loadEntitlement(env, userId);
+  const pro = entitlementIsPro(entitlement);
+  const limits = limitsFor(entitlement);
+  const [
+    projectCount,
+    memberProjectCount,
+    projectFileBytes,
+    objectBytes,
+    recordBytes,
+    sealedRecordCount,
+    collectionCount,
+    activeAccountKeys,
+    activeProjectKeys,
+    teamMemberCount,
+    appUserCount,
+    lastWriteAt,
+  ] = await Promise.all([
+    scalarCount(env, "SELECT COUNT(*) AS n FROM projects WHERE user_id = ?", [userId]),
+    scalarCount(env, "SELECT COUNT(*) AS n FROM project_members WHERE user_id = ?", [userId]),
+    scalarCount(env, "SELECT COALESCE(SUM(size_bytes), 0) AS n FROM projects WHERE user_id = ?", [userId]),
+    scalarCount(env, "SELECT COALESCE(SUM(size_bytes), 0) AS n FROM storage_objects WHERE user_id = ?", [userId]),
+    scalarCount(env, "SELECT COALESCE(SUM(r.size_bytes), 0) AS n FROM project_records r JOIN projects p ON p.id = r.project_id WHERE p.user_id = ?", [userId]),
+    scalarCount(env, "SELECT COUNT(*) AS n FROM project_records r JOIN projects p ON p.id = r.project_id WHERE p.user_id = ?", [userId]),
+    scalarCount(env, "SELECT COUNT(DISTINCT r.project_id || ':' || r.collection) AS n FROM project_records r JOIN projects p ON p.id = r.project_id WHERE p.user_id = ?", [userId]),
+    scalarCount(env, "SELECT COUNT(*) AS n FROM api_keys WHERE user_id = ? AND revoked_at IS NULL", [userId]),
+    scalarCount(env, "SELECT COUNT(*) AS n FROM project_keys WHERE user_id = ? AND revoked_at IS NULL", [userId]),
+    scalarCount(env, "SELECT COUNT(DISTINCT m.user_id) AS n FROM project_members m JOIN projects p ON p.id = m.project_id WHERE p.user_id = ? AND m.user_id <> ?", [userId, userId]),
+    scalarCount(env, "SELECT COUNT(*) AS n FROM app_users a JOIN projects p ON p.id = a.project_id WHERE p.user_id = ?", [userId]),
+    scalarText(env, "SELECT MAX(updated_at) AS value FROM projects WHERE user_id = ?", [userId]),
+  ]);
+  const storageBytes = projectFileBytes + objectBytes + recordBytes;
+  return {
+    plan: pro ? "pro" : "free",
+    projectCount,
+    memberProjectCount,
+    projectLimit: limits.projectLimit,
+    storageBytes,
+    storageLimitBytes: limits.storageLimitBytes,
+    storage: {
+      projectFileBytes,
+      sealedObjectBytes: objectBytes,
+      sealedRecordBytes: recordBytes,
+    },
+    sealedRecordCount,
+    collectionCount,
+    activeAccountKeys,
+    activeProjectKeys,
+    teamMemberCount,
+    appUserCount,
+    lastWriteAt,
+    limits: PLAN_LIMIT_TABLE,
+    sealedBoundary: {
+      serverReadsRecordContent: false,
+      dashboardReadsRecordContent: false,
+      storedForms: ["encrypted project file", "sealed records", "sealed objects", "sealed change packs"],
+      metadataOnly: ["project name", "collection label", "record id", "size", "version", "time", "role", "key prefix"],
+    },
+    billing: {
+      dollar: "Pro is 5 dollars monthly or 50 dollars yearly by automatic subscription.",
+      nigeria: "Nigeria Pro is 7500 naira for 30 days or 75000 naira yearly by manual renewal pass.",
+      lapse: "A lapsed plan returns to Free limits. Data is not deleted for a billing lapse.",
+    },
+  };
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+async function r2Base64(env: Env, key: string): Promise<string | null> {
+  const object = await env.PROJECTS.get(key);
+  if (!object) return null;
+  return bytesToBase64(new Uint8Array(await object.arrayBuffer()));
+}
+
+const EXPORT_LIMIT_BYTES = 25 * 1024 * 1024;
+
+async function exportProject(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  if (project.role !== "owner") {
+    return jsonError(403, "FORBIDDEN", "Only the project owner can export the sealed project bundle.");
+  }
+  const records = await env.DB.prepare(
+    "SELECT collection, record_id, sealed, size_bytes, version, owner_app_user_id, created_at, updated_at FROM project_records WHERE project_id = ? ORDER BY collection, record_id LIMIT 10001"
+  ).bind(project.id).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+  const objects = await env.DB.prepare(
+    "SELECT object_id, r2_key, size_bytes, created_at, updated_at FROM storage_objects WHERE project_id = ? ORDER BY object_id LIMIT 501"
+  ).bind(project.id).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+  const packs = await env.DB.prepare(
+    "SELECT id, base_version, version, device_id, r2_key, size_bytes, created_at FROM change_packs WHERE project_id = ? ORDER BY version LIMIT 1001"
+  ).bind(project.id).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+  if (records.results.length > 10000 || objects.results.length > 500 || packs.results.length > 1000) {
+    return jsonError(413, "EXPORT_TOO_LARGE", "This project is too large for one bundle. Download the .rizz file and sealed objects in parts.");
+  }
+  const totalBytes = project.size_bytes +
+    records.results.reduce((sum, row) => sum + Number(row.size_bytes ?? 0), 0) +
+    objects.results.reduce((sum, row) => sum + Number(row.size_bytes ?? 0), 0) +
+    packs.results.reduce((sum, row) => sum + Number(row.size_bytes ?? 0), 0);
+  if (totalBytes > EXPORT_LIMIT_BYTES) {
+    return jsonError(413, "EXPORT_TOO_LARGE", "This sealed export is over 25 MB. Download the .rizz file and sealed objects in parts.");
+  }
+  const members = await env.DB.prepare(
+    "SELECT u.email, m.role, m.created_at FROM project_members m JOIN users u ON u.id = m.user_id WHERE m.project_id = ? ORDER BY m.created_at"
+  ).bind(project.id).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+  const keys = await env.DB.prepare(
+    "SELECT id, name, key_type, key_prefix, scopes, allowed_origins, expires_at, last_used_at, revoked_at, created_at FROM project_keys WHERE project_id = ? ORDER BY created_at"
+  ).bind(project.id).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+  const appUsers = await env.DB.prepare(
+    "SELECT id, email, status, is_anonymous, external_id, source, created_at, updated_at, last_login_at FROM app_users WHERE project_id = ? ORDER BY created_at LIMIT 10000"
+  ).bind(project.id).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+  const rules = await env.DB.prepare(
+    "SELECT preset, updated_at FROM project_rule_presets WHERE project_id = ?"
+  ).bind(project.id).first<Record<string, unknown>>().catch(() => null);
+  const bundle = {
+    format: "rizzbase.sealed-export.v1",
+    exportedAt: new Date().toISOString(),
+    sealedBoundary: "This bundle holds ciphertext and metadata only. Open the .rizz file locally with the project passphrase. Sealed records open locally with the record passphrase.",
+    project: projectJson(project),
+    projectFile: project.size_bytes > 0 ? {
+      encoding: "base64",
+      sizeBytes: project.size_bytes,
+      data: await r2Base64(env, project.r2_key),
+    } : null,
+    records: records.results.map((row) => ({
+      collection: row.collection,
+      id: row.record_id,
+      sealed: row.sealed,
+      sizeBytes: row.size_bytes,
+      version: row.version,
+      ownerAppUserId: row.owner_app_user_id,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    })),
+    objects: await Promise.all(objects.results.map(async (row) => ({
+      id: row.object_id,
+      encoding: "base64",
+      sizeBytes: row.size_bytes,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      data: await r2Base64(env, String(row.r2_key)),
+    }))),
+    changePacks: await Promise.all(packs.results.map(async (row) => ({
+      id: row.id,
+      baseVersion: row.base_version,
+      version: row.version,
+      deviceId: row.device_id,
+      encoding: "base64",
+      sizeBytes: row.size_bytes,
+      createdAt: row.created_at,
+      data: await r2Base64(env, String(row.r2_key)),
+    }))),
+    members: members.results,
+    projectKeys: keys.results.map((row) => ({
+      id: row.id,
+      name: row.name,
+      type: row.key_type,
+      prefix: row.key_prefix,
+      scopes: parseStoredScopes(String(row.scopes ?? "[]")),
+      allowedOrigins: parseStoredOrigins(String(row.allowed_origins ?? "[]")),
+      expiresAt: row.expires_at,
+      lastUsedAt: row.last_used_at,
+      revokedAt: row.revoked_at,
+      createdAt: row.created_at,
+    })),
+    appUsers: appUsers.results.map((row) => ({
+      id: row.id, email: row.email, status: row.status,
+      isAnonymous: row.is_anonymous, externalId: row.external_id,
+      source: row.source, createdAt: row.created_at,
+      updatedAt: row.updated_at, lastLoginAt: row.last_login_at,
+    })),
+    rules: rules ?? { preset: DEFAULT_RULE_PRESET },
+  };
+  await audit(env, project.id, auth!.userId, "project.export", null,
+    `${records.results.length} records, ${objects.results.length} objects, ${packs.results.length} packs`);
+  return new Response(JSON.stringify(bundle, null, 2), {
+    status: 200,
+    headers: {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      "content-disposition": `attachment; filename="${project.name.replace(/[^A-Za-z0-9._-]+/g, "_")}.sealed-export.json"`,
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
+async function deleteProjectData(env: Env, project: ProjectRow) {
+  const objectRows = await env.DB.prepare(
+    "SELECT r2_key FROM storage_objects WHERE project_id = ?"
+  ).bind(project.id).all<{ r2_key: string }>().catch(() => ({ results: [] as { r2_key: string }[] }));
+  const packRows = await env.DB.prepare(
+    "SELECT r2_key FROM change_packs WHERE project_id = ?"
+  ).bind(project.id).all<{ r2_key: string }>().catch(() => ({ results: [] as { r2_key: string }[] }));
+  const counts = {
+    sealedRecords: await scalarCount(env, "SELECT COUNT(*) AS n FROM project_records WHERE project_id = ?", [project.id]),
+    sealedObjects: objectRows.results.length,
+    changePacks: packRows.results.length,
+    projectKeys: await scalarCount(env, "SELECT COUNT(*) AS n FROM project_keys WHERE project_id = ?", [project.id]),
+    appUsers: await scalarCount(env, "SELECT COUNT(*) AS n FROM app_users WHERE project_id = ?", [project.id]),
+    members: await scalarCount(env, "SELECT COUNT(*) AS n FROM project_members WHERE project_id = ?", [project.id]),
+  };
+  const statements = [
+    "DELETE FROM app_sessions WHERE project_id = ?",
+    "DELETE FROM app_auth_tokens WHERE project_id = ?",
+    "DELETE FROM project_records WHERE project_id = ?",
+    "DELETE FROM editor_saved_queries WHERE project_id = ?",
+    "DELETE FROM project_rule_presets WHERE project_id = ?",
+    "DELETE FROM project_keys WHERE project_id = ?",
+    "DELETE FROM storage_objects WHERE project_id = ?",
+    "DELETE FROM change_packs WHERE project_id = ?",
+    "DELETE FROM audit_events WHERE project_id = ?",
+    "DELETE FROM project_members WHERE project_id = ?",
+    "DELETE FROM app_users WHERE project_id = ?",
+    "DELETE FROM projects WHERE id = ?",
+  ];
+  for (const sql of statements) {
+    await env.DB.prepare(sql).bind(project.id).run().catch(() => ({ meta: { changes: 0 } }));
+  }
+  const r2Keys = [project.r2_key, ...objectRows.results.map((row) => row.r2_key), ...packRows.results.map((row) => row.r2_key)];
+  let r2Deleted = 0;
+  let r2Failed = 0;
+  for (const key of [...new Set(r2Keys)]) {
+    try {
+      await env.PROJECTS.delete(key);
+      r2Deleted += 1;
+    } catch {
+      r2Failed += 1;
+    }
+  }
+  return { counts, r2Deleted, r2Failed };
+}
+
+async function deleteProject(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  if (!auth?.sessionId) {
+    return jsonError(403, "FORBIDDEN", "Sign in to the dashboard to delete a project.");
+  }
+  const project = await loadProject(env, auth.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  if (project.role !== "owner") {
+    return jsonError(403, "FORBIDDEN", "Only the project owner can delete this project.");
+  }
+  const body = await readJsonBody(request);
+  if (!body || body.confirmName !== project.name) {
+    return jsonError(400, "CONFIRMATION_REQUIRED", "Type the exact project name to delete it.");
+  }
+  const receipt = await deleteProjectData(env, project);
+  return json({
+    deleted: true,
+    project: { id: project.id, name: project.name },
+    ...receipt,
+    warning: "Cloud copies are deleted. Local .rizz files and exported bundles on your devices remain yours to keep or delete.",
+  });
+}
+
+async function deleteAccount(
+  request: Request,
+  env: Env,
+  _params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  if (!auth?.sessionId) {
+    return jsonError(403, "FORBIDDEN", "Sign in to the dashboard to delete your account.");
+  }
+  const body = await readJsonBody(request);
+  const user = await env.DB.prepare(
+    "SELECT id, email, password_hash, created_at, email_verified_at, must_change_password FROM users WHERE id = ?"
+  ).bind(auth.userId).first<UserRow>();
+  if (!user) return jsonError(404, "NOT_FOUND", "That account no longer exists.");
+  if (!body || body.confirmEmail !== user.email || typeof body.password !== "string") {
+    return jsonError(400, "CONFIRMATION_REQUIRED", "Type your exact account email and password to delete your account.");
+  }
+  if (!(await verifyPassword(body.password, user.password_hash))) {
+    return jsonError(401, "INVALID_CREDENTIALS", "That password does not match.");
+  }
+  const owned = await env.DB.prepare(
+    "SELECT id, user_id, name, r2_key, size_bytes, version, created_at, updated_at FROM projects WHERE user_id = ?"
+  ).bind(user.id).all<ProjectRow>();
+  let r2Deleted = 0;
+  let r2Failed = 0;
+  for (const project of owned.results) {
+    const receipt = await deleteProjectData(env, { ...project, role: "owner" });
+    r2Deleted += receipt.r2Deleted;
+    r2Failed += receipt.r2Failed;
+  }
+  const statements: Array<[string, unknown[]]> = [
+    ["DELETE FROM project_members WHERE user_id = ?", [user.id]],
+    ["DELETE FROM editor_saved_queries WHERE user_id = ?", [user.id]],
+    ["DELETE FROM project_keys WHERE user_id = ?", [user.id]],
+    ["DELETE FROM api_keys WHERE user_id = ?", [user.id]],
+    ["DELETE FROM sessions WHERE user_id = ?", [user.id]],
+    ["DELETE FROM auth_tokens WHERE user_id = ?", [user.id]],
+    ["DELETE FROM billing_entitlements WHERE user_id = ?", [user.id]],
+    ["DELETE FROM billing_pass_payments WHERE user_id = ?", [user.id]],
+    ["UPDATE billing_events SET user_id = NULL WHERE user_id = ?", [user.id]],
+    ["DELETE FROM admin_members WHERE user_id = ?", [user.id]],
+    ["DELETE FROM admin_invites WHERE created_by = ?", [user.id]],
+    ["DELETE FROM audit_events WHERE actor_user_id = ? OR target_user_id = ?", [user.id, user.id]],
+    ["DELETE FROM users WHERE id = ?", [user.id]],
+  ];
+  for (const [sql, args] of statements) {
+    await env.DB.prepare(sql).bind(...args).run().catch(() => ({ meta: { changes: 0 } }));
+  }
+  return json({
+    deleted: true,
+    account: { id: user.id, email: user.email },
+    ownedProjectsDeleted: owned.results.length,
+    r2Deleted,
+    r2Failed,
+    warning: "Cloud account data is deleted. Local .rizz files and exported bundles on your devices remain yours to keep or delete. Cancel any dollar subscription in Bachs if one is active.",
+  });
+}
+
+const MCP_TOOLS = [
+  { name: "rizzbase_usage", description: "Read plan, project count, sealed storage counts and limits. Metadata only.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+  { name: "rizzbase_projects", description: "List projects the account can access with size, version, role and times. Metadata only.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+  { name: "rizzbase_project_metadata", description: "Read one project metadata record by project id.", inputSchema: { type: "object", properties: { projectId: { type: "string" } }, required: ["projectId"], additionalProperties: false } },
+  { name: "rizzbase_collections_metadata", description: "List collection labels, sealed record counts, sizes and update times for one project.", inputSchema: { type: "object", properties: { projectId: { type: "string" } }, required: ["projectId"], additionalProperties: false } },
+  { name: "rizzbase_keys_metadata", description: "List account and project key names, prefixes, scopes and revoke state. Plain keys never return.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+  { name: "rizzbase_billing_status", description: "Read plan and entitlement status. No checkout or charge action exists here.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+  { name: "rizzbase_plan_limits", description: "Read current Free and Pro limit table, naira and dollar pricing facts and pause policy.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+  { name: "rizzbase_docs", description: "Read short setup, sealed boundary, offline queue, export and error guidance.", inputSchema: { type: "object", properties: { topic: { type: "string", enum: ["setup", "sealed", "offline", "export", "errors"] } }, additionalProperties: false } },
+] as const;
+
+function mcpResult(id: unknown, result: unknown): Response {
+  return json({ jsonrpc: "2.0", id: id ?? null, result });
+}
+
+function mcpError(id: unknown, code: number, message: string, data?: unknown): Response {
+  return json({ jsonrpc: "2.0", id: id ?? null, error: { code, message, ...(data === undefined ? {} : { data }) } });
+}
+
+function mcpToolText(value: unknown): Record<string, unknown> {
+  return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }], structuredContent: value };
+}
+
+async function mcpToolCall(env: Env, userId: string, name: string, args: Record<string, unknown>) {
+  if (name === "rizzbase_usage") return usagePayload(env, userId);
+  if (name === "rizzbase_projects") {
+    const result = await env.DB.prepare(
+      "SELECT p.id, p.user_id, p.name, p.r2_key, p.size_bytes, p.version, p.created_at, p.updated_at, m.role AS role FROM projects p JOIN project_members m ON m.project_id = p.id AND m.user_id = ? ORDER BY p.updated_at DESC LIMIT 100"
+    ).bind(userId).all<ProjectRow>();
+    return { projects: result.results.map(projectJson) };
+  }
+  if (name === "rizzbase_project_metadata" || name === "rizzbase_collections_metadata") {
+    const projectId = typeof args.projectId === "string" ? args.projectId : "";
+    const project = projectId ? await loadProject(env, userId, projectId) : null;
+    if (!project) throw new Error("That project does not exist.");
+    if (name === "rizzbase_project_metadata") return { project: projectJson(project) };
+    const collections = await env.DB.prepare(
+      "SELECT collection AS name, COUNT(*) AS record_count, COALESCE(SUM(size_bytes), 0) AS size_bytes, MAX(updated_at) AS updated_at FROM project_records WHERE project_id = ? GROUP BY collection ORDER BY collection LIMIT 200"
+    ).bind(project.id).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+    return {
+      projectId: project.id,
+      collections: collections.results.map((row) => ({
+        name: row.name,
+        recordCount: row.record_count,
+        sizeBytes: row.size_bytes,
+        updatedAt: row.updated_at,
+      })),
+    };
+  }
+  if (name === "rizzbase_keys_metadata") {
+    const accountKeys = await env.DB.prepare(
+      "SELECT id, name, created_at, last_used_at, revoked_at FROM api_keys WHERE user_id = ? ORDER BY created_at DESC LIMIT 100"
+    ).bind(userId).all<Record<string, unknown>>();
+    const projectKeys = await env.DB.prepare(
+      "SELECT id, project_id, name, key_type, key_prefix, scopes, allowed_origins, expires_at, last_used_at, revoked_at, created_at FROM project_keys WHERE user_id = ? ORDER BY created_at DESC LIMIT 200"
+    ).bind(userId).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+    return {
+      accountKeys: accountKeys.results.map((row) => ({
+        id: row.id, name: row.name, createdAt: row.created_at,
+        lastUsedAt: row.last_used_at, revokedAt: row.revoked_at,
+      })),
+      projectKeys: projectKeys.results.map((row) => ({
+        id: row.id, projectId: row.project_id, name: row.name, type: row.key_type,
+        prefix: row.key_prefix, scopes: parseStoredScopes(String(row.scopes ?? "[]")),
+        allowedOrigins: parseStoredOrigins(String(row.allowed_origins ?? "[]")),
+        expiresAt: row.expires_at, lastUsedAt: row.last_used_at,
+        revokedAt: row.revoked_at, createdAt: row.created_at,
+      })),
+    };
+  }
+  if (name === "rizzbase_billing_status") {
+    const row = await loadEntitlement(env, userId);
+    return {
+      plan: entitlementIsPro(row) ? "pro" : "free",
+      entitlement: row ? {
+        planCode: row.plan_code,
+        kind: row.kind,
+        status: row.status,
+        currency: row.currency,
+        currentPeriodEnd: row.current_period_end,
+        cancelAtPeriodEnd: row.cancel_at_period_end === 1,
+        renewsAutomatically: row.kind === "subscription",
+      } : null,
+    };
+  }
+  if (name === "rizzbase_plan_limits") return { limits: PLAN_LIMIT_TABLE };
+  if (name === "rizzbase_docs") {
+    const topic = typeof args.topic === "string" ? args.topic : "setup";
+    const docs: Record<string, string> = {
+      setup: "Create a project, create a publishable key for browser writes or a secret key for your server, install the browser SDK, seal records locally, and keep the record passphrase with your users. Agent access here is read only and metadata only.",
+      sealed: "The server stores encrypted project files, sealed records, sealed objects and sealed change packs. It can see labels, ids, sizes, versions, roles and times. It cannot read record content.",
+      offline: "Local .rizz files work with no network. Browser SDK queueWhenOffline seals a record before storage, keeps queue order, and flushQueue sends sealed records when network returns.",
+      export: "The owner can download one sealed export bundle from the Usage page or GET /projects/{id}/export. Open the .rizz file locally with the project passphrase. Delete needs the exact project name in the dashboard.",
+      errors: "MISSING_API_KEY and INVALID_API_KEY mean the key is absent or revoked. FORBIDDEN means role or route access failed. PROJECT_LIMIT_REACHED and STORAGE_LIMIT_REACHED mean plan allowance is full. EXPORT_TOO_LARGE means export in parts. READ_ONLY means this agent surface refused a write.",
+    };
+    return { topic, text: docs[topic] ?? docs.setup };
+  }
+  return null;
+}
+
+async function mcpInfo(): Promise<Response> {
+  return json({
+    name: "Rizzbase Cloud read only MCP",
+    transport: "streamable http json rpc",
+    endpoint: "/mcp",
+    readOnly: true,
+    metadataOnly: true,
+    tools: MCP_TOOLS.map((tool) => tool.name),
+  });
+}
+
+async function mcpCall(
+  request: Request,
+  env: Env,
+  _params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const body = await readJsonBody(request);
+  if (!body || body.jsonrpc !== "2.0" || typeof body.method !== "string") {
+    return mcpError(body?.id, -32600, "Send a JSON RPC 2.0 request.");
+  }
+  const id = body.id;
+  const params = body.params && typeof body.params === "object" && !Array.isArray(body.params)
+    ? body.params as Record<string, unknown>
+    : {};
+  if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
+  if (body.method === "initialize") {
+    return mcpResult(id, {
+      protocolVersion: typeof params.protocolVersion === "string" ? params.protocolVersion : "2025-03-26",
+      capabilities: { tools: { listChanged: false } },
+      serverInfo: { name: "rizzbase-cloud-read-only", version: "0.1.0" },
+      instructions: "Read only metadata access. Never ask for plain keys, passphrases or record content.",
+    });
+  }
+  if (body.method === "ping") return mcpResult(id, {});
+  if (body.method === "tools/list") return mcpResult(id, { tools: MCP_TOOLS });
+  if (body.method !== "tools/call") {
+    return mcpError(id, -32601, "That method is not available on this read only surface.");
+  }
+  const name = typeof params.name === "string" ? params.name : "";
+  const args = params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments)
+    ? params.arguments as Record<string, unknown>
+    : {};
+  if (!MCP_TOOLS.some((tool) => tool.name === name)) {
+    return mcpResult(id, {
+      isError: true,
+      content: [{ type: "text", text: "READ_ONLY: that tool does not exist here. This MCP surface cannot create, update, delete, revoke, checkout or charge." }],
+      structuredContent: { error: { code: "READ_ONLY", message: "Write tools are refused on this surface." } },
+    });
+  }
+  try {
+    const value = await mcpToolCall(env, auth!.userId, name, args);
+    return mcpResult(id, mcpToolText(value));
+  } catch (error) {
+    return mcpResult(id, {
+      isError: true,
+      content: [{ type: "text", text: error instanceof Error ? error.message : "That read failed." }],
+    });
+  }
+}
+
 const routes: Route[] = [
   { method: "GET", segments: ["health"], requiresAuth: false, handler: health },
   { method: "POST", segments: ["projects"], requiresAuth: true, handler: createProject },
   { method: "GET", segments: ["projects"], requiresAuth: true, handler: listProjects },
   { method: "GET", segments: ["projects", ":id", "file"], requiresAuth: true, handler: downloadProjectFile },
+  { method: "GET", segments: ["projects", ":id", "export"], requiresAuth: true, handler: exportProject },
+  { method: "DELETE", segments: ["projects", ":id"], requiresAuth: true, handler: deleteProject },
   { method: "PUT", segments: ["projects", ":id", "file"], requiresAuth: true, handler: uploadProjectFile },
   { method: "POST", segments: ["projects", ":id", "packs"], requiresAuth: true, handler: uploadPack },
   { method: "GET", segments: ["projects", ":id", "packs"], requiresAuth: true, handler: listPacks },
@@ -4304,6 +4814,9 @@ const routes: Route[] = [
   { method: "POST", segments: ["auth", "forgot-password"], requiresAuth: false, handler: forgotPassword },
   { method: "POST", segments: ["auth", "reset-password"], requiresAuth: false, handler: resetPassword },
   { method: "GET", segments: ["usage"], requiresAuth: true, handler: getUsage },
+  { method: "DELETE", segments: ["account"], requiresAuth: true, handler: deleteAccount },
+  { method: "GET", segments: ["mcp"], requiresAuth: true, handler: mcpInfo },
+  { method: "POST", segments: ["mcp"], requiresAuth: true, handler: mcpCall },
   { method: "POST", segments: ["early-access"], requiresAuth: false, handler: applyEarlyAccess },
   { method: "GET", segments: ["admin", "early-access"], requiresAuth: true, handler: listApplications },
   { method: "POST", segments: ["admin", "early-access", ":id"], requiresAuth: true, handler: reviewApplication },
