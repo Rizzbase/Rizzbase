@@ -959,3 +959,28 @@ html[data-theme="dark"] .cloud-menu{background:#17211c}
 .cloud-create>input,.cloud-create>select{flex:1 1 190px;min-width:0}
 .cloud-create>.btn{flex:0 1 auto}
 .cloud-project-main span{overflow-wrap:anywhere}
+
+/* UI audit fixes 2026-12-19: danger contrast, labels, mobile density */
+.cloud-btn.danger{background:rgba(179,38,30,.08);border-color:rgba(179,38,30,.35);color:#8f1d17}
+.cloud-btn.danger:hover:not(:disabled){background:rgba(179,38,30,.14);border-color:#B3261E;color:#8f1d17}
+html[data-theme="dark"] .cloud-btn.danger{background:rgba(255,120,110,.12);border-color:rgba(255,120,110,.4);color:#ffb4ab}
+.cloud-btn:disabled,.btn:disabled{opacity:.55;cursor:not-allowed;transform:none}
+.cloud-empty{text-align:left;line-height:1.6}
+.cloud-create label{display:grid;gap:7px;flex:1 1 190px;min-width:0}
+.cloud-create label>span{font-size:10px;font-weight:900;letter-spacing:.1em;color:var(--text-faint)}
+.cloud-create label>input,.cloud-create label>select{width:100%;box-sizing:border-box}
+.cloud-key-row{gap:14px}
+.cloud-project-main{min-width:0}
+.cloud-project-actions{flex-wrap:wrap}
+.cloud-status.revoked{background:rgba(179,38,30,.1);color:#8f1d17}
+html[data-theme="dark"] .cloud-status.revoked{color:#ffb4ab}
+@media (max-width:640px){
+  .cloud-heading h1{font-size:34px;line-height:1.08}
+  .cloud-heading p{font-size:15px;margin:12px 0 18px}
+  .cloud-page input,.cloud-page select,.cloud-page textarea{font-size:16px;min-height:48px}
+  .cloud-create{gap:12px}
+  .cloud-create>.btn{width:100%}
+  .cloud-key-row{align-items:flex-start}
+  .cloud-project-actions{width:100%}
+  .cloud-project-actions .cloud-btn{flex:1}
+}
