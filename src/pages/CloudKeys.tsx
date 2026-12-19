@@ -5,27 +5,42 @@ import { Icon } from "../components/ui"
 import { CloudTopbar, cloudNavItems } from "../components/CloudTopbar"
 import {
   CloudApiError,
+  createAgentKey,
   createKey,
+  createWebhook,
+  deleteWebhook,
   createProjectKey,
   deleteSealedRecord,
   getStoredCloudEmail,
   getStoredCloudKey,
+  listAgentKeys,
+  listChangeEvents,
   listKeys,
   listProjectKeys,
   listProjects,
   listSealedRecords,
+  listWebhooks,
   logout,
+  revokeAgentKey,
   revokeKey,
   revokeProjectKey,
   rotateProjectKey,
+  setWebhookEnabled,
+  testWebhook,
 } from "../cloud-api"
 import type {
+  AgentScope,
+  CloudAgentKey,
+  CloudChangeEvent,
   CloudKey,
   CloudProject,
   CloudProjectKey,
   CloudSealedRecord,
   IssuedCloudKey,
+  IssuedAgentKey,
   IssuedProjectKey,
+  IssuedWebhook,
+  CloudWebhook,
   ProjectKeyType,
 } from "../cloud-api"
 import { formatApiDate } from "./Cloud"
@@ -56,11 +71,21 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
   const [createdProjectKey, setCreatedProjectKey] = useState<IssuedProjectKey | null>(null)
   const [collection, setCollection] = useState("waitlist")
   const [records, setRecords] = useState<CloudSealedRecord[]>([])
+  const [agentKeys, setAgentKeys] = useState<CloudAgentKey[]>([])
+  const [agentName, setAgentName] = useState("")
+  const [agentScope, setAgentScope] = useState<"metadata" | "usage">("metadata")
+  const [createdAgentKey, setCreatedAgentKey] = useState<IssuedAgentKey | null>(null)
+  const [webhooks, setWebhooks] = useState<CloudWebhook[]>([])
+  const [webhookName, setWebhookName] = useState("")
+  const [webhookUrl, setWebhookUrl] = useState("")
+  const [createdWebhook, setCreatedWebhook] = useState<IssuedWebhook | null>(null)
+  const [changes, setChanges] = useState<CloudChangeEvent[]>([])
 
   const load = useCallback(async () => {
     try {
-      const [accountKeys, projectList] = await Promise.all([listKeys(), listProjects()])
+      const [accountKeys, projectList, scopedAgentKeys] = await Promise.all([listKeys(), listProjects(), listAgentKeys().catch(() => [])])
       setKeys(accountKeys)
+      setAgentKeys(scopedAgentKeys)
       setProjects(projectList)
       setProjectId((current) => current || projectList[0]?.id || "")
       setError("")
@@ -94,6 +119,75 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
   useEffect(() => {
     void loadProjectKeys()
   }, [loadProjectKeys])
+
+  const loadDeveloperSurfaces = useCallback(async () => {
+    if (!projectId) {
+      setWebhooks([])
+      setChanges([])
+      return
+    }
+    try {
+      const [hooks, feed] = await Promise.all([
+        listWebhooks(projectId).catch(() => []),
+        listChangeEvents(projectId).catch(() => ({ events: [], nextSince: 0 })),
+      ])
+      setWebhooks(hooks)
+      setChanges(feed.events)
+    } catch {
+      setWebhooks([])
+      setChanges([])
+    }
+  }, [projectId])
+
+  useEffect(() => {
+    void loadDeveloperSurfaces()
+  }, [loadDeveloperSurfaces])
+
+  const handleCreateAgentKey = async (event: FormEvent) => {
+    event.preventDefault()
+    if (creating) return
+    setCreating(true)
+    setError("")
+    try {
+      const scopes: AgentScope[] = agentScope === "usage"
+        ? ["usage:read", "limits:read", "docs:read"]
+        : ["usage:read", "projects:read", "collections:read", "keys:read", "billing:read", "limits:read", "docs:read"]
+      const issued = await createAgentKey({
+        name: agentName.trim() || "Coding agent",
+        scopes,
+        projectIds: projectId ? [projectId] : [],
+      })
+      setCreatedAgentKey(issued)
+      setAgentName("")
+      setAgentKeys(await listAgentKeys())
+    } catch (err) {
+      setError(errorText(err, "The agent key could not be created."))
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  const handleCreateWebhook = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!projectId || creating) return
+    setCreating(true)
+    setError("")
+    try {
+      const issued = await createWebhook(projectId, {
+        name: webhookName.trim() || "Sealed record receiver",
+        url: webhookUrl.trim(),
+        events: ["record.created", "record.updated", "record.deleted", "object.created", "object.updated", "object.deleted", "pack.created"],
+      })
+      setCreatedWebhook(issued)
+      setWebhookName("")
+      setWebhookUrl("")
+      await loadDeveloperSurfaces()
+    } catch (err) {
+      setError(errorText(err, "The webhook could not be created."))
+    } finally {
+      setCreating(false)
+    }
+  }
 
   const handleCreateProjectKey = async (event: FormEvent) => {
     event.preventDefault()
@@ -330,6 +424,102 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
                 </article>
               )
             })}
+          </div>
+        </section>
+
+
+        <section className="cloud-panel">
+          <div className="card-title">
+            <span>AGENT KEYS</span>
+            <b>READ ONLY MCP</b>
+          </div>
+          <p className="cloud-empty">Give a coding agent metadata only. This key cannot write, export, delete, checkout or open project routes. It is limited to the selected project.</p>
+          <form className="cloud-create" onSubmit={handleCreateAgentKey}>
+            <input type="text" value={agentName} onChange={(event) => setAgentName(event.target.value)} placeholder="Agent name" maxLength={80} aria-label="Agent key name" />
+            <select value={agentScope} onChange={(event) => setAgentScope(event.target.value as "metadata" | "usage")} aria-label="Agent key scope">
+              <option value="metadata">Metadata read</option>
+              <option value="usage">Usage and limits only</option>
+            </select>
+            <button className="btn" type="submit" disabled={creating || !projectId}>
+              <Icon name="plus" /> CREATE AGENT KEY
+            </button>
+          </form>
+          {createdAgentKey ? (
+            <div className="cloud-key-box">
+              <span>YOUR AGENT KEY. COPY IT NOW, IT IS NEVER SHOWN AGAIN</span>
+              <code>{createdAgentKey.apiKey}</code>
+              <button className="cloud-btn accent" type="button" onClick={() => void navigator.clipboard.writeText(createdAgentKey.apiKey)}>COPY KEY</button>
+            </div>
+          ) : null}
+          <div className="cloud-keys">
+            {agentKeys.length === 0 ? <p className="cloud-empty">No agent keys yet.</p> : agentKeys.map((key) => (
+              <article className="cloud-key-row" key={key.id}>
+                <div className="cloud-project-main">
+                  <b>{key.name}</b>
+                  <span>{key.prefix}… · {key.scopes.join(", ")}</span>
+                  <span>{key.projectIds.length ? `${key.projectIds.length} allowed project` : "All accessible projects"} · last used {formatApiDate(key.lastUsedAt)}</span>
+                </div>
+                <span className={`cloud-status${key.revokedAt ? " revoked" : ""}`}>{key.revokedAt ? "REVOKED" : "ACTIVE"}</span>
+                {!key.revokedAt ? <button className="cloud-btn danger" type="button" onClick={() => void revokeAgentKey(key.id).then(async () => setAgentKeys(await listAgentKeys()))}>REVOKE</button> : null}
+              </article>
+            ))}
+          </div>
+        </section>
+
+        <section className="cloud-panel">
+          <div className="card-title">
+            <span>WEBHOOKS</span>
+            <b>SIGNED METADATA ONLY</b>
+          </div>
+          <p className="cloud-empty">Receive signed notices when sealed records, sealed files or change packs move. Payloads carry labels, ids, versions, sizes and times. Record content never leaves sealed storage.</p>
+          <form className="cloud-create" onSubmit={handleCreateWebhook}>
+            <input type="text" value={webhookName} onChange={(event) => setWebhookName(event.target.value)} placeholder="Receiver name" maxLength={80} aria-label="Webhook name" />
+            <input type="url" value={webhookUrl} onChange={(event) => setWebhookUrl(event.target.value)} placeholder="https://hooks.example.com/rizzbase" aria-label="Webhook https URL" />
+            <button className="btn" type="submit" disabled={creating || !projectId || !webhookUrl.trim()}>
+              <Icon name="plus" /> CREATE WEBHOOK
+            </button>
+          </form>
+          {createdWebhook ? (
+            <div className="cloud-key-box">
+              <span>WEBHOOK SECRET. COPY IT NOW, IT IS NEVER SHOWN AGAIN</span>
+              <code>{createdWebhook.secret}</code>
+              <button className="cloud-btn accent" type="button" onClick={() => void navigator.clipboard.writeText(createdWebhook.secret)}>COPY SECRET</button>
+            </div>
+          ) : null}
+          <div className="cloud-keys">
+            {webhooks.length === 0 ? <p className="cloud-empty">No webhooks for this project yet.</p> : webhooks.map((hook) => (
+              <article className="cloud-key-row" key={hook.id}>
+                <div className="cloud-project-main">
+                  <b>{hook.name}</b>
+                  <span>{hook.url}</span>
+                  <span>{hook.events.join(", ")} · failures {hook.failureCount} · last status {hook.lastStatus ?? "none"}</span>
+                </div>
+                <span className={`cloud-status${hook.enabled ? "" : " revoked"}`}>{hook.enabled ? "ENABLED" : "DISABLED"}</span>
+                <div className="cloud-project-actions">
+                  <button className="cloud-btn" type="button" onClick={() => void testWebhook(projectId, hook.id).then((delivery) => setNotice(delivery.delivered ? "Webhook test delivered." : `Webhook test failed. ${delivery.error ?? ""}`))}>TEST</button>
+                  <button className="cloud-btn" type="button" onClick={() => void setWebhookEnabled(projectId, hook.id, !hook.enabled).then(loadDeveloperSurfaces)}>{hook.enabled ? "DISABLE" : "ENABLE"}</button>
+                  <button className="cloud-btn danger" type="button" onClick={() => void deleteWebhook(projectId, hook.id).then(loadDeveloperSurfaces)}>DELETE</button>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        <section className="cloud-panel">
+          <div className="card-title">
+            <span>SEALED CHANGE FEED</span>
+            <b>{changes.length}</b>
+          </div>
+          <div className="cloud-keys">
+            {changes.length === 0 ? <p className="cloud-empty">No sealed change events yet. New record, file and pack movement will appear here as metadata.</p> : changes.slice().reverse().map((event) => (
+              <article className="cloud-key-row" key={event.id}>
+                <div className="cloud-project-main">
+                  <b>{event.type}</b>
+                  <span>{event.collection ?? event.objectId ?? "project"} · {event.recordId ?? ""} · version {event.version ?? "none"} · {event.sizeBytes ?? 0} bytes</span>
+                  <span>{event.actorKind} · {formatApiDate(event.createdAt)} · sequence {event.seq}</span>
+                </div>
+              </article>
+            ))}
           </div>
         </section>
 

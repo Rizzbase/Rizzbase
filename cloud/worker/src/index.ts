@@ -60,6 +60,20 @@ import {
   type RulePreset,
 } from "./appAuth.ts";
 import {
+  changeEventPayload,
+  cleanAgentScopes,
+  cleanProjectAllowlist,
+  cleanWebhookEvents,
+  cleanWebhookUrl,
+  MCP_TOOL_SCOPES,
+  parseAgentScopes,
+  parseProjectAllowlist,
+  parseWebhookEvents,
+  type AgentScope,
+  type ChangeEventType,
+  type WebhookEvent,
+} from "./agentWebhooks.ts";
+import {
   cleanObjectId,
   decideObjectPut,
   objectR2Key,
@@ -116,6 +130,9 @@ interface AuthContext {
   allowedOrigins?: string[];
   appUserId?: string;
   appSessionId?: string;
+  agentKeyId?: string;
+  agentScopes?: AgentScope[];
+  agentProjectIds?: string[];
 }
 
 type Handler = (
@@ -167,9 +184,9 @@ const ALLOWED_ORIGINS = [
 ];
 const CORS_ALLOW_METHODS = "GET, POST, PUT, DELETE, OPTIONS";
 const CORS_ALLOW_HEADERS =
-  "Content-Type, X-Api-Key, X-App-Session, X-Expected-Version, X-Device-Id";
+  "Content-Type, X-Api-Key, X-App-Session, X-Expected-Version, X-Device-Id, If-Match, Range";
 const CORS_EXPOSE_HEADERS =
-  "X-Project-Version, X-Pack-Version, X-Base-Version, X-Object-Size";
+  "X-Project-Version, X-Pack-Version, X-Base-Version, X-Object-Size, X-Object-Version, X-Object-Sha256, Content-Range, Accept-Ranges";
 
 interface ProjectRow {
   role?: ProjectRole;
@@ -398,6 +415,27 @@ async function authenticate(
       projectKeyType: projectKey.key_type,
       projectKeyScopes: parseStoredScopes(projectKey.scopes),
       allowedOrigins,
+    };
+  }
+  if (rawKey.startsWith("rzb_agent_")) {
+    const agentKey = await env.DB.prepare(
+      "SELECT id, user_id, scopes, project_ids FROM agent_keys WHERE key_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > datetime('now'))"
+    )
+      .bind(keyHash)
+      .first<{ id: string; user_id: string; scopes: string; project_ids: string }>()
+      .catch(() => null);
+    if (!agentKey) {
+      return jsonError(401, "INVALID_API_KEY", "That agent key is not active.");
+    }
+    await env.DB.prepare(
+      "UPDATE agent_keys SET last_used_at = datetime('now') WHERE id = ?"
+    ).bind(agentKey.id).run().catch(() => {});
+    return {
+      userId: agentKey.user_id,
+      keyId: agentKey.id,
+      agentKeyId: agentKey.id,
+      agentScopes: parseAgentScopes(agentKey.scopes),
+      agentProjectIds: parseProjectAllowlist(agentKey.project_ids),
     };
   }
   const row = await env.DB.prepare(
@@ -737,7 +775,7 @@ function packJson(row: PackRow): Record<string, unknown> {
 
 async function notifyRoom(
   env: Env,
-  notice: ReturnType<typeof packNotice>
+  notice: object & { projectId: string }
 ): Promise<void> {
   if (!env.ROOMS) return;
   try {
@@ -837,6 +875,13 @@ async function uploadPack(
     )
     .run();
 
+  await emitChangeEvent(env, auth!, {
+    projectId: row.id,
+    type: "pack.created",
+    version: decision.version,
+    sizeBytes: bytes.byteLength,
+    notify: false,
+  });
   await notifyRoom(
     env,
     packNotice({
@@ -944,6 +989,8 @@ interface ObjectRow {
   user_id: string;
   r2_key: string;
   size_bytes: number;
+  version?: number;
+  sha256?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -953,6 +1000,8 @@ function objectJson(row: ObjectRow): Record<string, unknown> {
     id: row.object_id,
     projectId: row.project_id,
     sizeBytes: row.size_bytes,
+    version: row.version ?? 1,
+    sha256: row.sha256 ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -965,7 +1014,7 @@ async function loadObject(
   objectId: string
 ): Promise<ObjectRow | null> {
   const row = await env.DB.prepare(
-    "SELECT object_id, project_id, user_id, r2_key, size_bytes, created_at, updated_at FROM storage_objects WHERE project_id = ? AND object_id = ?"
+    "SELECT object_id, project_id, user_id, r2_key, size_bytes, version, sha256, created_at, updated_at FROM storage_objects WHERE project_id = ? AND object_id = ?"
   )
     .bind(projectId, objectId)
     .first<ObjectRow>();
@@ -1014,6 +1063,11 @@ async function putObject(
   }
   const bytes = await request.arrayBuffer();
   const existing = await loadObject(env, userId, project.id, objectId);
+  const ifMatch = request.headers.get("If-Match")?.replace(/^"|"$/g, "");
+  if (ifMatch !== null && ifMatch !== undefined && ifMatch !== "" && Number(ifMatch) !== (existing?.version ?? 0)) {
+    return json({ error: { code: "VERSION_CONFLICT", message: "The sealed file changed since you pulled it.", currentVersion: existing?.version ?? 0 } }, 409);
+  }
+  const sha256 = bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
   const used = await storageUsedBytes(env, project.user_id);
   const decision = decideObjectPut(
     bytes.byteLength,
@@ -1027,23 +1081,30 @@ async function putObject(
   const r2Key = objectR2Key(project.user_id, project.id, objectId);
   await env.PROJECTS.put(r2Key, bytes);
   await env.DB.prepare(
-    "INSERT INTO storage_objects (object_id, project_id, user_id, r2_key, size_bytes) VALUES (?, ?, ?, ?, ?) ON CONFLICT (project_id, object_id) DO UPDATE SET size_bytes = excluded.size_bytes, updated_at = datetime('now')"
+    "INSERT INTO storage_objects (object_id, project_id, user_id, r2_key, size_bytes, version, sha256) VALUES (?, ?, ?, ?, ?, 1, ?) ON CONFLICT (project_id, object_id) DO UPDATE SET size_bytes = excluded.size_bytes, version = storage_objects.version + 1, sha256 = excluded.sha256, updated_at = datetime('now')"
   )
-    .bind(objectId, project.id, project.user_id, r2Key, bytes.byteLength)
+    .bind(objectId, project.id, project.user_id, r2Key, bytes.byteLength, sha256)
     .run();
   const row = await loadObject(env, userId, project.id, objectId);
+  await emitChangeEvent(env, auth!, {
+    projectId: project.id,
+    type: existing ? "object.updated" : "object.created",
+    objectId,
+    version: row?.version ?? ((existing?.version ?? 0) + 1),
+    sizeBytes: bytes.byteLength,
+  });
   return json(
     {
       object: row
         ? objectJson(row)
-        : { id: objectId, projectId: project.id, sizeBytes: bytes.byteLength },
+        : { id: objectId, projectId: project.id, sizeBytes: bytes.byteLength, version: (existing?.version ?? 0) + 1, sha256 },
     },
     existing ? 200 : 201
   );
 }
 
 async function listObjects(
-  _request: Request,
+  request: Request,
   env: Env,
   params: Record<string, string>,
   auth: AuthContext | null
@@ -1053,19 +1114,30 @@ async function listObjects(
   if (!project) {
     return jsonError(404, "NOT_FOUND", "That project does not exist.");
   }
+  const url = new URL(request.url);
+  const limitRaw = url.searchParams.get("limit") ?? "100";
+  const cursor = url.searchParams.get("cursor") ?? "";
+  if (!/^\d+$/.test(limitRaw) || (cursor && !cleanObjectId(cursor))) {
+    return jsonError(400, "VALIDATION_FAILED", "Send limit from 1 to 500 and an opaque cursor when paging.");
+  }
+  const limit = Number(limitRaw);
+  if (limit < 1 || limit > 500) return jsonError(400, "VALIDATION_FAILED", "Send limit from 1 to 500.");
   const result = await env.DB.prepare(
-    "SELECT object_id, project_id, user_id, r2_key, size_bytes, created_at, updated_at FROM storage_objects WHERE project_id = ? ORDER BY object_id ASC LIMIT 500"
+    "SELECT object_id, project_id, user_id, r2_key, size_bytes, version, sha256, created_at, updated_at FROM storage_objects WHERE project_id = ? AND object_id > ? ORDER BY object_id ASC LIMIT ?"
   )
-    .bind(project.id)
+    .bind(project.id, cursor, limit + 1)
     .all<ObjectRow>();
+  const rows = result.results ?? [];
+  const page = rows.slice(0, limit);
   return json({
     projectId: project.id,
-    objects: (result.results ?? []).map(objectJson),
+    objects: page.map(objectJson),
+    nextCursor: rows.length > limit ? page[page.length - 1]?.object_id ?? null : null,
   });
 }
 
 async function getObject(
-  _request: Request,
+  request: Request,
   env: Env,
   params: Record<string, string>,
   auth: AuthContext | null
@@ -1082,7 +1154,17 @@ async function getObject(
   if (!row) {
     return jsonError(404, "NOT_FOUND", "That storage object does not exist.");
   }
-  const object = await env.PROJECTS.get(row.r2_key);
+  const rangeHeader = request.headers.get("Range");
+  let range: { offset: number; length: number } | undefined;
+  if (rangeHeader) {
+    const match = /^bytes=(\d+)-(\d*)$/.exec(rangeHeader.trim());
+    if (!match) return jsonError(416, "RANGE_NOT_SATISFIABLE", "Send one byte range like bytes=0-1023.");
+    const start = Number(match[1]);
+    const end = match[2] ? Number(match[2]) : row.size_bytes - 1;
+    if (start >= row.size_bytes || end < start) return jsonError(416, "RANGE_NOT_SATISFIABLE", "That byte range is outside the sealed file.");
+    range = { offset: start, length: Math.min(end, row.size_bytes - 1) - start + 1 };
+  }
+  const object = await env.PROJECTS.get(row.r2_key, range ? { range } : undefined);
   if (!object) {
     return jsonError(
       404,
@@ -1090,13 +1172,20 @@ async function getObject(
       "The storage object is missing from storage."
     );
   }
-  return new Response(object.body, {
-    status: 200,
-    headers: {
-      "content-type": "application/octet-stream",
-      "content-length": String(object.size),
-      "X-Object-Size": String(row.size_bytes),
-    },
+  const headers: Record<string, string> = {
+    "content-type": "application/octet-stream",
+    "content-length": String(range?.length ?? object.size),
+    "accept-ranges": "bytes",
+    "X-Object-Size": String(row.size_bytes),
+    "X-Object-Version": String(row.version ?? 1),
+    ...(row.sha256 ? { "X-Object-Sha256": row.sha256 } : {}),
+  };
+  if (range) {
+    headers["content-range"] = `bytes ${range.offset}-${range.offset + range.length - 1}/${row.size_bytes}`;
+  }
+  return new Response(request.method === "HEAD" ? null : object.body, {
+    status: range ? 206 : 200,
+    headers,
   });
 }
 
@@ -1125,6 +1214,13 @@ async function deleteObject(
     .bind(project.id, row.object_id)
     .run();
   await env.PROJECTS.delete(row.r2_key).catch(() => {});
+  await emitChangeEvent(env, auth!, {
+    projectId: project.id,
+    type: "object.deleted",
+    objectId: row.object_id,
+    version: row.version ?? 1,
+    sizeBytes: row.size_bytes,
+  });
   return json({ object: { id: row.object_id, deleted: true } });
 }
 
@@ -1894,6 +1990,14 @@ async function createRecord(
   )
     .bind(id)
     .first<ProjectRecordRow>();
+  await emitChangeEvent(env, auth!, {
+    projectId: project.id,
+    type: "record.created",
+    collection,
+    recordId,
+    version: row?.version ?? 1,
+    sizeBytes,
+  });
   return json({ record: recordJson(row!, false) }, 201);
 }
 
@@ -1962,6 +2066,14 @@ async function putRecord(
   )
     .bind(project.id, collection, recordId)
     .first<ProjectRecordRow>();
+  await emitChangeEvent(env, auth!, {
+    projectId: project.id,
+    type: existing ? "record.updated" : "record.created",
+    collection,
+    recordId,
+    version: row?.version ?? ((existing?.version ?? 0) + 1),
+    sizeBytes,
+  });
   return json({ record: recordJson(row!, false) }, existing ? 200 : 201);
 }
 
@@ -2055,6 +2167,14 @@ async function deleteRecord(
     .run();
   if ((result.meta.changes ?? 0) === 0) return jsonError(404, "NOT_FOUND", "That record does not exist.");
   await audit(env, project.id, auth!.userId, "record.delete", null, collection);
+  await emitChangeEvent(env, auth!, {
+    projectId: project.id,
+    type: "record.deleted",
+    collection,
+    recordId,
+    version: existing.version,
+    sizeBytes: existing.size_bytes,
+  });
   return json({ record: { id: recordId, collection, deleted: true } });
 }
 
@@ -4230,6 +4350,523 @@ async function bachsWebhook(request: Request, env: Env): Promise<Response> {
 }
 
 
+
+// --- Scoped agent keys, change feed and signed webhooks ------------------
+// Agent keys are read only MCP credentials. Change events and webhook
+// deliveries carry metadata only, so a receiver can react without the
+// server ever holding plain record content.
+
+interface AgentKeyRow {
+  id: string;
+  user_id: string;
+  name: string;
+  key_prefix: string;
+  scopes: string;
+  project_ids: string;
+  expires_at: string | null;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+function agentKeyJson(row: AgentKeyRow): Record<string, unknown> {
+  return {
+    id: row.id,
+    name: row.name,
+    prefix: row.key_prefix,
+    scopes: parseAgentScopes(row.scopes),
+    projectIds: parseProjectAllowlist(row.project_ids),
+    expiresAt: row.expires_at,
+    lastUsedAt: row.last_used_at,
+    revokedAt: row.revoked_at,
+    createdAt: row.created_at,
+    readOnly: true,
+    surface: "mcp",
+  };
+}
+
+function requireDashboardSession(auth: AuthContext): Response | null {
+  return auth.sessionId
+    ? null
+    : jsonError(403, "FORBIDDEN", "Sign in to the dashboard to manage agent keys and webhooks.");
+}
+
+async function createAgentKey(
+  request: Request,
+  env: Env,
+  _params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const body = await readJsonBody(request);
+  const name = body ? cleanName(body.name, 80) : null;
+  const scopes = body ? cleanAgentScopes(body.scopes) : null;
+  const projectIds = body ? cleanProjectAllowlist(body.projectIds) : null;
+  const expiresAt = body ? cleanKeyExpiry(body.expiresAt) : undefined;
+  if (!body || !name || !scopes || !projectIds || expiresAt === undefined) {
+    return jsonError(400, "VALIDATION_FAILED", "Send a name, read only scopes, optional project ids and optional expiry within one year.");
+  }
+  for (const projectId of projectIds) {
+    const project = await loadProject(env, auth!.userId, projectId);
+    if (!project) return jsonError(404, "NOT_FOUND", "One allowed project does not exist for this account.");
+  }
+  const rawBytes = new Uint8Array(32);
+  crypto.getRandomValues(rawBytes);
+  const plainKey = `rzb_agent_${bytesToHex(rawBytes)}`;
+  const id = crypto.randomUUID();
+  await env.DB.prepare(
+    "INSERT INTO agent_keys (id, user_id, name, key_hash, key_prefix, scopes, project_ids, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+  ).bind(
+    id,
+    auth!.userId,
+    name,
+    await hashApiKey(plainKey),
+    `rzb_agent_${plainKey.slice("rzb_agent_".length, "rzb_agent_".length + 8)}`,
+    JSON.stringify(scopes),
+    JSON.stringify(projectIds),
+    expiresAt
+  ).run();
+  const row = await env.DB.prepare(
+    "SELECT id, user_id, name, key_prefix, scopes, project_ids, expires_at, last_used_at, revoked_at, created_at FROM agent_keys WHERE id = ?"
+  ).bind(id).first<AgentKeyRow>();
+  await audit(env, null, auth!.userId, "agent_key.create", null, scopes.join(","));
+  return json({ key: { ...agentKeyJson(row!), apiKey: plainKey } }, 201);
+}
+
+async function listAgentKeys(
+  _request: Request,
+  env: Env,
+  _params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const result = await env.DB.prepare(
+    "SELECT id, user_id, name, key_prefix, scopes, project_ids, expires_at, last_used_at, revoked_at, created_at FROM agent_keys WHERE user_id = ? ORDER BY created_at DESC LIMIT 100"
+  ).bind(auth!.userId).all<AgentKeyRow>().catch(() => ({ results: [] as AgentKeyRow[] }));
+  return json({ keys: (result.results ?? []).map(agentKeyJson) });
+}
+
+async function revokeAgentKey(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const result = await env.DB.prepare(
+    "UPDATE agent_keys SET revoked_at = datetime('now') WHERE id = ? AND user_id = ? AND revoked_at IS NULL"
+  ).bind(params.id, auth!.userId).run().catch(() => ({ meta: { changes: 0 } }));
+  if ((result.meta.changes ?? 0) === 0) {
+    const existing = await env.DB.prepare(
+      "SELECT id FROM agent_keys WHERE id = ? AND user_id = ?"
+    ).bind(params.id, auth!.userId).first<{ id: string }>().catch(() => null);
+    if (!existing) return jsonError(404, "NOT_FOUND", "That agent key does not exist.");
+  }
+  await audit(env, null, auth!.userId, "agent_key.revoke", null, params.id);
+  return json({ key: { id: params.id, revoked: true } });
+}
+
+interface ChangeEventRow {
+  seq: number;
+  id: string;
+  project_id: string;
+  event_type: ChangeEventType;
+  collection: string | null;
+  record_id: string | null;
+  object_id: string | null;
+  version: number | null;
+  size_bytes: number | null;
+  actor_kind: string;
+  created_at: string;
+}
+
+function changeEventJson(row: ChangeEventRow): Record<string, unknown> {
+  return {
+    seq: row.seq,
+    ...changeEventPayload({
+      id: row.id,
+      type: row.event_type,
+      projectId: row.project_id,
+      collection: row.collection,
+      recordId: row.record_id,
+      objectId: row.object_id,
+      version: row.version,
+      sizeBytes: row.size_bytes,
+      actorKind: row.actor_kind,
+      createdAt: row.created_at,
+    }),
+  };
+}
+
+function actorKind(auth: AuthContext): string {
+  if (auth.appUserId) return "app_user";
+  if (auth.projectKeyType) return auth.projectKeyType;
+  if (auth.agentKeyId) return "agent";
+  if (auth.sessionId) return "dashboard";
+  return "account_key";
+}
+
+async function signWebhook(secretHash: string, timestamp: string, body: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secretHash),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const signature = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(`${timestamp}.${body}`)
+  );
+  return bytesToHex(new Uint8Array(signature));
+}
+
+interface WebhookRow {
+  id: string;
+  project_id: string;
+  user_id: string;
+  name: string;
+  url: string;
+  secret_hash: string;
+  secret_prefix: string;
+  events: string;
+  enabled: number;
+  failure_count: number;
+  last_status: number | null;
+  last_attempt_at: string | null;
+  last_success_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+function webhookJson(row: WebhookRow): Record<string, unknown> {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    name: row.name,
+    url: row.url,
+    secretPrefix: row.secret_prefix,
+    events: parseWebhookEvents(row.events),
+    enabled: row.enabled === 1,
+    failureCount: row.failure_count,
+    lastStatus: row.last_status,
+    lastAttemptAt: row.last_attempt_at,
+    lastSuccessAt: row.last_success_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+async function deliverWebhook(
+  env: Env,
+  webhook: WebhookRow,
+  payload: Record<string, unknown>
+): Promise<{ delivered: boolean; status: number | null; error: string | null }> {
+  const body = JSON.stringify(payload);
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  let status: number | null = null;
+  let error: string | null = null;
+  try {
+    const response = await fetch(webhook.url, {
+      method: "POST",
+      redirect: "manual",
+      signal: AbortSignal.timeout(5000),
+      headers: {
+        "content-type": "application/json",
+        "user-agent": "Rizzbase-Webhooks/1.0",
+        "x-rizzbase-event": String(payload.type),
+        "x-rizzbase-event-id": String(payload.id),
+        "x-rizzbase-timestamp": timestamp,
+        "x-rizzbase-signature": `sha256=${await signWebhook(webhook.secret_hash, timestamp, body)}`,
+      },
+      body,
+    });
+    status = response.status;
+    if (status < 200 || status >= 300) error = `Receiver answered ${status}.`;
+  } catch (caught) {
+    error = caught instanceof Error ? caught.message.slice(0, 240) : "Delivery failed.";
+  }
+  const delivered = status !== null && status >= 200 && status < 300;
+  await env.DB.prepare(
+    "INSERT INTO webhook_deliveries (id, webhook_id, project_id, event_id, event_type, status, response_status, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+  ).bind(
+    crypto.randomUUID(),
+    webhook.id,
+    webhook.project_id,
+    String(payload.id),
+    String(payload.type),
+    delivered ? "delivered" : "failed",
+    status,
+    error
+  ).run().catch(() => {});
+  await env.DB.prepare(
+    delivered
+      ? "UPDATE project_webhooks SET failure_count = 0, last_status = ?, last_attempt_at = datetime('now'), last_success_at = datetime('now'), updated_at = datetime('now') WHERE id = ?"
+      : "UPDATE project_webhooks SET failure_count = failure_count + 1, last_status = ?, last_attempt_at = datetime('now'), updated_at = datetime('now') WHERE id = ?"
+  ).bind(status, webhook.id).run().catch(() => {});
+  return { delivered, status, error };
+}
+
+async function emitChangeEvent(
+  env: Env,
+  auth: AuthContext,
+  input: {
+    projectId: string;
+    type: ChangeEventType;
+    collection?: string | null;
+    recordId?: string | null;
+    objectId?: string | null;
+    version?: number | null;
+    sizeBytes?: number | null;
+    notify?: boolean;
+  }
+): Promise<Record<string, unknown> | null> {
+  const id = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+  let row: ChangeEventRow | null = null;
+  try {
+    await env.DB.prepare(
+      "INSERT INTO project_change_events (id, project_id, event_type, collection, record_id, object_id, version, size_bytes, actor_kind, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).bind(
+      id,
+      input.projectId,
+      input.type,
+      input.collection ?? null,
+      input.recordId ?? null,
+      input.objectId ?? null,
+      input.version ?? null,
+      input.sizeBytes ?? null,
+      actorKind(auth),
+      createdAt
+    ).run();
+    row = await env.DB.prepare(
+      "SELECT seq, id, project_id, event_type, collection, record_id, object_id, version, size_bytes, actor_kind, created_at FROM project_change_events WHERE id = ?"
+    ).bind(id).first<ChangeEventRow>();
+  } catch {
+    return null;
+  }
+  const payload: Record<string, unknown> = row
+    ? changeEventJson(row)
+    : { ...changeEventPayload({
+        id,
+        type: input.type,
+        projectId: input.projectId,
+        collection: input.collection ?? null,
+        recordId: input.recordId ?? null,
+        objectId: input.objectId ?? null,
+        version: input.version ?? null,
+        sizeBytes: input.sizeBytes ?? null,
+        actorKind: actorKind(auth),
+        createdAt,
+      }) };
+  if (input.notify !== false) {
+    await notifyRoom(env, { ...payload, projectId: input.projectId }).catch(() => {});
+  }
+  if (input.type !== "webhook.test") {
+    const hooks = await env.DB.prepare(
+      "SELECT id, project_id, user_id, name, url, secret_hash, secret_prefix, events, enabled, failure_count, last_status, last_attempt_at, last_success_at, created_at, updated_at FROM project_webhooks WHERE project_id = ? AND enabled = 1 ORDER BY created_at LIMIT 20"
+    ).bind(input.projectId).all<WebhookRow>().catch(() => ({ results: [] as WebhookRow[] }));
+    const matching = (hooks.results ?? []).filter((hook) =>
+      parseWebhookEvents(hook.events).includes(input.type as WebhookEvent)
+    );
+    await Promise.allSettled(matching.map((hook) => deliverWebhook(env, hook, payload)));
+  }
+  return payload;
+}
+
+async function listChangeEvents(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  if (auth!.agentKeyId || auth!.appUserId || auth!.projectKeyType) return forbidden();
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  const url = new URL(request.url);
+  const sinceRaw = url.searchParams.get("since") ?? "0";
+  const limitRaw = url.searchParams.get("limit") ?? "100";
+  if (!/^\d+$/.test(sinceRaw) || !/^\d+$/.test(limitRaw)) {
+    return jsonError(400, "VALIDATION_FAILED", "Send since and limit as plain numbers.");
+  }
+  const since = Number(sinceRaw);
+  const limit = Number(limitRaw);
+  if (!Number.isSafeInteger(since) || limit < 1 || limit > 500) {
+    return jsonError(400, "VALIDATION_FAILED", "Send limit from 1 to 500.");
+  }
+  const result = await env.DB.prepare(
+    "SELECT seq, id, project_id, event_type, collection, record_id, object_id, version, size_bytes, actor_kind, created_at FROM project_change_events WHERE project_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?"
+  ).bind(project.id, since, limit).all<ChangeEventRow>().catch(() => ({ results: [] as ChangeEventRow[] }));
+  const events = (result.results ?? []).map(changeEventJson);
+  return json({
+    projectId: project.id,
+    events,
+    nextSince: events.length ? events[events.length - 1].seq : since,
+    sealedBoundary: "Metadata only. Record content stays sealed on user devices.",
+  });
+}
+
+async function requireWebhookManager(
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext
+): Promise<ProjectRow | Response> {
+  const denied = requireDashboardSession(auth);
+  if (denied) return denied;
+  const project = await loadProject(env, auth.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  if (!roleAllows(project.role ?? null, "manage")) return forbidden();
+  return project;
+}
+
+async function createWebhook(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const project = await requireWebhookManager(env, params, auth!);
+  if (project instanceof Response) return project;
+  const body = await readJsonBody(request);
+  const name = body ? cleanName(body.name, 80) : null;
+  const url = body ? cleanWebhookUrl(body.url) : null;
+  const events = body ? cleanWebhookEvents(body.events) : null;
+  if (!body || !name || !url || !events) {
+    return jsonError(400, "VALIDATION_FAILED", "Send a name, one public https URL and known sealed record events.");
+  }
+  const count = await scalarCount(env, "SELECT COUNT(*) AS n FROM project_webhooks WHERE project_id = ?", [project.id]);
+  if (count >= 20) return jsonError(409, "WEBHOOK_LIMIT_REACHED", "This project already has 20 webhooks. Delete one before adding another.");
+  const rawBytes = new Uint8Array(32);
+  crypto.getRandomValues(rawBytes);
+  const secret = `rzb_whsec_${bytesToHex(rawBytes)}`;
+  const id = crypto.randomUUID();
+  await env.DB.prepare(
+    "INSERT INTO project_webhooks (id, project_id, user_id, name, url, secret_hash, secret_prefix, events) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+  ).bind(
+    id,
+    project.id,
+    auth!.userId,
+    name,
+    url,
+    await hashApiKey(secret),
+    `rzb_whsec_${secret.slice("rzb_whsec_".length, "rzb_whsec_".length + 8)}`,
+    JSON.stringify(events)
+  ).run();
+  const row = await env.DB.prepare(
+    "SELECT id, project_id, user_id, name, url, secret_hash, secret_prefix, events, enabled, failure_count, last_status, last_attempt_at, last_success_at, created_at, updated_at FROM project_webhooks WHERE id = ?"
+  ).bind(id).first<WebhookRow>();
+  await audit(env, project.id, auth!.userId, "webhook.create", null, events.join(","));
+  return json({
+    webhook: { ...webhookJson(row!), secret },
+    signing: "Verify x-rizzbase-signature as HMAC SHA256 over timestamp dot body, keyed by the SHA256 hex of the secret shown once.",
+  }, 201);
+}
+
+async function listWebhooks(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const project = await requireWebhookManager(env, params, auth!);
+  if (project instanceof Response) return project;
+  const result = await env.DB.prepare(
+    "SELECT id, project_id, user_id, name, url, secret_hash, secret_prefix, events, enabled, failure_count, last_status, last_attempt_at, last_success_at, created_at, updated_at FROM project_webhooks WHERE project_id = ? ORDER BY created_at DESC LIMIT 20"
+  ).bind(project.id).all<WebhookRow>().catch(() => ({ results: [] as WebhookRow[] }));
+  return json({ webhooks: (result.results ?? []).map(webhookJson) });
+}
+
+async function updateWebhook(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const project = await requireWebhookManager(env, params, auth!);
+  if (project instanceof Response) return project;
+  const body = await readJsonBody(request);
+  if (!body || typeof body.enabled !== "boolean") {
+    return jsonError(400, "VALIDATION_FAILED", "Send enabled as true or false.");
+  }
+  const result = await env.DB.prepare(
+    "UPDATE project_webhooks SET enabled = ?, updated_at = datetime('now') WHERE id = ? AND project_id = ?"
+  ).bind(body.enabled ? 1 : 0, params.webhookId, project.id).run().catch(() => ({ meta: { changes: 0 } }));
+  if ((result.meta.changes ?? 0) === 0) return jsonError(404, "NOT_FOUND", "That webhook does not exist.");
+  const row = await env.DB.prepare(
+    "SELECT id, project_id, user_id, name, url, secret_hash, secret_prefix, events, enabled, failure_count, last_status, last_attempt_at, last_success_at, created_at, updated_at FROM project_webhooks WHERE id = ? AND project_id = ?"
+  ).bind(params.webhookId, project.id).first<WebhookRow>();
+  return json({ webhook: webhookJson(row!) });
+}
+
+async function deleteWebhook(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const project = await requireWebhookManager(env, params, auth!);
+  if (project instanceof Response) return project;
+  await env.DB.prepare(
+    "DELETE FROM webhook_deliveries WHERE webhook_id = ? AND project_id = ?"
+  ).bind(params.webhookId, project.id).run().catch(() => {});
+  const result = await env.DB.prepare(
+    "DELETE FROM project_webhooks WHERE id = ? AND project_id = ?"
+  ).bind(params.webhookId, project.id).run().catch(() => ({ meta: { changes: 0 } }));
+  if ((result.meta.changes ?? 0) === 0) return jsonError(404, "NOT_FOUND", "That webhook does not exist.");
+  await audit(env, project.id, auth!.userId, "webhook.delete", null, params.webhookId);
+  return json({ webhook: { id: params.webhookId, deleted: true } });
+}
+
+async function testWebhook(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const project = await requireWebhookManager(env, params, auth!);
+  if (project instanceof Response) return project;
+  const row = await env.DB.prepare(
+    "SELECT id, project_id, user_id, name, url, secret_hash, secret_prefix, events, enabled, failure_count, last_status, last_attempt_at, last_success_at, created_at, updated_at FROM project_webhooks WHERE id = ? AND project_id = ?"
+  ).bind(params.webhookId, project.id).first<WebhookRow>().catch(() => null);
+  if (!row) return jsonError(404, "NOT_FOUND", "That webhook does not exist.");
+  const payload = await emitChangeEvent(env, auth!, {
+    projectId: project.id,
+    type: "webhook.test",
+  });
+  const delivery = await deliverWebhook(env, row, payload ?? {});
+  return json({ delivery, event: payload });
+}
+
+async function listWebhookDeliveries(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const project = await requireWebhookManager(env, params, auth!);
+  if (project instanceof Response) return project;
+  const result = await env.DB.prepare(
+    "SELECT id, webhook_id, project_id, event_id, event_type, status, response_status, error, created_at FROM webhook_deliveries WHERE webhook_id = ? AND project_id = ? ORDER BY created_at DESC LIMIT 100"
+  ).bind(params.webhookId, project.id).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+  return json({
+    deliveries: (result.results ?? []).map((row) => ({
+      id: row.id,
+      webhookId: row.webhook_id,
+      projectId: row.project_id,
+      eventId: row.event_id,
+      eventType: row.event_type,
+      status: row.status,
+      responseStatus: row.response_status,
+      error: row.error,
+      createdAt: row.created_at,
+    })),
+  });
+}
+
 // --- Five point proof surfaces -------------------------------------------
 // Usage, sealed export, delete proof and read only agent access. These
 // routes return metadata and ciphertext only. Plain record content, plain
@@ -4277,6 +4914,7 @@ async function usagePayload(env: Env, userId: string) {
     collectionCount,
     activeAccountKeys,
     activeProjectKeys,
+    activeAgentKeys,
     teamMemberCount,
     appUserCount,
     lastWriteAt,
@@ -4290,6 +4928,7 @@ async function usagePayload(env: Env, userId: string) {
     scalarCount(env, "SELECT COUNT(DISTINCT r.project_id || ':' || r.collection) AS n FROM project_records r JOIN projects p ON p.id = r.project_id WHERE p.user_id = ?", [userId]),
     scalarCount(env, "SELECT COUNT(*) AS n FROM api_keys WHERE user_id = ? AND revoked_at IS NULL", [userId]),
     scalarCount(env, "SELECT COUNT(*) AS n FROM project_keys WHERE user_id = ? AND revoked_at IS NULL", [userId]),
+    scalarCount(env, "SELECT COUNT(*) AS n FROM agent_keys WHERE user_id = ? AND revoked_at IS NULL", [userId]),
     scalarCount(env, "SELECT COUNT(DISTINCT m.user_id) AS n FROM project_members m JOIN projects p ON p.id = m.project_id WHERE p.user_id = ? AND m.user_id <> ?", [userId, userId]),
     scalarCount(env, "SELECT COUNT(*) AS n FROM app_users a JOIN projects p ON p.id = a.project_id WHERE p.user_id = ?", [userId]),
     scalarText(env, "SELECT MAX(updated_at) AS value FROM projects WHERE user_id = ?", [userId]),
@@ -4311,6 +4950,7 @@ async function usagePayload(env: Env, userId: string) {
     collectionCount,
     activeAccountKeys,
     activeProjectKeys,
+    activeAgentKeys,
     teamMemberCount,
     appUserCount,
     lastWriteAt,
@@ -4459,6 +5099,198 @@ async function exportProject(
   });
 }
 
+
+async function exportProjectStream(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  if (project.role !== "owner") {
+    return jsonError(403, "FORBIDDEN", "Only the project owner can export the sealed project bundle.");
+  }
+  const ownerProject = project;
+  const encoder = new TextEncoder();
+  const counts = { records: 0, objects: 0, packs: 0, bytes: 0 };
+  async function* lines(): AsyncGenerator<string> {
+    yield JSON.stringify({
+      type: "manifest",
+      format: "rizzbase.sealed-export-stream.v1",
+      exportedAt: new Date().toISOString(),
+      project: projectJson(ownerProject),
+      sealedBoundary: "Ciphertext and metadata only. Open sealed data locally with your passphrase.",
+    }) + "\n";
+    async function* r2Chunks(kind: string, id: string, key: string): AsyncGenerator<string> {
+      const object = await env.PROJECTS.get(key);
+      if (!object) {
+        yield JSON.stringify({ type: "missing", kind, id }) + "\n";
+        return;
+      }
+      const bytes = new Uint8Array(await object.arrayBuffer());
+      counts.bytes += bytes.byteLength;
+      const chunkSize = 256 * 1024;
+      if (bytes.byteLength === 0) {
+        yield JSON.stringify({ type: "chunk", kind, id, offset: 0, encoding: "base64", data: "" }) + "\n";
+      }
+      for (let offset = 0; offset < bytes.byteLength; offset += chunkSize) {
+        yield JSON.stringify({
+          type: "chunk",
+          kind,
+          id,
+          offset,
+          encoding: "base64",
+          data: bytesToBase64(bytes.subarray(offset, offset + chunkSize)),
+        }) + "\n";
+      }
+    }
+    if (ownerProject.size_bytes > 0) {
+      yield JSON.stringify({ type: "projectFile", id: ownerProject.id, sizeBytes: ownerProject.size_bytes }) + "\n";
+      yield* r2Chunks("projectFile", ownerProject.id, ownerProject.r2_key);
+    }
+    let recordCursor = "";
+    while (true) {
+      const result = await env.DB.prepare(
+        "SELECT id, collection, record_id, sealed, size_bytes, version, owner_app_user_id, created_at, updated_at FROM project_records WHERE project_id = ? AND id > ? ORDER BY id LIMIT 500"
+      ).bind(ownerProject.id, recordCursor).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+      if (!result.results.length) break;
+      for (const row of result.results) {
+        counts.records += 1;
+        counts.bytes += Number(row.size_bytes ?? 0);
+        yield JSON.stringify({
+          type: "record",
+          collection: row.collection,
+          id: row.record_id,
+          sealed: row.sealed,
+          sizeBytes: row.size_bytes,
+          version: row.version,
+          ownerAppUserId: row.owner_app_user_id,
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+        }) + "\n";
+        recordCursor = String(row.id);
+      }
+      if (result.results.length < 500) break;
+    }
+    let objectCursor = "";
+    while (true) {
+      const result = await env.DB.prepare(
+        "SELECT object_id, r2_key, size_bytes, version, sha256, created_at, updated_at FROM storage_objects WHERE project_id = ? AND object_id > ? ORDER BY object_id LIMIT 100"
+      ).bind(ownerProject.id, objectCursor).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+      if (!result.results.length) break;
+      for (const row of result.results) {
+        counts.objects += 1;
+        yield JSON.stringify({
+          type: "object",
+          id: row.object_id,
+          sizeBytes: row.size_bytes,
+          version: row.version ?? 1,
+          sha256: row.sha256 ?? null,
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+        }) + "\n";
+        yield* r2Chunks("object", String(row.object_id), String(row.r2_key));
+        objectCursor = String(row.object_id);
+      }
+      if (result.results.length < 100) break;
+    }
+    let packVersion = 0;
+    while (true) {
+      const result = await env.DB.prepare(
+        "SELECT id, base_version, version, device_id, r2_key, size_bytes, created_at FROM change_packs WHERE project_id = ? AND version > ? ORDER BY version LIMIT 100"
+      ).bind(ownerProject.id, packVersion).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+      if (!result.results.length) break;
+      for (const row of result.results) {
+        counts.packs += 1;
+        yield JSON.stringify({
+          type: "changePack",
+          id: row.id,
+          baseVersion: row.base_version,
+          version: row.version,
+          deviceId: row.device_id,
+          sizeBytes: row.size_bytes,
+          createdAt: row.created_at,
+        }) + "\n";
+        yield* r2Chunks("changePack", String(row.id), String(row.r2_key));
+        packVersion = Number(row.version);
+      }
+      if (result.results.length < 100) break;
+    }
+    const members = await env.DB.prepare(
+      "SELECT u.email, m.role, m.created_at FROM project_members m JOIN users u ON u.id = m.user_id WHERE m.project_id = ? ORDER BY m.created_at"
+    ).bind(ownerProject.id).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+    yield JSON.stringify({ type: "members", members: members.results }) + "\n";
+    const keys = await env.DB.prepare(
+      "SELECT id, name, key_type, key_prefix, scopes, allowed_origins, expires_at, last_used_at, revoked_at, created_at FROM project_keys WHERE project_id = ? ORDER BY created_at"
+    ).bind(ownerProject.id).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+    yield JSON.stringify({
+      type: "projectKeys",
+      projectKeys: keys.results.map((row) => ({
+        id: row.id,
+        name: row.name,
+        type: row.key_type,
+        prefix: row.key_prefix,
+        scopes: parseStoredScopes(String(row.scopes ?? "[]")),
+        allowedOrigins: parseStoredOrigins(String(row.allowed_origins ?? "[]")),
+        expiresAt: row.expires_at,
+        lastUsedAt: row.last_used_at,
+        revokedAt: row.revoked_at,
+        createdAt: row.created_at,
+      })),
+    }) + "\n";
+    let appCursor = "";
+    while (true) {
+      const result = await env.DB.prepare(
+        "SELECT id, email, status, is_anonymous, external_id, source, created_at, updated_at, last_login_at FROM app_users WHERE project_id = ? AND id > ? ORDER BY id LIMIT 500"
+      ).bind(ownerProject.id, appCursor).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+      if (!result.results.length) break;
+      for (const row of result.results) {
+        yield JSON.stringify({
+          type: "appUser",
+          id: row.id,
+          email: row.email,
+          status: row.status,
+          isAnonymous: row.is_anonymous,
+          externalId: row.external_id,
+          source: row.source,
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+          lastLoginAt: row.last_login_at,
+        }) + "\n";
+        appCursor = String(row.id);
+      }
+      if (result.results.length < 500) break;
+    }
+    const rules = await env.DB.prepare(
+      "SELECT preset, updated_at FROM project_rule_presets WHERE project_id = ?"
+    ).bind(ownerProject.id).first<Record<string, unknown>>().catch(() => null);
+    yield JSON.stringify({ type: "rules", rules: rules ?? { preset: DEFAULT_RULE_PRESET } }) + "\n";
+    yield JSON.stringify({ type: "end", counts }) + "\n";
+  }
+  const iterator = lines();
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const next = await iterator.next();
+      if (next.done) controller.close();
+      else controller.enqueue(encoder.encode(next.value));
+    },
+    async cancel() {
+      await iterator.return(undefined);
+    },
+  });
+  await audit(env, ownerProject.id, auth!.userId, "ownerProject.export.stream", null, "ndjson");
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      "content-type": "application/x-ndjson",
+      "cache-control": "no-store",
+      "content-disposition": `attachment; filename="${ownerProject.name.replace(/[^A-Za-z0-9._-]+/g, "_")}.sealed-export.ndjson"`,
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
 async function deleteProjectData(env: Env, project: ProjectRow) {
   const objectRows = await env.DB.prepare(
     "SELECT r2_key FROM storage_objects WHERE project_id = ?"
@@ -4479,6 +5311,9 @@ async function deleteProjectData(env: Env, project: ProjectRow) {
     "DELETE FROM app_auth_tokens WHERE project_id = ?",
     "DELETE FROM project_records WHERE project_id = ?",
     "DELETE FROM editor_saved_queries WHERE project_id = ?",
+    "DELETE FROM webhook_deliveries WHERE project_id = ?",
+    "DELETE FROM project_webhooks WHERE project_id = ?",
+    "DELETE FROM project_change_events WHERE project_id = ?",
     "DELETE FROM project_rule_presets WHERE project_id = ?",
     "DELETE FROM project_keys WHERE project_id = ?",
     "DELETE FROM storage_objects WHERE project_id = ?",
@@ -4566,6 +5401,7 @@ async function deleteAccount(
     ["DELETE FROM project_members WHERE user_id = ?", [user.id]],
     ["DELETE FROM editor_saved_queries WHERE user_id = ?", [user.id]],
     ["DELETE FROM project_keys WHERE user_id = ?", [user.id]],
+    ["DELETE FROM agent_keys WHERE user_id = ?", [user.id]],
     ["DELETE FROM api_keys WHERE user_id = ?", [user.id]],
     ["DELETE FROM sessions WHERE user_id = ?", [user.id]],
     ["DELETE FROM auth_tokens WHERE user_id = ?", [user.id]],
@@ -4613,17 +5449,25 @@ function mcpToolText(value: unknown): Record<string, unknown> {
   return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }], structuredContent: value };
 }
 
-async function mcpToolCall(env: Env, userId: string, name: string, args: Record<string, unknown>) {
+async function mcpToolCall(env: Env, auth: AuthContext, name: string, args: Record<string, unknown>) {
+  const userId = auth.userId;
+  const requiredScope = MCP_TOOL_SCOPES[name];
+  if (auth.agentKeyId && requiredScope && !(auth.agentScopes ?? []).includes(requiredScope)) {
+    throw new Error(`FORBIDDEN: this agent key lacks ${requiredScope}.`);
+  }
+  const allowedProjects = auth.agentProjectIds ?? [];
+  const projectAllowed = (projectId: string) =>
+    !auth.agentKeyId || allowedProjects.length === 0 || allowedProjects.includes(projectId);
   if (name === "rizzbase_usage") return usagePayload(env, userId);
   if (name === "rizzbase_projects") {
     const result = await env.DB.prepare(
       "SELECT p.id, p.user_id, p.name, p.r2_key, p.size_bytes, p.version, p.created_at, p.updated_at, m.role AS role FROM projects p JOIN project_members m ON m.project_id = p.id AND m.user_id = ? ORDER BY p.updated_at DESC LIMIT 100"
     ).bind(userId).all<ProjectRow>();
-    return { projects: result.results.map(projectJson) };
+    return { projects: result.results.filter((row) => projectAllowed(row.id)).map(projectJson) };
   }
   if (name === "rizzbase_project_metadata" || name === "rizzbase_collections_metadata") {
     const projectId = typeof args.projectId === "string" ? args.projectId : "";
-    const project = projectId ? await loadProject(env, userId, projectId) : null;
+    const project = projectId && projectAllowed(projectId) ? await loadProject(env, userId, projectId) : null;
     if (!project) throw new Error("That project does not exist.");
     if (name === "rizzbase_project_metadata") return { project: projectJson(project) };
     const collections = await env.DB.prepare(
@@ -4646,12 +5490,22 @@ async function mcpToolCall(env: Env, userId: string, name: string, args: Record<
     const projectKeys = await env.DB.prepare(
       "SELECT id, project_id, name, key_type, key_prefix, scopes, allowed_origins, expires_at, last_used_at, revoked_at, created_at FROM project_keys WHERE user_id = ? ORDER BY created_at DESC LIMIT 200"
     ).bind(userId).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+    const agentKeys = await env.DB.prepare(
+      "SELECT id, name, key_prefix, scopes, project_ids, expires_at, last_used_at, revoked_at, created_at FROM agent_keys WHERE user_id = ? ORDER BY created_at DESC LIMIT 100"
+    ).bind(userId).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
     return {
       accountKeys: accountKeys.results.map((row) => ({
         id: row.id, name: row.name, createdAt: row.created_at,
         lastUsedAt: row.last_used_at, revokedAt: row.revoked_at,
       })),
-      projectKeys: projectKeys.results.map((row) => ({
+      agentKeys: agentKeys.results.map((row) => ({
+        id: row.id, name: row.name, prefix: row.key_prefix,
+        scopes: parseAgentScopes(String(row.scopes ?? "[]")),
+        projectIds: parseProjectAllowlist(String(row.project_ids ?? "[]")),
+        expiresAt: row.expires_at, lastUsedAt: row.last_used_at,
+        revokedAt: row.revoked_at, createdAt: row.created_at, readOnly: true,
+      })),
+      projectKeys: projectKeys.results.filter((row) => projectAllowed(String(row.project_id))).map((row) => ({
         id: row.id, projectId: row.project_id, name: row.name, type: row.key_type,
         prefix: row.key_prefix, scopes: parseStoredScopes(String(row.scopes ?? "[]")),
         allowedOrigins: parseStoredOrigins(String(row.allowed_origins ?? "[]")),
@@ -4682,7 +5536,7 @@ async function mcpToolCall(env: Env, userId: string, name: string, args: Record<
       setup: "Create a project, create a publishable key for browser writes or a secret key for your server, install the browser SDK, seal records locally, and keep the record passphrase with your users. Agent access here is read only and metadata only.",
       sealed: "The server stores encrypted project files, sealed records, sealed objects and sealed change packs. It can see labels, ids, sizes, versions, roles and times. It cannot read record content.",
       offline: "Local .rizz files work with no network. Browser SDK queueWhenOffline seals a record before storage, keeps queue order, and flushQueue sends sealed records when network returns.",
-      export: "The owner can download one sealed export bundle from the Usage page or GET /projects/{id}/export. Open the .rizz file locally with the project passphrase. Delete needs the exact project name in the dashboard.",
+      export: "The owner can download one sealed export bundle from the Usage page or GET /projects/{id}/export. Large projects can stream NDJSON from GET /projects/{id}/export/stream. Open sealed data locally with the passphrase. Delete needs the exact project name in the dashboard.",
       errors: "MISSING_API_KEY and INVALID_API_KEY mean the key is absent or revoked. FORBIDDEN means role or route access failed. PROJECT_LIMIT_REACHED and STORAGE_LIMIT_REACHED mean plan allowance is full. EXPORT_TOO_LARGE means export in parts. READ_ONLY means this agent surface refused a write.",
     };
     return { topic, text: docs[topic] ?? docs.setup };
@@ -4741,7 +5595,7 @@ async function mcpCall(
     });
   }
   try {
-    const value = await mcpToolCall(env, auth!.userId, name, args);
+    const value = await mcpToolCall(env, auth!, name, args);
     return mcpResult(id, mcpToolText(value));
   } catch (error) {
     return mcpResult(id, {
@@ -4757,6 +5611,14 @@ const routes: Route[] = [
   { method: "GET", segments: ["projects"], requiresAuth: true, handler: listProjects },
   { method: "GET", segments: ["projects", ":id", "file"], requiresAuth: true, handler: downloadProjectFile },
   { method: "GET", segments: ["projects", ":id", "export"], requiresAuth: true, handler: exportProject },
+  { method: "GET", segments: ["projects", ":id", "export", "stream"], requiresAuth: true, handler: exportProjectStream },
+  { method: "GET", segments: ["projects", ":id", "changes"], requiresAuth: true, handler: listChangeEvents },
+  { method: "POST", segments: ["projects", ":id", "webhooks"], requiresAuth: true, handler: createWebhook },
+  { method: "GET", segments: ["projects", ":id", "webhooks"], requiresAuth: true, handler: listWebhooks },
+  { method: "PUT", segments: ["projects", ":id", "webhooks", ":webhookId"], requiresAuth: true, handler: updateWebhook },
+  { method: "DELETE", segments: ["projects", ":id", "webhooks", ":webhookId"], requiresAuth: true, handler: deleteWebhook },
+  { method: "POST", segments: ["projects", ":id", "webhooks", ":webhookId", "test"], requiresAuth: true, handler: testWebhook },
+  { method: "GET", segments: ["projects", ":id", "webhooks", ":webhookId", "deliveries"], requiresAuth: true, handler: listWebhookDeliveries },
   { method: "DELETE", segments: ["projects", ":id"], requiresAuth: true, handler: deleteProject },
   { method: "PUT", segments: ["projects", ":id", "file"], requiresAuth: true, handler: uploadProjectFile },
   { method: "POST", segments: ["projects", ":id", "packs"], requiresAuth: true, handler: uploadPack },
@@ -4770,6 +5632,7 @@ const routes: Route[] = [
   { method: "PUT", segments: ["projects", ":id", "objects", ":objectId"], requiresAuth: true, handler: putObject },
   { method: "GET", segments: ["projects", ":id", "objects"], requiresAuth: true, handler: listObjects },
   { method: "GET", segments: ["projects", ":id", "objects", ":objectId"], requiresAuth: true, handler: getObject },
+  { method: "HEAD", segments: ["projects", ":id", "objects", ":objectId"], requiresAuth: true, handler: getObject },
   { method: "DELETE", segments: ["projects", ":id", "objects", ":objectId"], requiresAuth: true, handler: deleteObject },
   { method: "POST", segments: ["projects", ":id", "keys"], requiresAuth: true, handler: createProjectKey },
   { method: "GET", segments: ["projects", ":id", "keys"], requiresAuth: true, handler: listProjectKeys },
@@ -4805,6 +5668,9 @@ const routes: Route[] = [
   { method: "POST", segments: ["keys"], requiresAuth: true, handler: createApiKey },
   { method: "GET", segments: ["keys"], requiresAuth: true, handler: listApiKeys },
   { method: "DELETE", segments: ["keys", ":id"], requiresAuth: true, handler: revokeApiKey },
+  { method: "POST", segments: ["agent-keys"], requiresAuth: true, handler: createAgentKey },
+  { method: "GET", segments: ["agent-keys"], requiresAuth: true, handler: listAgentKeys },
+  { method: "DELETE", segments: ["agent-keys", ":id"], requiresAuth: true, handler: revokeAgentKey },
   { method: "POST", segments: ["auth", "signup"], requiresAuth: false, handler: signup },
   { method: "POST", segments: ["auth", "login"], requiresAuth: false, handler: login },
   { method: "POST", segments: ["auth", "logout"], requiresAuth: true, handler: logout },
@@ -4949,6 +5815,15 @@ async function handleFetch(
               "Change your temporary password before using Rizzbase Cloud."
             ), cors);
           }
+        }
+      }
+      if (auth?.agentKeyId) {
+        const key = route.segments.join("/");
+        if (key !== "mcp") {
+          return withCors(
+            jsonError(403, "READ_ONLY", "Agent keys can use read only MCP metadata tools only."),
+            cors
+          );
         }
       }
       if (auth?.projectKeyType) {

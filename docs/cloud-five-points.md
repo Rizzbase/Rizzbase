@@ -96,7 +96,7 @@ Error codes agents should handle:
 1. `MISSING_API_KEY` or `INVALID_API_KEY`: key absent, wrong or revoked.
 2. `FORBIDDEN`: role or route access failed.
 3. `PROJECT_LIMIT_REACHED` or `STORAGE_LIMIT_REACHED`: plan allowance is full.
-4. `EXPORT_TOO_LARGE`: export the `.rizz` file and sealed objects in parts.
+4. `EXPORT_TOO_LARGE`: use the streamed NDJSON export.
 5. `READ_ONLY`: agent surface refused a write.
 6. `CLOUD_NOT_AVAILABLE`: early access gate is still holding the account.
 
@@ -111,7 +111,7 @@ The sealed bundle holds:
 3. Sealed objects and sealed change packs as base64.
 4. Members, project key metadata, app user metadata and rule preset.
 
-It never holds plain keys, password hashes, session tokens or record content. Bundles over 25 MB, over 10,000 records, over 500 objects or over 1,000 packs must export in parts through Data and Storage.
+It never holds plain keys, password hashes, session tokens or record content. Bundles over 25 MB, over 10,000 records, over 500 objects or over 1,000 packs can use the streamed NDJSON export.
 
 Local file guidance:
 

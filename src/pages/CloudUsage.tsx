@@ -3,7 +3,7 @@ import type { PageProps } from "../types"
 import { CloudTopbar, cloudNavItems } from "../components/CloudTopbar"
 import {
   clearCloudSession, CloudApiError, deleteAccount, deleteProject,
-  exportProject, getStoredCloudEmail, getStoredCloudKey, getUsage,
+  exportProject, exportProjectStream, getStoredCloudEmail, getStoredCloudKey, getUsage,
   listProjects,
 } from "../cloud-api"
 import type { CloudProject, CloudUsage } from "../cloud-api"
@@ -13,7 +13,7 @@ function errorText(err: unknown, fallback: string): string {
   return err instanceof CloudApiError ? err.message : fallback
 }
 
-const MCP_PROMPT = `Connect to Rizzbase Cloud MCP at https://api.rizzbase.tech/mcp with my account API key in the X-Api-Key header. Use read only tools only. Show usage, projects, collections, keys metadata, billing status and plan limits. Never ask for a passphrase, a plain key, or record content.`
+const MCP_PROMPT = `Connect to Rizzbase Cloud MCP at https://api.rizzbase.tech/mcp with my scoped agent key in the X-Api-Key header. Use read only tools only. Show usage, projects, collections, keys metadata, billing status and plan limits. Never ask for a passphrase, a plain key, or record content.`
 
 function storageLabel(bytes: number) { return bytes >= 1024 * 1024 * 1024 ? `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB` : formatBytes(bytes); }
 
@@ -81,6 +81,21 @@ export default function CloudUsage({ theme, toggle, go }: PageProps) {
     }
   }
 
+  const runStreamExport = async () => {
+    if (!project) return
+    setBusy("streamExport")
+    setError("")
+    try {
+      const blob = await exportProjectStream(project.id)
+      saveBlob(blob, `${project.name.replace(/[^A-Za-z0-9._-]+/g, "_")}.sealed-export.ndjson`)
+      setNotice("Streamed sealed export downloaded. Large projects move in NDJSON lines with ciphertext and metadata only.")
+    } catch (err) {
+      setError(errorText(err, "Streamed export failed. Try again."))
+    } finally {
+      setBusy("")
+    }
+  }
+
   const runDeleteProject = async () => {
     if (!project || confirmName !== project.name) return
     if (!window.confirm(`Delete ${project.name} from Rizzbase Cloud for good? Local files on your devices stay yours.`)) return
@@ -118,7 +133,7 @@ export default function CloudUsage({ theme, toggle, go }: PageProps) {
   const copyPrompt = async () => {
     try {
       await navigator.clipboard.writeText(MCP_PROMPT)
-      setNotice("Agent setup prompt copied. Paste it into your coding agent and add your account key through its secret setting.")
+      setNotice("Agent setup prompt copied. Paste it into your coding agent and add your scoped agent key through its secret setting.")
     } catch {
       setError("Copy failed. Select the prompt text and copy it by hand.")
     }
@@ -146,7 +161,7 @@ export default function CloudUsage({ theme, toggle, go }: PageProps) {
                 <div className="cloud-usage-stat"><span>Projects</span><b>{usage.projectCount} of {usage.projectLimit}</b><small>{usage.memberProjectCount ?? usage.projectCount} projects you can access</small></div>
                 <div className="cloud-usage-stat"><span>Sealed storage</span><b>{formatBytes(usage.storageBytes)} of {storageLabel(usage.storageLimitBytes)}</b><small>{percent} percent used</small></div>
                 <div className="cloud-usage-stat"><span>Sealed records</span><b>{usage.sealedRecordCount ?? 0}</b><small>{usage.collectionCount ?? 0} collections</small></div>
-                <div className="cloud-usage-stat"><span>Active keys</span><b>{(usage.activeAccountKeys ?? 0) + (usage.activeProjectKeys ?? 0)}</b><small>{usage.activeProjectKeys ?? 0} project keys</small></div>
+                <div className="cloud-usage-stat"><span>Active keys</span><b>{(usage.activeAccountKeys ?? 0) + (usage.activeProjectKeys ?? 0) + (usage.activeAgentKeys ?? 0)}</b><small>{usage.activeProjectKeys ?? 0} project keys · {usage.activeAgentKeys ?? 0} agent keys</small></div>
                 <div className="cloud-usage-stat"><span>Team members</span><b>{usage.teamMemberCount ?? 0}</b><small>Across projects you own</small></div>
                 <div className="cloud-usage-stat"><span>Last project write</span><b>{usage.lastWriteAt ? formatApiDate(usage.lastWriteAt) : "None yet"}</b><small>{usage.appUserCount ?? 0} app users</small></div>
               </div>
@@ -214,9 +229,10 @@ export default function CloudUsage({ theme, toggle, go }: PageProps) {
                     {projects.map((item) => <option key={item.id} value={item.id}>{item.name} ({item.role ?? "member"})</option>)}
                   </select>
                 </label>
-                <p className="cloud-empty">Export gives one sealed bundle with the encrypted project file, sealed records, sealed objects, sealed change packs, members, key metadata, app user metadata and rules. Bundles over 25 MB export in parts through the Data and Storage pages.</p>
+                <p className="cloud-empty">Export gives one sealed bundle with the encrypted project file, sealed records, sealed objects, sealed change packs, members, key metadata, app user metadata and rules. Large projects can stream the full sealed export as NDJSON without the one bundle cap.</p>
                 <div className="cloud-actions">
                   <button className="cloud-btn accent" type="button" disabled={!project || project.role !== "owner" || busy === "export"} onClick={() => void runExport()}>DOWNLOAD SEALED EXPORT</button>
+                  <button className="cloud-btn" type="button" disabled={!project || project.role !== "owner" || busy === "streamExport"} onClick={() => void runStreamExport()}>STREAM LARGE EXPORT</button>
                   <button className="cloud-btn" type="button" onClick={() => window.location.assign("/cloud/data")}>DOWNLOAD .RIZZ FILE</button>
                 </div>
                 <label className="cloud-field"><span>TYPE PROJECT NAME TO DELETE</span>

@@ -84,6 +84,7 @@ export interface CloudUsage {
   collectionCount?: number
   activeAccountKeys?: number
   activeProjectKeys?: number
+  activeAgentKeys?: number
   teamMemberCount?: number
   appUserCount?: number
   lastWriteAt?: string | null
@@ -1057,4 +1058,155 @@ export async function importAppUsers(
     method: "POST",
     body: input,
   })
+}
+
+export type AgentScope =
+  | "usage:read" | "projects:read" | "collections:read" | "keys:read"
+  | "billing:read" | "limits:read" | "docs:read"
+
+export interface CloudAgentKey {
+  id: string
+  name: string
+  prefix: string
+  scopes: AgentScope[]
+  projectIds: string[]
+  expiresAt: string | null
+  lastUsedAt: string | null
+  revokedAt: string | null
+  createdAt: string
+  readOnly: true
+  surface: "mcp"
+}
+
+export interface IssuedAgentKey extends CloudAgentKey {
+  apiKey: string
+}
+
+export async function listAgentKeys(): Promise<CloudAgentKey[]> {
+  const body = await request<{ keys: CloudAgentKey[] }>("/agent-keys")
+  return body.keys
+}
+
+export async function createAgentKey(input: {
+  name: string
+  scopes: AgentScope[]
+  projectIds: string[]
+}): Promise<IssuedAgentKey> {
+  const body = await request<{ key: IssuedAgentKey }>("/agent-keys", {
+    method: "POST",
+    body: input,
+  })
+  return body.key
+}
+
+export async function revokeAgentKey(id: string): Promise<void> {
+  await request(`/agent-keys/${encodeURIComponent(id)}`, { method: "DELETE" })
+}
+
+export type WebhookEvent =
+  | "record.created" | "record.updated" | "record.deleted"
+  | "object.created" | "object.updated" | "object.deleted" | "pack.created"
+
+export interface CloudWebhook {
+  id: string
+  projectId: string
+  name: string
+  url: string
+  secretPrefix: string
+  events: WebhookEvent[]
+  enabled: boolean
+  failureCount: number
+  lastStatus: number | null
+  lastAttemptAt: string | null
+  lastSuccessAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface IssuedWebhook extends CloudWebhook {
+  secret: string
+}
+
+export interface CloudChangeEvent {
+  seq: number
+  id: string
+  type: string
+  projectId: string
+  collection: string | null
+  recordId: string | null
+  objectId: string | null
+  version: number | null
+  sizeBytes: number | null
+  actorKind: string
+  createdAt: string
+}
+
+export async function listWebhooks(projectId: string): Promise<CloudWebhook[]> {
+  const body = await request<{ webhooks: CloudWebhook[] }>(
+    `/projects/${encodeURIComponent(projectId)}/webhooks`,
+  )
+  return body.webhooks
+}
+
+export async function createWebhook(
+  projectId: string,
+  input: { name: string; url: string; events: WebhookEvent[] },
+): Promise<IssuedWebhook> {
+  const body = await request<{ webhook: IssuedWebhook }>(
+    `/projects/${encodeURIComponent(projectId)}/webhooks`,
+    { method: "POST", body: input },
+  )
+  return body.webhook
+}
+
+export async function setWebhookEnabled(
+  projectId: string,
+  webhookId: string,
+  enabled: boolean,
+): Promise<CloudWebhook> {
+  const body = await request<{ webhook: CloudWebhook }>(
+    `/projects/${encodeURIComponent(projectId)}/webhooks/${encodeURIComponent(webhookId)}`,
+    { method: "PUT", body: { enabled } },
+  )
+  return body.webhook
+}
+
+export async function deleteWebhook(projectId: string, webhookId: string): Promise<void> {
+  await request(
+    `/projects/${encodeURIComponent(projectId)}/webhooks/${encodeURIComponent(webhookId)}`,
+    { method: "DELETE" },
+  )
+}
+
+export async function testWebhook(
+  projectId: string,
+  webhookId: string,
+): Promise<{ delivered: boolean; status: number | null; error: string | null }> {
+  const body = await request<{ delivery: { delivered: boolean; status: number | null; error: string | null } }>(
+    `/projects/${encodeURIComponent(projectId)}/webhooks/${encodeURIComponent(webhookId)}/test`,
+    { method: "POST", body: {} },
+  )
+  return body.delivery
+}
+
+export async function listChangeEvents(
+  projectId: string,
+  since = 0,
+): Promise<{ events: CloudChangeEvent[]; nextSince: number }> {
+  return request(
+    `/projects/${encodeURIComponent(projectId)}/changes?since=${since}&limit=100`,
+  )
+}
+
+export async function exportProjectStream(projectId: string): Promise<Blob> {
+  const key = getStoredCloudKey()
+  const response = await fetch(
+    `${cloudApiBase()}/projects/${encodeURIComponent(projectId)}/export/stream`,
+    { headers: key ? { "X-Api-Key": key } : {} },
+  )
+  if (!response.ok) {
+    if (response.status === 401) handleUnauthorized(true)
+    throw await readError(response)
+  }
+  return response.blob()
 }
