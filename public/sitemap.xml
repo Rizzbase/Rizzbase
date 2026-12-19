@@ -39,4 +39,28 @@
   <url>
     <loc>https://www.rizzbase.tech/tanstack-db/</loc>
   </url>
+  <url>
+    <loc>https://www.rizzbase.tech/indexeddb/</loc>
+  </url>
+  <url>
+    <loc>https://www.rizzbase.tech/node-sdk/</loc>
+  </url>
+  <url>
+    <loc>https://www.rizzbase.tech/python-sdk/</loc>
+  </url>
+  <url>
+    <loc>https://www.rizzbase.tech/go-sdk/</loc>
+  </url>
+  <url>
+    <loc>https://www.rizzbase.tech/rust-sdk/</loc>
+  </url>
+  <url>
+    <loc>https://www.rizzbase.tech/ruby-sdk/</loc>
+  </url>
+  <url>
+    <loc>https://www.rizzbase.tech/rxdb-alternative/</loc>
+  </url>
+  <url>
+    <loc>https://www.rizzbase.tech/turso-alternative/</loc>
+  </url>
 </urlset>

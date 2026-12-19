@@ -1,22 +1,39 @@
 # Rizzbase
 
-> Rizzbase is a local first encrypted database. Each project is one encrypted .rizz file on the user device. The database that never phones home. Your database. Your device. Your keys.
+> Rizzbase is a local encrypted document database. V1 projects are one encrypted .rizz file on the user device. The database that never phones home. Your database. Your device. Your keys.
 
-Rizzbase provides a Go engine with Node, Python and Go SDKs, plus Rizzbase Studio for Windows in the Microsoft Store. Local use needs no account and no server. Encryption uses AES 256 GCM with PBKDF2 HMAC SHA256 at 600000 rounds for the V1 file format. A mini cloud companion is planned to launch publicly on 1 January 2027 with a free allowance of 3 projects and 100 MB per account. The cloud stores only the encrypted file, with a version guard, and the passphrase stays on the device.
+SDKs cover Node, Python, Go, Rust and Ruby. Rust and Ruby 0.1.0 are live on GitHub; crates.io and RubyGems publication are not live yet. Rizzbase Studio is live in the Microsoft Store. Local use needs no account and no server. Encryption uses AES 256 GCM with PBKDF2 HMAC SHA256 at 600000 rounds for the V1 file format. Rizzbase Cloud is in early access testing with a ciphertext only principle. Builders can apply at https://rizzbase.tech/apply. No public cloud launch claim is made here.
 
 ## Main pages
 
-- [Home](https://www.rizzbase.tech/): Overview, live playground, Doctor in the browser, and sync conflict simulator.
-- [Studio Preview](https://www.rizzbase.tech/#/studio): Sample data preview of the Studio dashboard.
-- [Docs](https://www.rizzbase.tech/#/docs/overview): Thirteen guides covering installation, Studio, CLI, SDKs, storage formats, scaling, and security limits.
-- [Pricing](https://www.rizzbase.tech/#/pricing): Local use is free and open source. No hosted plans or accounts for local use.
-- [Privacy](https://www.rizzbase.tech/privacy/): Privacy policy for Studio, the SDKs, and the website.
+- [Home](https://www.rizzbase.tech/): Overview, playground, Doctor and sync conflict simulator.
+- [Compare](https://www.rizzbase.tech/compare): Honest comparison with SQLite and SQLCipher.
+- [Docs](https://www.rizzbase.tech/docs/overview): Installation, SDKs, storage, security and limits.
+- [Pricing](https://www.rizzbase.tech/pricing): Local use is free and open source.
+- [Privacy](https://www.rizzbase.tech/privacy/): Privacy policy.
+- [Early access](https://rizzbase.tech/apply): Apply to test Rizzbase Cloud.
+
+## SDK pages
+
+- [Node SDK](https://www.rizzbase.tech/node-sdk/)
+- [Python SDK](https://www.rizzbase.tech/python-sdk/)
+- [Go SDK](https://www.rizzbase.tech/go-sdk/)
+- [Rust SDK](https://www.rizzbase.tech/rust-sdk/)
+- [Ruby SDK](https://www.rizzbase.tech/ruby-sdk/)
+
+## Guides
+
+- [Electron store alternative](https://www.rizzbase.tech/electron-store/)
+- [Local storage](https://www.rizzbase.tech/local-storage/)
+- [IndexedDB](https://www.rizzbase.tech/indexeddb/)
+- [CRDT](https://www.rizzbase.tech/crdt/)
+- [Database file](https://www.rizzbase.tech/database-file/)
+- [RxDB alternative](https://www.rizzbase.tech/rxdb-alternative/)
+- [Turso alternative](https://www.rizzbase.tech/turso-alternative/)
 
 ## Project links
 
-- [GitHub](https://github.com/Rizzbase/Rizzbase): Source code, specification, conformance suite, and benchmarks.
-- [npm package](https://www.npmjs.com/package/rizzbase): Node SDK package.
-- [Microsoft Store](https://apps.microsoft.com/detail/9NQ8QR91VZ52): Rizzbase Studio for Windows.
+- [GitHub](https://github.com/Rizzbase/Rizzbase)
+- [GitHub organisation](https://github.com/Rizzbase)
+- [Microsoft Store](https://apps.microsoft.com/detail/9NQ8QR91VZ52)
 - Contact: hello@rizzbase.tech
-- [GitHub company](https://github.com/Rizzbase): Rizzbase organisation on GitHub.
-- [LinkedIn](https://www.linkedin.com/company/145545719/): Rizzbase company page on LinkedIn.
