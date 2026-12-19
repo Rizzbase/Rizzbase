@@ -351,7 +351,7 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
             <b>DIRECT LINK</b>
           </div>
           <form className="cloud-create" onSubmit={handleCreateProjectKey}>
-            <select
+            <label><span>PROJECT</span><select
               value={projectId}
               onChange={(event) => setProjectId(event.target.value)}
               aria-label="Project"
@@ -360,31 +360,31 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
               {projects.map((project) => (
                 <option key={project.id} value={project.id}>{project.name}</option>
               ))}
-            </select>
-            <select
+            </select></label>
+            <label><span>KEY TYPE</span><select
               value={projectKeyType}
               onChange={(event) => setProjectKeyType(event.target.value as ProjectKeyType)}
               aria-label="Project key type"
             >
               <option value="publishable">Publishable browser key</option>
               <option value="secret">Secret server key</option>
-            </select>
-            <input
+            </select></label>
+            <label><span>KEY NAME</span><input
               type="text"
               value={projectKeyName}
               onChange={(event) => setProjectKeyName(event.target.value)}
               placeholder="Key name"
               maxLength={80}
               aria-label="Project key name"
-            />
+            /></label>
             {projectKeyType === "publishable" ? (
-              <input
+              <label><span>ALLOWED ORIGINS</span><input
                 type="text"
                 value={allowedOrigins}
                 onChange={(event) => setAllowedOrigins(event.target.value)}
                 placeholder="https://yourapp.example.com"
                 aria-label="Allowed browser origins, comma separated"
-              />
+              /></label>
             ) : null}
             <button className="btn" type="submit" disabled={creating || !projectId}>
               <Icon name="plus" /> {creating ? "CREATING…" : "CREATE PROJECT KEY"}
@@ -435,11 +435,11 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
           </div>
           <p className="cloud-empty">Give a coding agent metadata only. This key cannot write, export, delete, checkout or open project routes. It is limited to the selected project.</p>
           <form className="cloud-create" onSubmit={handleCreateAgentKey}>
-            <input type="text" value={agentName} onChange={(event) => setAgentName(event.target.value)} placeholder="Agent name" maxLength={80} aria-label="Agent key name" />
-            <select value={agentScope} onChange={(event) => setAgentScope(event.target.value as "metadata" | "usage")} aria-label="Agent key scope">
+            <label><span>AGENT NAME</span><input type="text" value={agentName} onChange={(event) => setAgentName(event.target.value)} placeholder="Agent name" maxLength={80} aria-label="Agent key name" /></label>
+            <label><span>SCOPE</span><select value={agentScope} onChange={(event) => setAgentScope(event.target.value as "metadata" | "usage")} aria-label="Agent key scope">
               <option value="metadata">Metadata read</option>
               <option value="usage">Usage and limits only</option>
-            </select>
+            </select></label>
             <button className="btn" type="submit" disabled={creating || !projectId}>
               <Icon name="plus" /> CREATE AGENT KEY
             </button>
@@ -473,8 +473,8 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
           </div>
           <p className="cloud-empty">Receive signed notices when sealed records, sealed files or change packs move. Payloads carry labels, ids, versions, sizes and times. Record content never leaves sealed storage.</p>
           <form className="cloud-create" onSubmit={handleCreateWebhook}>
-            <input type="text" value={webhookName} onChange={(event) => setWebhookName(event.target.value)} placeholder="Receiver name" maxLength={80} aria-label="Webhook name" />
-            <input type="url" value={webhookUrl} onChange={(event) => setWebhookUrl(event.target.value)} placeholder="https://hooks.example.com/rizzbase" aria-label="Webhook https URL" />
+            <label><span>RECEIVER NAME</span><input type="text" value={webhookName} onChange={(event) => setWebhookName(event.target.value)} placeholder="Receiver name" maxLength={80} aria-label="Webhook name" /></label>
+            <label><span>HTTPS URL</span><input type="url" value={webhookUrl} onChange={(event) => setWebhookUrl(event.target.value)} placeholder="https://hooks.example.com/rizzbase" aria-label="Webhook https URL" /></label>
             <button className="btn" type="submit" disabled={creating || !projectId || !webhookUrl.trim()}>
               <Icon name="plus" /> CREATE WEBHOOK
             </button>
