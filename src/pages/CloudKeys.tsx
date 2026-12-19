@@ -408,11 +408,14 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
                 <article className="cloud-key-row" key={key.id}>
                   <div className="cloud-project-main">
                     <b>{key.name}</b>
-                    <span>
-                      {key.type} · {key.prefix}… · {key.scopes.join(", ")}
-                      {key.allowedOrigins.length ? ` · ${key.allowedOrigins.join(", ")}` : ""}
-                    </span>
-                    <span>created {formatApiDate(key.createdAt)} · last used {formatApiDate(key.lastUsedAt)}</span>
+                    <div className="cloud-meta-chips">
+                      <span className="cloud-chip"><b>Type</b>{key.type}</span>
+                      <span className="cloud-chip"><b>Prefix</b>{key.prefix}…</span>
+                      <span className="cloud-chip"><b>Scopes</b>{key.scopes.join(", ")}</span>
+                      {key.allowedOrigins.length ? <span className="cloud-chip"><b>Origins</b>{key.allowedOrigins.join(", ")}</span> : null}
+                      <span className="cloud-chip"><b>Created</b>{formatApiDate(key.createdAt)}</span>
+                      <span className="cloud-chip"><b>Last used</b>{formatApiDate(key.lastUsedAt)}</span>
+                    </div>
                   </div>
                   <span className={`cloud-status${active ? "" : " revoked"}`}>{active ? "ACTIVE" : "REVOKED"}</span>
                   {active ? (
@@ -433,7 +436,7 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
             <span>AGENT KEYS</span>
             <b>READ ONLY MCP</b>
           </div>
-          <p className="cloud-empty">Give a coding agent metadata only. This key cannot write, export, delete, checkout or open project routes. It is limited to the selected project.</p>
+          <div className="cloud-info" role="note"><b>Metadata only, by design</b><p>Give a coding agent metadata only. This key cannot write, export, delete, checkout or open project routes. It is limited to the selected project.</p></div>
           <form className="cloud-create" onSubmit={handleCreateAgentKey}>
             <label><span>AGENT NAME</span><input type="text" value={agentName} onChange={(event) => setAgentName(event.target.value)} placeholder="Agent name" maxLength={80} aria-label="Agent key name" /></label>
             <label><span>SCOPE</span><select value={agentScope} onChange={(event) => setAgentScope(event.target.value as "metadata" | "usage")} aria-label="Agent key scope">
@@ -456,8 +459,12 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
               <article className="cloud-key-row" key={key.id}>
                 <div className="cloud-project-main">
                   <b>{key.name}</b>
-                  <span>{key.prefix}… · {key.scopes.join(", ")}</span>
-                  <span>{key.projectIds.length ? `${key.projectIds.length} allowed project` : "All accessible projects"} · last used {formatApiDate(key.lastUsedAt)}</span>
+                  <div className="cloud-meta-chips">
+                    <span className="cloud-chip"><b>Prefix</b>{key.prefix}…</span>
+                    <span className="cloud-chip"><b>Scopes</b>{key.scopes.join(", ")}</span>
+                    <span className="cloud-chip"><b>Projects</b>{key.projectIds.length ? `${key.projectIds.length} allowed` : "All accessible"}</span>
+                    <span className="cloud-chip"><b>Last used</b>{formatApiDate(key.lastUsedAt)}</span>
+                  </div>
                 </div>
                 <span className={`cloud-status${key.revokedAt ? " revoked" : ""}`}>{key.revokedAt ? "REVOKED" : "ACTIVE"}</span>
                 {!key.revokedAt ? <button className="cloud-btn danger" type="button" onClick={() => void revokeAgentKey(key.id).then(async () => setAgentKeys(await listAgentKeys()))}>REVOKE</button> : null}
@@ -471,7 +478,7 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
             <span>WEBHOOKS</span>
             <b>SIGNED METADATA ONLY</b>
           </div>
-          <p className="cloud-empty">Receive signed notices when sealed records, sealed files or change packs move. Payloads carry labels, ids, versions, sizes and times. Record content never leaves sealed storage.</p>
+          <div className="cloud-info" role="note"><b>Signed metadata, never content</b><p>Receive signed notices when sealed records, sealed files or change packs move. Payloads carry labels, ids, versions, sizes and times. Record content never leaves sealed storage.</p></div>
           <form className="cloud-create" onSubmit={handleCreateWebhook}>
             <label><span>RECEIVER NAME</span><input type="text" value={webhookName} onChange={(event) => setWebhookName(event.target.value)} placeholder="Receiver name" maxLength={80} aria-label="Webhook name" /></label>
             <label><span>HTTPS URL</span><input type="url" value={webhookUrl} onChange={(event) => setWebhookUrl(event.target.value)} placeholder="https://hooks.example.com/rizzbase" aria-label="Webhook https URL" /></label>
@@ -491,8 +498,12 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
               <article className="cloud-key-row" key={hook.id}>
                 <div className="cloud-project-main">
                   <b>{hook.name}</b>
-                  <span>{hook.url}</span>
-                  <span>{hook.events.join(", ")} · failures {hook.failureCount} · last status {hook.lastStatus ?? "none"}</span>
+                  <div className="cloud-meta-chips">
+                    <span className="cloud-chip"><b>URL</b>{hook.url}</span>
+                    <span className="cloud-chip"><b>Events</b>{hook.events.join(", ")}</span>
+                    <span className="cloud-chip"><b>Failures</b>{hook.failureCount}</span>
+                    <span className="cloud-chip"><b>Last status</b>{hook.lastStatus ?? "none"}</span>
+                  </div>
                 </div>
                 <span className={`cloud-status${hook.enabled ? "" : " revoked"}`}>{hook.enabled ? "ENABLED" : "DISABLED"}</span>
                 <div className="cloud-project-actions">
@@ -614,10 +625,10 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
                   <article className="cloud-key-row" key={key.id}>
                     <div className="cloud-project-main">
                       <b>{key.name}</b>
-                      <span>
-                        created {formatApiDate(key.createdAt)} · last used{" "}
-                        {formatApiDate(key.lastUsedAt)}
-                      </span>
+                      <div className="cloud-meta-chips">
+                        <span className="cloud-chip"><b>Created</b>{formatApiDate(key.createdAt)}</span>
+                        <span className="cloud-chip"><b>Last used</b>{formatApiDate(key.lastUsedAt)}</span>
+                      </div>
                     </div>
                     <span className={`cloud-status${active ? "" : " revoked"}`}>
                       {active ? "ACTIVE" : "REVOKED"}

@@ -984,3 +984,41 @@ html[data-theme="dark"] .cloud-status.revoked{color:#ffb4ab}
   .cloud-project-actions{width:100%}
   .cloud-project-actions .cloud-btn{flex:1}
 }
+
+/* UI debt pass 2026-12-19: desktop left rail, editor first run,
+   key metadata chips, agent and webhook info panels. */
+.cloud-rail{display:none}
+@media (min-width:1180px){
+  .cloud-page{padding-left:248px}
+  .cloud-page.admin-page{padding-left:0}
+  .cloud-rail{position:fixed;left:18px;top:18px;bottom:18px;z-index:70;width:212px;display:flex;flex-direction:column;gap:4px;padding:16px 12px;border-radius:28px;background:var(--glass-fill);border:1px solid var(--glass-border);box-shadow:var(--glass-shadow);-webkit-backdrop-filter:blur(20px) saturate(160%);backdrop-filter:blur(20px) saturate(160%);overflow-y:auto;scrollbar-width:none}
+  .cloud-rail::-webkit-scrollbar{display:none}
+  .cloud-rail-title{padding:2px 12px 10px;color:var(--accent);font-size:11px;font-weight:900;letter-spacing:.12em}
+  .cloud-rail-item{display:grid;gap:1px;align-content:center;min-height:46px;padding:7px 12px;border-radius:14px;background:transparent;border:1px solid transparent;color:var(--text);font:inherit;text-align:left;cursor:pointer}
+  .cloud-rail-item span{font-size:13.5px;font-weight:800;letter-spacing:.02em}
+  .cloud-rail-item small{color:var(--text-faint);font-size:11px;font-weight:600;line-height:1.35;white-space:normal}
+  .cloud-rail-item:hover,.cloud-rail-item:focus-visible{background:var(--fill);border-color:var(--line);color:var(--accent);outline:none}
+  .cloud-rail-item.active{background:var(--ink);color:#fff}
+  .cloud-rail-item.active small{color:rgba(255,255,255,.72)}
+  .cloud-rail-item.rail-logout{margin-top:auto}
+  .cloud-topbar .cloud-menu-shell{display:none}
+}
+.cloud-first-run{margin-bottom:22px}
+.cloud-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:0;padding:20px;list-style:none}
+.cloud-steps li{display:grid;gap:6px;align-content:start;padding:16px;border-radius:18px;background:var(--fill);border:1px solid var(--line)}
+.cloud-steps b{font-size:14px}
+.cloud-steps span{color:var(--text-soft);font-size:13.5px;line-height:1.55;font-weight:600}
+@media (max-width:760px){.cloud-steps{grid-template-columns:1fr;padding:16px}}
+.cloud-meta-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.cloud-chip{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:baseline;max-width:100%;padding:5px 10px;border-radius:999px;background:var(--fill);border:1px solid var(--line);color:var(--text-soft);font-size:12px;font-weight:700;overflow-wrap:anywhere}
+.cloud-chip b{color:var(--text-faint);font-size:10px;font-weight:900;letter-spacing:.08em;text-transform:uppercase}
+.cloud-info{margin:16px 20px 0;padding:16px 18px;border-radius:18px;background:rgba(0,169,157,.08);border:1px solid rgba(0,169,157,.28);color:var(--text-soft)}
+.cloud-info>b{display:block;margin-bottom:5px;color:var(--accent);font-size:12px;font-weight:900;letter-spacing:.08em;text-transform:uppercase}
+.cloud-info p{margin:0;font-size:14px;line-height:1.6;font-weight:600}
+html[data-theme="dark"] .cloud-info{background:rgba(47,216,196,.09);border-color:rgba(47,216,196,.3)}
+.cloud-row>span{flex:0 0 auto}
+.cloud-row>b{min-width:0}
+@media (max-width:640px){
+  .cloud-create label{flex:none;width:100%}
+  .cloud-create label>input,.cloud-create label>select{min-height:52px}
+}

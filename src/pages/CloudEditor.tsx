@@ -929,6 +929,38 @@ export default function CloudEditor({
           </p>
         ) : null}
 
+        {project && mode === "editor" && history.length === 0 && saved.length === 0 ? (
+          <section className="cloud-panel cloud-first-run" aria-label="Your first query">
+            <div className="card-title">
+              <span>YOUR FIRST QUERY</span>
+              <b>THREE STEPS</b>
+            </div>
+            <ol className="cloud-steps">
+              <li>
+                <b>1. Pick a collection</b>
+                <span>Choose one on the left, or keep the example query below.</span>
+              </li>
+              <li>
+                <b>2. Add the passphrase to read bodies</b>
+                <span>Without it you still see sealed metadata. The passphrase stays in this browser memory and is never sent.</span>
+              </li>
+              <li>
+                <b>3. Run the query</b>
+                <span>Records open here in your browser. The server only ever holds ciphertext.</span>
+              </li>
+            </ol>
+            <div className="cloud-actions">
+              <button
+                className="cloud-btn accent"
+                type="button"
+                onClick={() => setQuery(`from ${selectedCollection || collections[0]?.name || "waitlist"} limit 25`)}
+              >
+                USE THE EXAMPLE QUERY
+              </button>
+            </div>
+          </section>
+        ) : null}
+
         {project && mode === "editor" ? (
           <div className="cloud-editor-grid">
             <aside className="cloud-panel cloud-editor-side">

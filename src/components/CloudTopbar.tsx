@@ -72,7 +72,25 @@ export function CloudTopbar({
   }, [open ])
 
   return (
-    <header className={`cloud-topbar${open ? " menu-open" : ""}`}>
+    <>
+      {items.length > 2 ? (
+        <nav className="cloud-rail" aria-label="Cloud">
+          <span className="cloud-rail-title">RIZZBASE CLOUD</span>
+          {items.map((item) => (
+            <button
+              key={item.label}
+              className={`cloud-rail-item${item.active ? " active" : ""}${item.label === "Log out" ? " rail-logout" : ""}`}
+              type="button"
+              aria-current={item.active ? "page" : undefined}
+              onClick={item.onClick}
+            >
+              <span>{item.label}</span>
+              {item.hint ? <small>{item.hint}</small> : null}
+            </button>
+          ))}
+        </nav>
+      ) : null}
+      <header className={`cloud-topbar${open ? " menu-open" : ""}`}>
       <Logo onClick={() => go("home")} onDark={theme === "dark"} />
       <div className="cloud-topbar-actions">
         <span className="cloud-email">{email}</span>
@@ -128,6 +146,7 @@ export function CloudTopbar({
           ) : null}
         </div>
       </div>
-    </header>
+      </header>
+    </>
   )
 }
