@@ -953,3 +953,9 @@
 .cloud-menu{background:color-mix(in srgb,var(--panel) 94%,transparent)}
 .cloud-menu{background:#fffdf7}
 html[data-theme="dark"] .cloud-menu{background:#17211c}
+
+/* Agent and webhook forms share the cloud create row without squeezing fields. */
+.cloud-create{flex-wrap:wrap}
+.cloud-create>input,.cloud-create>select{flex:1 1 190px;min-width:0}
+.cloud-create>.btn{flex:0 1 auto}
+.cloud-project-main span{overflow-wrap:anywhere}

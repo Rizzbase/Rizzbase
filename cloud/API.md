@@ -125,7 +125,7 @@ Each collection carries one rule preset, chosen in the dashboard editor and test
 
 Sealed record envelopes use version 1, AES 256 GCM, PBKDF2 SHA 256, salt, iv and ciphertext fields. One envelope is at most 64 KB and counts against the project owner storage allowance. Direct link calls rate limit by hashed key and network address bucket: publishable keys 30 calls per minute, secret keys 300 calls per minute.
 
-63. `GET /projects/:id/export`. Owner only. Downloads one sealed export bundle as JSON with the encrypted project file, sealed records, sealed objects, sealed change packs, members, project key metadata, app user metadata and rules. Plain keys, password hashes and record content never return. Bundles over 25 MB, over 10000 records, over 500 objects or over 1000 packs answer 413 `EXPORT_TOO_LARGE` and must export in parts.
+63. `GET /projects/:id/export`. Owner only. Downloads one sealed export bundle as JSON with the encrypted project file, sealed records, sealed objects, sealed change packs, members, project key metadata, app user metadata and rules. Plain keys, password hashes and record content never return. Bundles over 25 MB, over 10000 records, over 500 objects or over 1000 packs answer 413 `EXPORT_TOO_LARGE`; use the streamed export below.
 64. `DELETE /projects/:id`. Dashboard session and owner only. Body carries exact `confirmName`. Deletes cloud records, objects, packs, keys, app users, members, audit rows and encrypted project file, then returns counts and sealed storage removal receipt. Local files remain with the owner.
 65. `DELETE /account`. Dashboard session only. Body carries exact `confirmEmail` and account `password`. Deletes owned cloud projects, memberships, keys, sessions, entitlement and account row, then returns a receipt. Cancel any active dollar subscription in Bachs first.
 66. `GET /mcp`. Auth. Read only MCP endpoint facts and tool names.
@@ -163,3 +163,14 @@ Two protections around sign up and log in are configured at deploy time, not in 
 2. **Rate limiting on the account routes.** In the Cloudflare dashboard for the `rizzbase.tech` zone, add a rate limiting rule matching the `api.rizzbase.tech` host with a path starting `/auth/`, with a low limit per IP (for example 10 requests per minute) and a block or managed challenge action. This needs no code and no redeploy.
 
 A smoke script lives at `cloud/worker/smoke.mjs`. Run it against a local `wrangler dev` (default address `http://127.0.0.1:8787`) or against production by setting `SMOKE_BASE_URL`. It covers sign up, duplicate sign up, log in key rotation, indistinguishable credential failures, the key list, usage, and the CORS contract. Note: the hand seeded test account keeps working through its existing keys, but its placeholder password hash means log in for that account fails by design.
+
+
+## Agent, webhook, change feed and streamed export routes
+
+Apply `cloud/migrations/0012_agent_webhooks_changes.sql` before deploying these routes.
+
+1. `POST /agent-keys`, `GET /agent-keys`, `DELETE /agent-keys/:id`. Dashboard session only. Agent keys show once, carry read only MCP scopes and optional project allowlists, and can call MCP only.
+2. `GET /projects/:id/export/stream`. Owner only. NDJSON sealed export with paged records, objects, packs and app users plus base64 ciphertext chunks. No one bundle cap.
+3. `GET /projects/:id/changes?since=0&limit=100`. Ordered sealed change metadata and `nextSince`.
+4. `POST /projects/:id/webhooks`, `GET /projects/:id/webhooks`, `PUT /projects/:id/webhooks/:webhookId`, `DELETE /projects/:id/webhooks/:webhookId`, `POST /projects/:id/webhooks/:webhookId/test`, `GET /projects/:id/webhooks/:webhookId/deliveries`. Dashboard project managers only. Public https URLs only, signed metadata payloads, secret shown once.
+5. Storage objects now return `version` and `sha256`, accept `If-Match` on put, byte `Range` on get, `HEAD`, and list `limit` plus `cursor`.
