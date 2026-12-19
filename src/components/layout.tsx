@@ -60,7 +60,14 @@ export function Footer({ go }: { go: Go }) {
         <a href={microsoftStoreUrl} target="_blank" rel="noreferrer">
           Microsoft Store
         </a>
-        <span>LOCAL-FIRST V1</span>
+        <a href="/electron-store/">Electron guide</a>
+        <a href="/indexeddb/">IndexedDB guide</a>
+        <a href="/node-sdk/">Node SDK</a>
+        <a href="/rust-sdk/">Rust SDK</a>
+        <a href="/ruby-sdk/">Ruby SDK</a>
+        <a href="/rxdb-alternative/">RxDB alternative</a>
+        <a href="/turso-alternative/">Turso alternative</a>
+        <span>LOCAL V1</span>
       </div>
     </footer>
   )
