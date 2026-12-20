@@ -2,7 +2,31 @@ name: Go engine
 
 on:
   push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/engine.yml"
+      - "conformance/**"
+      - "engine/**"
+      - "go.mod"
+      - "install.ps1"
+      - "install.sh"
+      - "python/**"
+      - "sdk/**"
+      - "scripts/test-installers.ps1"
+      - "scripts/test-installers.py"
   pull_request:
+    paths:
+      - ".github/workflows/engine.yml"
+      - "conformance/**"
+      - "engine/**"
+      - "go.mod"
+      - "install.ps1"
+      - "install.sh"
+      - "python/**"
+      - "sdk/**"
+      - "scripts/test-installers.ps1"
+      - "scripts/test-installers.py"
 
 permissions:
   contents: read
