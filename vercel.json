@@ -1,5 +1,45 @@
 {
   "rewrites": [
-    { "source": "/((?!assets/|brand/|.*\\..*).*)", "destination": "/index.html" }
+    {
+      "source": "/((?!assets/|brand/|.*\\..*).*)",
+      "destination": "/index.html"
+    }
+  ],
+  "redirects": [
+    {
+      "source": "/sdks",
+      "destination": "/sdks/",
+      "permanent": true
+    },
+    {
+      "source": "/tools",
+      "destination": "/tools/",
+      "permanent": true
+    },
+    {
+      "source": "/go",
+      "destination": "/go-sdk/",
+      "permanent": true
+    },
+    {
+      "source": "/python",
+      "destination": "/python-sdk/",
+      "permanent": true
+    },
+    {
+      "source": "/node",
+      "destination": "/node-sdk/",
+      "permanent": true
+    },
+    {
+      "source": "/ruby",
+      "destination": "/ruby-sdk/",
+      "permanent": true
+    },
+    {
+      "source": "/rust",
+      "destination": "/rust-sdk/",
+      "permanent": true
+    }
   ]
 }
