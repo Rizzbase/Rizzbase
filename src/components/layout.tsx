@@ -62,6 +62,7 @@ export function Footer({ go }: { go: Go }) {
         </a>
         <a href="/electron-store/">Electron guide</a>
         <a href="/indexeddb/">IndexedDB guide</a>
+        <a href="/sdks/">All SDKs</a>
         <a href="/node-sdk/">Node SDK</a>
         <a href="/rust-sdk/">Rust SDK</a>
         <a href="/ruby-sdk/">Ruby SDK</a>
