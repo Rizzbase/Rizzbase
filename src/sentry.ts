@@ -134,10 +134,25 @@ function rateLimited(fingerprint: string): boolean {
   return false;
 }
 
+export function isOpaqueScriptErrorMessage(value: unknown): boolean {
+  const message = (value instanceof Error ? value.message : String(value ?? ""))
+    .trim()
+    .toLowerCase()
+    .replace(/^uncaught\s+/, "");
+  return message === "script error" || message === "script error.";
+}
+
 export async function captureWebsiteError(
   error: unknown,
   source = "window"
 ): Promise<WebsiteSentryResult> {
+  // Browsers replace cross origin failures with an opaque Script error
+  // carrying no usable stack. Some attach an error object, some surface
+  // it through React or a rejected promise, so drop it at capture time
+  // for every source instead of only in the window error listener.
+  if (isOpaqueScriptErrorMessage(error)) {
+    return { configured: true, ok: false, status: null, eventId: null };
+  }
   const dsn = import.meta.env.VITE_SENTRY_DSN;
   const parsed = parseDsn(dsn);
   if (!parsed || import.meta.env.MODE === "studio") {
@@ -231,9 +246,10 @@ declare global {
 }
 
 export function isOpaqueCrossOriginScriptError(event: ErrorEvent): boolean {
-  const message = event.message.trim().toLowerCase();
-  if (message !== "script error" && message !== "script error.") return false;
-  if (event.error) return false;
+  if (!isOpaqueScriptErrorMessage(event.message)) return false;
+  // An attached error object does not make the event usable when its
+  // message is the same opaque text and it carries no stack frames.
+  if (event.error && stackFrames(event.error).length > 0) return false;
   if (!event.filename) return true;
   try {
     return new URL(event.filename).origin !== window.location.origin;
