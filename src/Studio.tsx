@@ -6,6 +6,7 @@ import {
   type StudioProject,
 } from "./studio-api"
 import type { Yap } from "./studio-types"
+import { StudioImport, StudioModeSwitcher, type ImportLobby, type StudioMode } from "./StudioImport"
 
 type ProjectAction = "open" | "create" | "restore" | "migrate"
 
@@ -115,6 +116,7 @@ export default function Studio({ preview = false }: { preview?: boolean }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
+  const [studioMode, setStudioMode] = useState<StudioMode>("records")
   const dialogRef = useRef<HTMLFormElement | null>(null)
   const dialogOpenerRef = useRef<HTMLElement | null>(null)
   const busyRef = useRef(false)
@@ -715,6 +717,25 @@ export default function Studio({ preview = false }: { preview?: boolean }) {
     )
   }
 
+
+  async function applyImport(imported: ImportLobby[]) {
+    if (preview) throw new Error("Import is available in the desktop app with an open project.")
+    let records = 0
+    for (const item of imported) {
+      let lobby = lobbies.find((l) => l.name === item.name)
+      if (!lobby) lobby = await studioBackend().CreateLobby(item.name)
+      for (const [recordId, data] of Object.entries(item.yaps)) {
+        await studioBackend().CreateYap(lobby.id, recordId, JSON.stringify(data))
+        records++
+      }
+    }
+    const rows = await studioBackend().ListLobbies()
+    setLobbies(rows)
+    if (activeLobbyID) setYaps(await studioBackend().ListYaps(activeLobbyID))
+    setNotice(`Imported ${records} records into ${imported.length} lobbies.`)
+    setStudioMode("records")
+  }
+
   const activeLobby = lobbies.find((lobby) => lobby.id === activeLobbyID)
 
   return (
@@ -837,6 +858,10 @@ export default function Studio({ preview = false }: { preview?: boolean }) {
             <i /> {preview ? "PREVIEW · SAMPLE DATA" : "LOCAL & ENCRYPTED"}
           </div>
         </header>
+        <StudioModeSwitcher mode={studioMode} setMode={setStudioMode} />
+        {studioMode !== "records" ? (
+          <StudioImport mode={studioMode} onApply={applyImport} />
+        ) : (<>
         {preview && (
           <div
             className="studio-inline-message studio-preview-message"
@@ -964,6 +989,7 @@ export default function Studio({ preview = false }: { preview?: boolean }) {
             </button>
           </div>
         )}
+        </>)}
       </section>
 
       {(projectAction || showLobbyForm || isNewYap || editingYap) && (

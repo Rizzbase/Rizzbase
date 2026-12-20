@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rizzbase Tools | SQL to .rizz and JSON to .rizz converter</title>
+<meta name="description" content="Convert SQL or JSON to one encrypted .rizz file in your browser. Files never leave your device. The database that never phones home.">
+<link rel="canonical" href="https://www.rizzbase.tech/tools/"><meta name="robots" content="index, follow">
+<link rel="icon" type="image/svg+xml" href="/brand/rizzbase-mark-light.svg"><link rel="stylesheet" href="/seo.css">
+<style>
+.tool{max-width:980px;margin:44px auto 0;padding:28px;border-radius:28px;background:var(--glass);border:1px solid var(--edge);box-shadow:var(--shadow);backdrop-filter:blur(22px) saturate(160%)}
+.tabs{display:flex;gap:8px;flex-wrap:wrap}.tabs button,.sample{border:1px solid var(--edge);background:rgba(255,255,255,.65);border-radius:999px;padding:11px 18px;font-weight:800;cursor:pointer;color:var(--ink)}
+.tabs button[aria-selected="true"]{background:var(--ink);color:#fff}
+label{display:block;font-weight:800;margin:20px 0 8px}textarea,input[type=text],input[type=password]{width:100%;box-sizing:border-box;border:1px solid var(--edge);border-radius:16px;padding:14px 16px;font:inherit;background:rgba(255,255,255,.8);color:var(--ink)}
+textarea{min-height:220px;font-family:"JetBrains Mono",monospace;font-size:13px;line-height:1.55}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.note{color:var(--soft);line-height:1.65}
+#preview{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--ink);color:#EFFFF9;border-radius:16px;padding:16px;font-family:"JetBrains Mono",monospace;font-size:13px;line-height:1.6;display:none}
+.actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:22px}.actions button{border:0;border-radius:999px;padding:14px 22px;font-weight:900;cursor:pointer}
+.primary{background:var(--ink);color:#fff}.ghost{background:var(--mint);color:var(--deep)}
+@media(max-width:700px){.grid{grid-template-columns:1fr}.tool{padding:22px}.actions button{width:100%}}
+.mobile-menu{display:none;max-width:980px;margin:10px auto 0;padding:12px;border-radius:24px;background:rgba(255,255,255,.82);border:1px solid rgba(0,0,0,.08);box-shadow:0 24px 60px rgba(60,50,20,.14);backdrop-filter:blur(20px)}.mobile-menu.open{display:block}.mobile-menu a{display:flex;justify-content:space-between;gap:16px;padding:14px 16px;border-radius:16px;color:#14201b;font-weight:800;text-decoration:none}.mobile-menu a span{color:#5b6b63;font-weight:600;font-size:14px;white-space:nowrap}.nav-toggle{display:none}@media(max-width:760px){.nav .link{display:none}.nav-toggle{display:inline-flex}}
+</style></head><body>
+<div class="nav-shell"><nav class="nav" aria-label="Main"><a class="brand" href="/"><img src="/brand/rizzbase-mark-light.svg" alt="">Rizzbase</a><a class="link" href="/sdks/">SDKs</a><a class="link" href="/tools/">Tools</a><a class="link" href="/compare">Compare</a><a class="link" href="/docs/overview">Docs</a><a class="link" href="https://github.com/Rizzbase">GitHub</a><a class="cta" href="/apply">Early access</a><button class="nav-toggle" id="navToggle" type="button" aria-expanded="false" aria-controls="mobileMenu">Menu</button></nav>
+<div class="mobile-menu" id="mobileMenu"><a href="/">Home <span>Features and story</span></a><a href="/sdks/">SDKs <span>View our SDKs</span></a><a href="/tools/">Tools <span>Convert to .rizz</span></a><a href="/compare">Compare <span>SQLite and SQLCipher</span></a><a href="/docs/overview">Docs <span>Guides</span></a><a href="/apply">Early access <span>Apply for cloud</span></a></div></div>
+<main><section class="hero wrap"><span class="badge"><i></i>TOOLS</span><h1>SQL or JSON in. One sealed file out.</h1>
+<p class="sub">Convert a SQL dump or JSON records to an encrypted .rizz file, right in your browser. Nothing is uploaded. Your database. Your device. Your keys.</p></section>
+<div class="wrap"><section class="tool" aria-label="Converter">
+<div class="tabs" role="tablist"><button id="tabSql" role="tab" aria-selected="true">SQL to .rizz</button><button id="tabJson" role="tab" aria-selected="false">JSON to .rizz</button><button class="sample" id="sampleBtn" type="button">Load sample</button></div>
+<label for="input" id="inputLabel">Paste SQL dump, or choose a .sql file</label>
+<textarea id="input" spellcheck="false" placeholder="CREATE TABLE products (id INTEGER, name TEXT, price REAL); INSERT INTO products VALUES (1, 'Rice', 2500);"></textarea>
+<label for="file">File, 10 MiB limit, read on this device only</label><input id="file" type="file" accept=".sql,.json,.txt">
+<div class="grid"><div><label for="project">Project name</label><input id="project" type="text" value="Imported project"></div>
+<div><label for="pass">Passphrase, no recovery if lost</label><input id="pass" type="password" autocomplete="new-password"></div></div>
+<p class="note">SQL support covers CREATE TABLE and INSERT from SQLite and MySQL style dumps. Other statements are listed as skipped, never guessed. JSON arrays become records, nested objects stay as document fields. Output limit is 64 MiB.</p>
+<div id="preview" aria-live="polite"></div>
+<div class="actions"><button class="ghost" id="previewBtn" type="button">Preview conversion</button><button class="primary" id="downloadBtn" type="button">Download encrypted .rizz</button></div>
+</section><p class="tagline">The database that <span>never phones home.</span></p></div></main>
+<footer><div class="wrap"><div class="foot"><div class="foot-grid"><div><a class="brand" href="/"><img src="/brand/rizzbase-mark-light.svg" alt="">Rizzbase</a><p>The database that never phones home.<br>Your database. Your device. Your keys.</p></div>
+<div><h2>PRODUCT</h2><a href="/sdks/">All SDKs</a><a href="/tools/">Tools</a><a href="/compare">Compare</a><a href="/apply">Early access</a></div>
+<div><h2>GUIDES</h2><a href="/electron-store/">Electron store alternative</a><a href="/local-storage/">Local storage</a><a href="/indexeddb/">IndexedDB</a></div></div>
+<div class="foot-base"><span>Rizzbase. Local encrypted document database.</span><span>One file. Total encryption. Zero servers.</span></div></div></div></footer>
+<script type="module">
+import {parseSQLInput,parseJSONInput,projectFromLobbies,sealProject} from "./converter.js";
+let mode="sql";const $=id=>document.getElementById(id);
+const samples={sql:"CREATE TABLE products (id INTEGER, name TEXT, price REAL);\nINSERT INTO products VALUES (1, 'Rice', 2500), (2, 'Beans', 1800);\nCREATE TABLE sales (id INTEGER, product_id INTEGER, qty INTEGER);\nINSERT INTO sales (id, product_id, qty) VALUES (1, 1, 3);",
+json:JSON.stringify([{id:1,name:"Rice",price:2500,stock:{qty:40}},{id:2,name:"Beans",price:1800,stock:{qty:25}}],null,2)};
+function setMode(m){mode=m;$("tabSql").setAttribute("aria-selected",m==="sql");$("tabJson").setAttribute("aria-selected",m==="json");
+$("inputLabel").textContent=m==="sql"?"Paste SQL dump, or choose a .sql file":"Paste JSON, or choose a .json file";
+$("file").accept=m==="sql"?".sql,.txt":".json,.txt";$("preview").style.display="none"}
+$("tabSql").onclick=()=>setMode("sql");$("tabJson").onclick=()=>setMode("json");
+$("sampleBtn").onclick=()=>{$("input").value=samples[mode]};
+$("file").onchange=async e=>{const f=e.target.files[0];if(!f)return;if(f.size>10*1024*1024){show("File is over the 10 MiB converter limit.");return}$("input").value=await f.text()};
+function parse(){return mode==="sql"?parseSQLInput($("input").value):parseJSONInput($("input").value)}
+function show(t){const p=$("preview");p.textContent=t;p.style.display="block"}
+$("previewBtn").onclick=()=>{try{const r=parse();show(r.lobbies.map(l=>`${l.name}: ${l.rows} records\n${JSON.stringify(Object.values(l.yaps).slice(0,3),null,2)}`).join("\n\n")+(r.skipped.length?`\n\nSkipped statements (${r.skipped.length}):\n`+r.skipped.join("\n"):""))}catch(e){show(e.message)}};
+$("downloadBtn").onclick=async()=>{try{const r=parse(),project=projectFromLobbies($("project").value,r.lobbies),text=await sealProject(project,$("pass").value);
+const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type:"text/plain"}));a.download=($("project").value.trim()||"imported").replace(/[^\w-]+/g,"-").toLowerCase()+".rizz";a.click();URL.revokeObjectURL(a.href);
+show("Done. Encrypted .rizz downloaded. Keep the passphrase safe, there is no recovery.")}catch(e){show(e.message)}};
+const t=$("navToggle"),m=$("mobileMenu");t.onclick=()=>{const o=m.classList.toggle("open");t.setAttribute("aria-expanded",o)};
+</script></body></html>
