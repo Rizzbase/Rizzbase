@@ -11,7 +11,7 @@ Local encrypted document database for Node, Python and Go. No account and no ser
   <a href="https://rizzbase.tech"><strong>Try the live playground</strong></a> ·
   <a href="#60-second-quick-start"><strong>Quick start</strong></a> ·
   <a href="https://apps.microsoft.com/detail/9NQ8QR91VZ52"><strong>Studio on Microsoft Store</strong></a> ·
-  <a href="docs/node-sdk.md"><strong>Docs</strong></a>
+  <a href="docs/node-sdk.md"><strong>Docs</strong></a> ·   <a href="https://www.rizzbase.tech/sdks/"><strong>All SDKs</strong></a> ·   <a href="https://www.rizzbase.tech/tools/"><strong>Tools</strong></a> ·   <a href="https://www.rizzbase.tech/electron-store/"><strong>Electron store guide</strong></a>
 </p>
 
 <p align="center"><img src="docs/assets/demo.svg" alt="Terminal showing npm install rizzbase, running the quick start, and the local journal.rizz file." width="760" /></p>
