@@ -1,10 +1,12 @@
 # SDKs in other languages
 
+Python, Go, Ruby, React Native, Node and Rust SDKs are available.
 Install the engine separately, or explicitly call the SDK install helper;
-no SDK downloads it automatically. The official Go, Node.js,
-and Python SDKs provide language-specific APIs and binary resolution, but all
-use the same protocol: one JSON request on stdin and one JSON response on
-stdout. The CLI reference is the behavioral specification.
+no SDK downloads it automatically. The Go, Node.js and Python SDKs provide
+language specific APIs and binary resolution over the same protocol: one JSON
+request on stdin and one JSON response on stdout. Ruby, React Native and Rust
+read and write the sealed V1 file directly. The CLI reference is the
+behavioral specification.
 
 ## Status
 
@@ -13,6 +15,9 @@ stdout. The CLI reference is the behavioral specification.
 | Node.js / TypeScript | Stable V1; V2 preview | `npm install rizzbase`, [Node.js SDK](https://github.com/Rizzbase/node) |
 | Python | Stable V1; V2 preview | [Python SDK](https://github.com/Rizzbase/python); install from `python/`; Python 3.10+; explicit install helper only |
 | Go | Official V1; V2 preview | Process SDK, `go get github.com/pazti/Rizz-Base/sdk/go`; [Go SDK](https://github.com/Rizzbase/go) |
+| Ruby | V1 | `gem install rizzbase`; whole file in memory, 64 MiB limit |
+| React Native | V1 | `npm install rizzbase-react-native`; native adapter not device tested yet, development build required |
+| Rust | V1 | GitHub install for now; crates.io publish is not live yet |
 
 The Python package is under [`python/`](../python/README.md). The Node.js,
 Python, and Go SDKs share the same engine protocol and offline fixtures in

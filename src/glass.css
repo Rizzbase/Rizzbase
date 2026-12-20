@@ -1016,3 +1016,15 @@ html[data-theme="dark"] .cloud-info{background:rgba(47,216,196,.09);border-color
   .cloud-create label{flex:none;width:100%}
   .cloud-create label>input,.cloud-create label>select{min-height:52px}
 }
+
+/* Tidy pass 2026-12-20: nav fit, menu rows, mobile edges, table scan */
+.glass-site .nav{max-width:min(1280px,calc(100vw - 32px))}
+.glass-site .nav a.link{padding:10px 9px}
+@media (max-width:1560px){.glass-site .nav .ext-link{display:none}}
+.mobile-menu a .arr{white-space:nowrap;text-align:right}
+@media (max-width:640px){
+  .glass-site .hero{padding-left:20px;padding-right:20px}
+  .compare-table{min-width:680px}
+}
+.compare-table tbody th,.compare-table thead th:first-child{position:sticky;left:0;background:var(--glass-fill);z-index:1}
+.compare-table thead th:first-child{background:var(--fill)}
