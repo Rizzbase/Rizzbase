@@ -225,18 +225,12 @@
   .copybtn{border:1px solid var(--glass-border); background:var(--ink); color:#fff; font-family:inherit; font-weight:800; font-size:13.5px; padding:11px 18px; border-radius:12px; cursor:pointer; min-height:44px;}
   @media (max-width:900px){ .dev{grid-template-columns:minmax(0,1fr);} }
 
-  /* SDK cards */
-  .sdks{display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin-top:44px;}
-  .sdk{padding:28px;}
-  .sdk .top{display:flex; align-items:center; gap:13px;}
-  .sdk .glyph{width:46px;height:46px;flex:none;display:block;}
-  .sdk .glyph svg{width:46px;height:46px;display:block;}
-  .sdk h3{margin:0; font-size:19px;}
-  .sdk small{color:var(--text-faint); font-weight:700; font-size:12.5px;}
-  .sdk p{font-size:14.5px; line-height:1.65; color:var(--text-soft); font-weight:500; margin:14px 0 0;}
-  .sdk .foot{margin-top:18px; padding-top:16px; border-top:1px solid var(--line); font-family:"JetBrains Mono",monospace; font-size:12.5px; color:var(--text-soft); display:flex; justify-content:space-between; gap:8px;}
-  .sdk .foot b{color:var(--accent); font-family:"Manrope",sans-serif; font-size:12.5px;}
-  @media (max-width:860px){ .sdks{grid-template-columns:1fr;} }
+  /* SDK banner */
+  .sdk-banner{display:flex; align-items:center; justify-content:space-between; gap:24px; margin-top:44px; padding:32px;}
+  .sdk-banner h3{margin:0; font-size:24px; letter-spacing:-.01em;}
+  .sdk-banner p{font-size:15.5px; line-height:1.65; color:var(--text-soft); font-weight:500; margin:10px 0 0;}
+  .sdk-banner .btn{flex:none;}
+  @media (max-width:700px){ .sdk-banner{flex-direction:column; align-items:flex-start; padding:28px;} .sdk-banner .btn{width:100%; justify-content:center;} }
 
   /* security */
   .sec-grid{display:grid; grid-template-columns:1.05fr 1fr; gap:14px; margin-top:44px;}
