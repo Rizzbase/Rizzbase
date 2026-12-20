@@ -5,27 +5,39 @@
 <link rel="canonical" href="https://www.rizzbase.tech/tools/"><meta name="robots" content="index, follow">
 <link rel="icon" type="image/svg+xml" href="/brand/rizzbase-mark-light.svg"><link rel="stylesheet" href="/seo.css">
 <style>
-.tool{max-width:980px;margin:44px auto 0;padding:28px;border-radius:28px;background:var(--glass);border:1px solid var(--edge);box-shadow:var(--shadow);backdrop-filter:blur(22px) saturate(160%)}
-.tabs{display:flex;gap:8px;flex-wrap:wrap}.tabs button,.sample{border:1px solid var(--edge);background:rgba(255,255,255,.65);border-radius:999px;padding:11px 18px;font-weight:800;cursor:pointer;color:var(--ink)}
-.tabs button[aria-selected="true"]{background:var(--ink);color:#fff}
-label{display:block;font-weight:800;margin:20px 0 8px}textarea,input[type=text],input[type=password]{width:100%;box-sizing:border-box;border:1px solid var(--edge);border-radius:16px;padding:14px 16px;font:inherit;background:rgba(255,255,255,.8);color:var(--ink)}
-textarea{min-height:220px;font-family:"JetBrains Mono",monospace;font-size:13px;line-height:1.55}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.note{color:var(--soft);line-height:1.65}
-#preview{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--ink);color:#EFFFF9;border-radius:16px;padding:16px;font-family:"JetBrains Mono",monospace;font-size:13px;line-height:1.6;display:none}
-.actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:22px}.actions button{border:0;border-radius:999px;padding:14px 22px;font-weight:900;cursor:pointer}
-.primary{background:var(--ink);color:#fff}.ghost{background:var(--mint);color:var(--deep)}
-@media(max-width:700px){.grid{grid-template-columns:1fr}.tool{padding:22px}.actions button{width:100%}}
-.mobile-menu{display:none;max-width:980px;margin:10px auto 0;padding:12px;border-radius:24px;background:rgba(255,255,255,.82);border:1px solid rgba(0,0,0,.08);box-shadow:0 24px 60px rgba(60,50,20,.14);backdrop-filter:blur(20px)}.mobile-menu.open{display:block}.mobile-menu a{display:flex;justify-content:space-between;gap:16px;padding:14px 16px;border-radius:16px;color:#14201b;font-weight:800;text-decoration:none}.mobile-menu a span{color:#5b6b63;font-weight:600;font-size:14px;white-space:nowrap}.nav-toggle{display:none}@media(max-width:760px){.nav .link{display:none}.nav-toggle{display:inline-flex}}
+.tool{max-width:980px;margin:34px auto 0;padding:clamp(22px,4vw,38px);border-radius:32px;background:linear-gradient(145deg,rgba(255,255,255,.95),rgba(255,255,255,.8));border:1px solid var(--edge);box-shadow:var(--shadow);backdrop-filter:blur(24px) saturate(165%)}
+.tool-head{display:flex;justify-content:space-between;gap:18px;align-items:flex-start;flex-wrap:wrap;margin-bottom:22px}
+.tool-head h2{font-family:Newsreader,Georgia,serif;font-weight:500;font-size:clamp(30px,4vw,42px);line-height:1.05;margin:0}
+.tool-head p{color:var(--soft);line-height:1.6;margin:8px 0 0;max-width:560px;font-weight:500}
+.chips{display:flex;gap:8px;flex-wrap:wrap}.chips span{padding:8px 13px;border-radius:999px;background:var(--mint);color:var(--deep);font-size:13px;font-weight:800}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;padding:6px;border-radius:999px;background:rgba(17,22,19,.06);width:fit-content;max-width:100%}
+.tabs button{border:0;background:transparent;border-radius:999px;padding:11px 18px;font-weight:800;cursor:pointer;color:var(--soft);font:inherit}
+.tabs button[aria-selected="true"]{background:var(--ink);color:#fff;box-shadow:0 10px 22px rgba(17,22,19,.2)}
+.sample{margin-left:auto}
+label{display:block;font-weight:800;margin:22px 0 9px;font-size:15px}
+textarea,input[type=text],input[type=password]{width:100%;box-sizing:border-box;border:1px solid rgba(17,22,19,.1);border-radius:18px;padding:15px 17px;font:inherit;background:rgba(255,255,255,.86);color:var(--ink);box-shadow:inset 0 1px 0 #fff}
+textarea{min-height:210px;font-family:"JetBrains Mono",monospace;font-size:13px;line-height:1.6;resize:vertical}
+textarea::placeholder{color:#7a8780}
+.drop{display:flex;align-items:center;gap:16px;padding:18px;border:1.5px dashed rgba(0,169,157,.45);border-radius:20px;background:rgba(223,246,236,.45);cursor:pointer}
+.drop:hover,.drop.over{background:rgba(223,246,236,.85);border-color:var(--teal)}
+.drop-icon{width:48px;height:48px;flex:0 0 auto;border-radius:15px;display:grid;place-items:center;background:var(--ink);color:#fff}
+.drop strong{display:block}.drop span{color:var(--soft);font-size:14px;line-height:1.5}
+.drop input{position:absolute;opacity:0;width:1px;height:1px;overflow:hidden}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.note{color:var(--soft);line-height:1.65;font-weight:500}
+#preview{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--ink);color:#EFFFF9;border-radius:20px;padding:18px;font-family:"JetBrains Mono",monospace;font-size:13px;line-height:1.65;display:none;box-shadow:0 18px 40px rgba(17,22,19,.18)}
+.actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:24px}.actions button{border:0;border-radius:999px;padding:15px 24px;font-weight:900;cursor:pointer;font:inherit}
+.primary{background:var(--ink);color:#fff;box-shadow:0 14px 30px rgba(17,22,19,.22)}.primary:hover{background:var(--deep)}
+.ghost{background:var(--mint);color:var(--deep)}
+@media(max-width:700px){.grid{grid-template-columns:1fr}.tool{border-radius:26px}.actions button{width:100%}.tabs{width:100%}.tabs button{flex:1;padding:11px 6px;font-size:13.5px;white-space:nowrap}.sample{margin-left:0}}
 </style></head><body>
-<div class="nav-shell"><nav class="nav" aria-label="Main"><a class="brand" href="/"><img src="/brand/rizzbase-mark-light.svg" alt="">Rizzbase</a><a class="link" href="/sdks/">SDKs</a><a class="link" href="/tools/">Tools</a><a class="link" href="/compare">Compare</a><a class="link" href="/docs/overview">Docs</a><a class="link" href="https://github.com/Rizzbase">GitHub</a><a class="cta" href="/apply">Early access</a><button class="nav-toggle" id="navToggle" type="button" aria-expanded="false" aria-controls="mobileMenu">Menu</button></nav>
-<div class="mobile-menu" id="mobileMenu"><a href="/">Home <span>Features and story</span></a><a href="/sdks/">SDKs <span>View our SDKs</span></a><a href="/tools/">Tools <span>Convert to .rizz</span></a><a href="/compare">Compare <span>SQLite and SQLCipher</span></a><a href="/docs/overview">Docs <span>Guides</span></a><a href="/apply">Early access <span>Apply for cloud</span></a></div></div>
+<div class="nav-shell"><nav class="nav" aria-label="Main"><a class="brand" href="/"><img src="/brand/rizzbase-mark-light.svg" alt="">Rizzbase</a><a class="link" href="/sdks/">SDKs</a><a class="link" href="/tools/">Tools</a><a class="link" href="/compare">Compare</a><a class="link" href="/docs/overview">Docs</a><a class="link" href="/electron-store/">Guides</a><a class="link" href="https://github.com/Rizzbase">GitHub</a><button class="nav-toggle" id="navToggle" type="button" aria-expanded="false" aria-controls="mobileMenu">Menu <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><a class="cta" href="https://apps.microsoft.com/detail/9NQ8QR91VZ52">Get Studio</a></nav><div class="mobile-menu" id="mobileMenu"><a href="/">Home <span>Features and story</span></a><a href="/sdks/">SDKs <span>View our SDKs</span></a><a href="/tools/">Tools <span>SQL and JSON converters</span></a><a href="/compare">Compare <span>SQLite and SQLCipher</span></a><a href="/docs/overview">Docs <span>Guides</span></a><a href="/electron-store/">Guides <span>Ranking pages</span></a><a href="/pricing">Pricing <span>Free local use</span></a><a href="/apply">Early access <span>Apply for cloud</span></a><a href="https://github.com/Rizzbase">GitHub <span>Source</span></a></div></div>
 <main><section class="hero wrap"><span class="badge"><i></i>TOOLS</span><h1>SQL or JSON in. One sealed file out.</h1>
-<p class="sub">Convert a SQL dump or JSON records to an encrypted .rizz file, right in your browser. Nothing is uploaded. Your database. Your device. Your keys.</p><p class="sub">Next step: open the converted file with an <a href="/sdks/">SDK</a>, or read the <a href="/electron-store/">Electron store alternative guide</a> if you are replacing an Electron store.</p></section>
-<div class="wrap"><section class="tool" aria-label="Converter">
+<p class="sub">Convert a SQL dump or JSON records to an encrypted .rizz file, right in your browser. Nothing is uploaded. Your database. Your device. Your keys.</p></section>
+<div class="wrap"><section class="tool" aria-label="Converter"><div class="tool-head"><div><h2>Convert on this device</h2><p>Paste records or drop a file. Preview first, seal with your passphrase, download one encrypted file.</p></div><div class="chips"><span>Browser only</span><span>Nothing uploaded</span><span>AES 256 GCM</span></div></div>
 <div class="tabs" role="tablist"><button id="tabSql" role="tab" aria-selected="true">SQL to .rizz</button><button id="tabJson" role="tab" aria-selected="false">JSON to .rizz</button><button class="sample" id="sampleBtn" type="button">Load sample</button></div>
 <label for="input" id="inputLabel">Paste SQL dump, or choose a .sql file</label>
 <textarea id="input" spellcheck="false" placeholder="CREATE TABLE products (id INTEGER, name TEXT, price REAL); INSERT INTO products VALUES (1, 'Rice', 2500);"></textarea>
-<label for="file">File, 10 MiB limit, read on this device only</label><input id="file" type="file" accept=".sql,.json,.txt">
+<label>Or drop a file here</label><label class="drop" id="dropZone" for="file"><span class="drop-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0 4 4m-4-4L8 8"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></span><span><strong id="fileName">Choose a file or drop it here</strong><span>10 MiB limit. Read on this device only, never uploaded.</span></span><input id="file" type="file" accept=".sql,.json,.txt"></label>
 <div class="grid"><div><label for="project">Project name</label><input id="project" type="text" value="Imported project"></div>
 <div><label for="pass">Passphrase, no recovery if lost</label><input id="pass" type="password" autocomplete="new-password"></div></div>
 <p class="note">SQL support covers CREATE TABLE and INSERT from SQLite and MySQL style dumps. Other statements are listed as skipped, never guessed. JSON arrays become records, nested objects stay as document fields. Output limit is 64 MiB.</p>
@@ -46,12 +58,13 @@ $("inputLabel").textContent=m==="sql"?"Paste SQL dump, or choose a .sql file":"P
 $("file").accept=m==="sql"?".sql,.txt":".json,.txt";$("preview").style.display="none"}
 $("tabSql").onclick=()=>setMode("sql");$("tabJson").onclick=()=>setMode("json");
 $("sampleBtn").onclick=()=>{$("input").value=samples[mode]};
-$("file").onchange=async e=>{const f=e.target.files[0];if(!f)return;if(f.size>10*1024*1024){show("File is over the 10 MiB converter limit.");return}$("input").value=await f.text()};
+$("file").onchange=async e=>{const f=e.target.files[0];if(!f)return;$("fileName").textContent=f.name;if(f.size>10*1024*1024){show("File is over the 10 MiB converter limit.");return}$("input").value=await f.text()};
 function parse(){return mode==="sql"?parseSQLInput($("input").value):parseJSONInput($("input").value)}
 function show(t){const p=$("preview");p.textContent=t;p.style.display="block"}
 $("previewBtn").onclick=()=>{try{const r=parse();show(r.lobbies.map(l=>`${l.name}: ${l.rows} records\n${JSON.stringify(Object.values(l.yaps).slice(0,3),null,2)}`).join("\n\n")+(r.skipped.length?`\n\nSkipped statements (${r.skipped.length}):\n`+r.skipped.join("\n"):""))}catch(e){show(e.message)}};
 $("downloadBtn").onclick=async()=>{try{const r=parse(),project=projectFromLobbies($("project").value,r.lobbies),text=await sealProject(project,$("pass").value);
 const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type:"text/plain"}));a.download=($("project").value.trim()||"imported").replace(/[^\w-]+/g,"-").toLowerCase()+".rizz";a.click();URL.revokeObjectURL(a.href);
 show("Done. Encrypted .rizz downloaded. Keep the passphrase safe, there is no recovery.")}catch(e){show(e.message)}};
+const dz=$("dropZone");["dragover","dragenter"].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.add("over")}));["dragleave","drop"].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.remove("over")}));dz.addEventListener("drop",e=>{const f=e.dataTransfer.files[0];if(f){$("file").files=e.dataTransfer.files;$("file").dispatchEvent(new Event("change"))}});
 const t=$("navToggle"),m=$("mobileMenu");t.onclick=()=>{const o=m.classList.toggle("open");t.setAttribute("aria-expanded",o)};
-</script></body></html>
+</script><script>var t=document.getElementById("navToggle"),m=document.getElementById("mobileMenu");if(t&&m)t.addEventListener("click",function(){var o=m.classList.toggle("open");t.setAttribute("aria-expanded",o?"true":"false")});</script></body></html>
