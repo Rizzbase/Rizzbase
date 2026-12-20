@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rizzbase SDKs | Python, Go, Ruby, React Native, Node and Rust</title>
+<meta name="description" content="Install Rizzbase SDKs for Python, Go, Ruby, React Native, Node and Rust. One encrypted .rizz file on your device. The database that never phones home.">
+<link rel="canonical" href="https://www.rizzbase.tech/sdks/">
+<meta name="robots" content="index, follow">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Rizzbase">
+<meta property="og:title" content="Rizzbase SDKs">
+<meta property="og:description" content="Python, Go, Ruby, React Native, Node and Rust SDKs for one encrypted local file.">
+<meta property="og:url" content="https://www.rizzbase.tech/sdks/">
+<meta property="og:image" content="https://www.rizzbase.tech/og-image.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="/brand/rizzbase-mark-light.svg">
+<link rel="stylesheet" href="/seo.css">
+<style>
+.sdk-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-top:54px}
+.sdk-card{min-width:0;padding:30px;border-radius:28px;background:var(--glass);border:1px solid var(--edge);box-shadow:var(--shadow);backdrop-filter:blur(22px) saturate(160%)}
+.sdk-card h2{font-family:Newsreader,Georgia,serif;font-weight:500;font-size:36px;line-height:1.05;margin:14px 0 10px}
+.sdk-card p{color:var(--soft);line-height:1.65;font-size:16px}
+.sdk-meta{display:flex;gap:8px;flex-wrap:wrap}
+.sdk-meta span{padding:7px 12px;border-radius:999px;background:var(--mint);color:var(--deep);font-size:13px;font-weight:800}
+.sdk-card pre{overflow:auto;padding:16px 18px;border-radius:16px;background:var(--ink);color:#EFFFF9;font-family:"JetBrains Mono",monospace;font-size:14px;line-height:1.6}
+.sdk-links{display:flex;gap:16px;flex-wrap:wrap;margin-top:16px}
+.sdk-note{max-width:920px;margin:28px auto 0;padding:26px 30px;border-radius:24px;background:var(--glass);border:1px solid var(--edge);box-shadow:var(--shadow);color:var(--soft);line-height:1.7}
+@media(max-width:760px){.sdk-grid{grid-template-columns:minmax(0,1fr)}.sdk-card{padding:24px}}
+</style>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"CollectionPage","name":"Rizzbase SDKs","url":"https://www.rizzbase.tech/sdks/","publisher":{"@type":"Organization","name":"Rizzbase","url":"https://www.rizzbase.tech/"}}</script>
+</head>
+<body>
+<div class="nav-shell"><nav class="nav" aria-label="Main"><a class="brand" href="/"><img src="/brand/rizzbase-mark-light.svg" alt="">Rizzbase</a><a class="link" href="/sdks/">SDKs</a><a class="link" href="/compare">Compare</a><a class="link" href="/docs/overview">Docs</a><a class="link" href="/electron-store/">Guides</a><a class="link" href="https://github.com/Rizzbase">GitHub</a><a class="cta" href="/apply">Early access</a></nav></div>
+<main>
+<section class="hero wrap"><span class="badge"><i></i>SDKS</span><h1>One encrypted file. Your language.</h1><p class="sub">Rizzbase is a local encrypted document database. Pick Python, Go, Ruby, React Native, Node or Rust, install in one line, and keep records sealed on the device. Your database. Your device. Your keys.</p><div class="actions"><a class="btn btn-dark" href="/docs/overview">Read the docs</a><a class="btn btn-glass" href="https://github.com/Rizzbase">View on GitHub</a></div></section>
+<div class="wrap">
+<section class="sdk-grid" aria-label="Rizzbase SDK list">
+
+<article class="sdk-card"><div class="sdk-meta"><span>Python</span><span>PyPI 1.2.0</span><span>Ready</span></div><h2>Python SDK</h2><p>Best for field tools, clinic notes, school records and private offline apps. Install the engine separately first, then keep it on PATH or set RIZZBASE_BINARY.</p><pre><code>python -m pip install rizzbase</code></pre><p>Honest limits: whole file in memory, 64 MiB SDK limit, no SQL joins, no passphrase recovery.</p><div class="sdk-links"><a href="https://pypi.org/project/rizzbase/">PyPI</a><a href="https://github.com/Rizzbase/python">GitHub</a><a href="/python-sdk/">Python guide</a></div></article>
+
+<article class="sdk-card"><div class="sdk-meta"><span>Go</span><span>Official</span><span>Ready</span></div><h2>Go SDK</h2><p>Best for desktop tools, local services and builders who want the reference engine close to hand.</p><pre><code>go get github.com/pazti/Rizz-Base/sdk/go</code></pre><p>Honest limits: process based SDK, whole file model in V1, no SQL joins, no passphrase recovery.</p><div class="sdk-links"><a href="https://github.com/Rizzbase/go">GitHub</a><a href="/go-sdk/">Go guide</a></div></article>
+
+<article class="sdk-card"><div class="sdk-meta"><span>Ruby</span><span>RubyGems 0.1.0</span><span>Ready</span></div><h2>Ruby SDK</h2><p>Best for Ruby and Rails builders who want sealed local records with no engine binary to install.</p><pre><code>gem install rizzbase</code></pre><p>Honest limits: V1 only, whole file in memory, 64 MiB limit, no query builder, no passphrase recovery.</p><div class="sdk-links"><a href="https://rubygems.org/gems/rizzbase">RubyGems</a><a href="https://github.com/Rizzbase/ruby">GitHub</a><a href="/ruby-sdk/">Ruby guide</a></div></article>
+
+<article class="sdk-card"><div class="sdk-meta"><span>React Native</span><span>0.1.0</span><span>GitHub install</span></div><h2>React Native SDK</h2><p>Best for offline first phone apps where sales, stock and savings records must survive bad network.</p><pre><code>npm install github:Rizzbase/react-native
+npm install react-native-quick-crypto react-native-fs</code></pre><p>Honest limits: npm publish is not live yet, native adapter is not device tested yet, development build required, Expo Go does not work.</p><div class="sdk-links"><a href="https://github.com/Rizzbase/react-native">GitHub</a></div></article>
+
+<article class="sdk-card"><div class="sdk-meta"><span>Node</span><span>npm 1.2.0</span><span>Ready</span></div><h2>Node SDK</h2><p>Best for Electron, desktop and offline Node apps with private document records.</p><pre><code>npm install rizzbase</code></pre><p>Honest limits: Node 20 or newer, engine install step is explicit, whole file in memory, 64 MiB SDK limit.</p><div class="sdk-links"><a href="https://www.npmjs.com/package/rizzbase">npm</a><a href="https://github.com/Rizzbase/node">GitHub</a><a href="/node-sdk/">Node guide</a></div></article>
+
+<article class="sdk-card"><div class="sdk-meta"><span>Rust</span><span>0.1.0</span><span>GitHub install</span></div><h2>Rust SDK</h2><p>Best for Rust builders who want pure V1 file access with strong local control.</p><pre><code>[dependencies]
+rizzbase = { git = "https://github.com/Rizzbase/rust" }
+serde_json = "1"</code></pre><p>Honest limits: crates.io publish is not live yet, V1 only, whole file in memory, 64 MiB limit, no query builder.</p><div class="sdk-links"><a href="https://github.com/Rizzbase/rust">GitHub</a><a href="/rust-sdk/">Rust guide</a></div></article>
+
+</section>
+<p class="sdk-note">Every SDK reads and writes the same sealed V1 file shape where its limits allow. Encryption is AES 256 GCM with PBKDF2 HMAC SHA256 at 600000 rounds. Lose the passphrase and the data stays sealed. That is the point.</p>
+<p class="tagline">The database that <span>never phones home.</span></p>
+</div>
+</main>
+<footer><div class="wrap"><div class="foot"><div class="foot-grid"><div><a class="brand" href="/"><img src="/brand/rizzbase-mark-light.svg" alt="">Rizzbase</a><p>The database that never phones home.<br>Your database. Your device. Your keys.</p></div><div><h2>GUIDES</h2><a href="/electron-store/">Electron store alternative</a><a href="/local-storage/">Local storage</a><a href="/indexeddb/">IndexedDB</a><a href="/crdt/">CRDT</a><a href="/database-file/">Database file</a></div><div><h2>SDKS</h2><a href="/sdks/">All SDKs</a><a href="/python-sdk/">Python SDK</a><a href="/go-sdk/">Go SDK</a><a href="/ruby-sdk/">Ruby SDK</a><a href="/node-sdk/">Node SDK</a><a href="/rust-sdk/">Rust SDK</a></div><div><h2>COMPARE</h2><a href="/compare">SQLite and SQLCipher</a><a href="/rxdb-alternative/">RxDB alternative</a><a href="/turso-alternative/">Turso alternative</a><a href="mailto:hello@rizzbase.tech">hello@rizzbase.tech</a></div></div><div class="foot-base"><span>Rizzbase. Local encrypted document database.</span><span>One file. Total encryption. Zero servers.</span></div></div></div></footer>
+</body>
+</html>
