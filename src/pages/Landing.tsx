@@ -192,7 +192,7 @@ export default function Landing({ theme, toggle, go }: PageProps) {
             </h2>
             <p>
               Start with the SDK, inspect a project in Studio, and read the
-              limits before you trust the database with real data.
+              limits before you trust the database with real data. Prefer the SDK over an Electron store app — see our <a href="/electron-store/">Electron store alternative guide</a>.
             </p>
           </div>
           <div className="closing-actions">
