@@ -2,7 +2,7 @@
 
 > Rizzbase is a local encrypted document database. V1 projects are one encrypted .rizz file on the user device. The database that never phones home. Your database. Your device. Your keys.
 
-SDKs cover Python, Go, Ruby, React Native, Node and Rust. Python is on PyPI, Ruby 0.1.0 is live on RubyGems, React Native installs from GitHub until npm publish, and Rust installs from GitHub until crates.io publish. Rizzbase Studio is live in the Microsoft Store. Local use needs no account and no server. Encryption uses AES 256 GCM with PBKDF2 HMAC SHA256 at 600000 rounds for the V1 file format. Rizzbase Cloud is in early access testing with a ciphertext only principle. Builders can apply at https://rizzbase.tech/apply. No public cloud launch claim is made here.
+SDKs cover Python, Go, Ruby, React Native, Node and Rust. Python is on PyPI, Ruby 0.1.0 is live on RubyGems, React Native 0.1.0 is live on npm, and Rust installs from GitHub until crates.io publish. Rizzbase Studio is live in the Microsoft Store. Local use needs no account and no server. Encryption uses AES 256 GCM with PBKDF2 HMAC SHA256 at 600000 rounds for the V1 file format. Rizzbase Cloud is in early access testing with a ciphertext only principle. Builders can apply at https://rizzbase.tech/apply. No public cloud launch claim is made here.
 
 ## Main pages
 
@@ -15,6 +15,7 @@ SDKs cover Python, Go, Ruby, React Native, Node and Rust. Python is on PyPI, Rub
 
 ## SDK pages
 
+- [Tools](https://www.rizzbase.tech/tools/): Browser only SQL to .rizz and JSON to .rizz converters. Files never leave the device.
 - [All SDKs](https://www.rizzbase.tech/sdks/): Install commands for Python, Go, Ruby, React Native, Node and Rust.
 - [Node SDK](https://www.rizzbase.tech/node-sdk/)
 - [Python SDK](https://www.rizzbase.tech/python-sdk/)
