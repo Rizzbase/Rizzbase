@@ -138,6 +138,8 @@ export interface EntitlementRow {
   bachs_subscription_id: string | null;
   last_event_at: string | null;
   updated_at: string;
+  override_project_limit?: number | null;
+  override_storage_limit_bytes?: number | null;
 }
 
 // Access follows the stored state, read at request time. A lapsed plan
@@ -171,7 +173,12 @@ export function entitlementIsPro(
 }
 
 export function limitsFor(row: EntitlementRow | null, now?: Date) {
-  return entitlementIsPro(row, now) ? PRO_LIMITS : FREE_LIMITS;
+  const base = entitlementIsPro(row, now) ? PRO_LIMITS : FREE_LIMITS;
+  if (!row) return base;
+  return {
+    projectLimit: row.override_project_limit && row.override_project_limit > 0 ? row.override_project_limit : base.projectLimit,
+    storageLimitBytes: row.override_storage_limit_bytes && row.override_storage_limit_bytes > 0 ? row.override_storage_limit_bytes : base.storageLimitBytes,
+  };
 }
 
 // --- Checkout --------------------------------------------------------------
