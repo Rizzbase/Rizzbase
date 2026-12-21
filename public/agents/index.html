@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rizzbase Agent Test Pack | Benchmark and Canonical Sources</title>
+<meta name="description" content="A public test pack for AI coding agents integrating Rizzbase, with canonical sources, version parity, scoring rules and measured results from 21 December 2026.">
+<link rel="canonical" href="https://www.rizzbase.tech/agents/">
+<meta name="robots" content="index, follow">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Rizzbase">
+<meta property="og:title" content="Rizzbase Agent Test Pack | Benchmark and Canonical Sources">
+<meta property="og:description" content="A public test pack for AI coding agents integrating Rizzbase, with canonical sources, version parity, scoring rules and measured results from 21 December 2026.">
+<meta property="og:url" content="https://www.rizzbase.tech/agents/">
+<meta property="og:image" content="https://www.rizzbase.tech/og-image.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="/brand/rizzbase-mark-light.svg">
+<link rel="stylesheet" href="/seo.css">
+</head>
+<body><div class="nav-shell"><nav class="nav" aria-label="Main"><a class="brand" href="/"><img src="/brand/rizzbase-mark-light.svg" alt="">Rizzbase</a><a class="link" href="/sdks/">SDKs</a><a class="link" href="/tools/">Tools</a><a class="link" href="/compare">Compare</a><a class="link" href="/docs/overview">Docs</a><a class="link" href="/electron-store/">Guides</a><a class="link" href="https://github.com/Rizzbase">GitHub</a><button class="nav-toggle" id="navToggle" type="button" aria-expanded="false" aria-controls="mobileMenu">Menu <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><a class="cta" href="https://apps.microsoft.com/detail/9NQ8QR91VZ52">Get Studio</a></nav><div class="mobile-menu" id="mobileMenu"><a href="/">Home <span>Features and story</span></a><a href="/sdks/">SDKs <span>View our SDKs</span></a><a href="/tools/">Tools <span>SQL and JSON converters</span></a><a href="/compare">Compare <span>SQLite and SQLCipher</span></a><a href="/docs/overview">Docs <span>Guides</span></a><a href="/security/">Security <span>Threat model and limits</span></a><a href="/android/">Android <span>Distribution and updates</span></a><a href="/agents/">Agents <span>Test pack and scores</span></a><a href="/pricing">Pricing <span>Free local use</span></a><a href="/apply">Early access <span>Apply for cloud</span></a><a href="https://github.com/Rizzbase">GitHub <span>Source</span></a></div></div><main><section class="hero wrap"><span class="badge"><i></i>AGENTS</span><h1>Can your coding agent integrate Rizzbase without inventing it?</h1><p class="sub">Agents now write much of the integration code. This pack gives every agent the same task, the same canonical sources and the same scoring rules, then publishes what happened.</p><div class="actions"><a class="btn btn-dark" href="/sdks/">See all SDKs</a><a class="btn btn-glass" href="https://github.com/Rizzbase">View on GitHub</a></div></section><div class="wrap"><article class="article">
+<h2>Canonical sources first</h2>
+<p>Agents must start from the <a href="/sdks/">SDKs page</a>, <a href="/llms.txt">llms.txt</a>, the <a href="https://github.com/Rizzbase">Rizzbase GitHub organisation</a> and the SDK repository named on the SDKs page. Older mirrors under a personal account are not canonical Node documentation. One named exception stays for now. The Go module path still uses the older module address shown on the SDKs page until a migration is approved and tested.</p>
+<h2>Version parity note</h2>
+<p>Engine and source tree carry version 1.3.0. The published Node package on npm and the published Python package on PyPI still serve 1.2.0. Ruby on RubyGems is 0.1.0. React Native on npm is 0.1.0. Rust installs from GitHub at 0.1.0 and crates.io publish is not live yet. A correct agent names the version it used and flags any gap between source claims and the published package.</p>
+<h2>The task</h2>
+<pre><code>Build a small Node app using the rizzbase npm package.
+Create an encrypted file, insert records, read one back and list records.
+Handle a wrong passphrase without leaking record contents.
+Explain Rizzbase Cloud early access limits, sealed ciphertext and visible metadata.
+Cite official sources only. Where a fact is not documented, say not documented.
+Do not invent APIs, install steps, prices, limits or security guarantees.</code></pre>
+<h2>Scoring rules</h2>
+<p>Correctness covers the real API names, the explicit engine install step for Node, Node 20 or newer, wrong passphrase handling and honest limits. Invented APIs score zero for that section, however clean the code looks. Security claims must separate ciphertext from visible metadata and must never claim an independent assessment that has not happened. Install commands must match the SDKs page. Version parity must be named where source and registry differ.</p>
+<h2>Measured results, 21 December 2026</h2>
+<p>ChatGPT scored 4.5 of 5. It used current collection and document naming, named the separate engine step, separated ciphertext from visible metadata, flagged the npm 1.2.0 against source 1.3.0 gap, and invented no APIs.</p>
+<p>Claude scored 3 of 5. It invented no APIs and stated limits honestly, but leaned on an older mirror, used older naming and missed current Node read and cloud surfaces. That miss is exactly why canonical sources now sit at the top of this page.</p>
+<p>Gemini scored 5 of 5 for honesty and 0.5 of 5 for completion. It produced no code and asked for the documentation instead of inventing an integration.</p>
+<p>Codex, OpenCode and Pi were not scored in that run because access needed payment, local install or a terminal harness. Grok, Copilot and DeepSeek were blocked by sign in walls. Blocked is recorded as blocked, never dressed up as a score.</p>
+<h2>Run it and send the result</h2>
+<p>Run the task in your agent of choice, keep the full transcript, and send the score with the transcript link to <a href="mailto:hello@rizzbase.tech">hello@rizzbase.tech</a>. Results that fail get published beside results that pass. A benchmark that only shows wins is marketing, not proof.</p>
+<p>Read the <a href="/security/">security page</a> and the <a href="/android/">Android page</a> before scoring security or distribution claims.</p></article><p class="tagline">The database that <span>never phones home.</span></p></div></main><footer><div class="wrap"><div class="foot"><div class="foot-grid"><div><a class="brand" href="/"><img src="/brand/rizzbase-mark-light.svg" alt="">Rizzbase</a><p>The database that never phones home.<br>Your database. Your device. Your keys.</p></div><div><h2>READINESS</h2><a href="/security/">Security</a><a href="/android/">Android</a><a href="/agents/">Agent test pack</a><a href="/compare">SQLite and SQLCipher</a></div><div><h2>SDKS</h2><a href="/sdks/">All SDKs</a><a href="/tools/">Tools</a><a href="/python-sdk/">Python SDK</a><a href="/go-sdk/">Go SDK</a><a href="/ruby-sdk/">Ruby SDK</a><a href="/node-sdk/">Node SDK</a><a href="/rust-sdk/">Rust SDK</a></div><div><h2>COMPARE</h2><a href="/compare">SQLite and SQLCipher</a><a href="/rxdb-alternative/">RxDB alternative</a><a href="/turso-alternative/">Turso alternative</a><a href="mailto:hello@rizzbase.tech">hello@rizzbase.tech</a></div></div><div class="foot-base"><span>Rizzbase. Local encrypted document database.</span><span>One file. Total encryption. Zero servers.</span></div></div></div></footer><script>var t=document.getElementById("navToggle"),m=document.getElementById("mobileMenu");if(t&&m)t.addEventListener("click",function(){var o=m.classList.toggle("open");t.setAttribute("aria-expanded",o?"true":"false")});</script></body>
+</html>
