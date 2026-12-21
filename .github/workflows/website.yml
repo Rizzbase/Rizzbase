@@ -10,8 +10,10 @@ on:
       - "package.json"
       - "pnpm-lock.yaml"
       - "public/**"
+      - "scripts/**"
       - "src/**"
       - "tsconfig.json"
+      - "vercel.json"
       - "vite.config.ts"
   pull_request:
     paths:
@@ -20,8 +22,10 @@ on:
       - "package.json"
       - "pnpm-lock.yaml"
       - "public/**"
+      - "scripts/**"
       - "src/**"
       - "tsconfig.json"
+      - "vercel.json"
       - "vite.config.ts"
   workflow_dispatch:
 
