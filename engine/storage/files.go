@@ -23,6 +23,18 @@ import (
 const MaxFileSize = 64 << 20
 const maxLockMetadataSize = 16 << 10
 
+// crashFaultHook is a narrow test seam for crash recovery proof tests. It is
+// unexported, so only tests in this package can set it, and it stays nil in
+// production. Stage names mark exact boundaries between write operations so a
+// child process can be killed there and recovery can be proven honestly.
+var crashFaultHook func(stage string)
+
+func crashPoint(stage string) {
+	if crashFaultHook != nil {
+		crashFaultHook(stage)
+	}
+}
+
 var (
 	ErrBusy       = errors.New("project is busy")
 	errLockTamper = errors.New("lock state cannot be recovered safely")
@@ -265,7 +277,7 @@ func Create(path, passphrase string, plaintext []byte) error {
 	if len(text) > MaxFileSize {
 		return errors.New("project exceeds the V1 file-size limit")
 	}
-	return writeAtomically(path, []byte(text), false)
+	return writeAtomicallyStage(path, []byte(text), false, "v1-create")
 }
 
 // Modify locks one project, decrypts its current contents, runs the caller's
@@ -347,7 +359,7 @@ func ModifyWithCommitHook(
 	if len(text) > MaxFileSize {
 		return errors.New("project exceeds the V1 file-size limit")
 	}
-	return writeAtomicallyWithCallbacks(path, text, true, nil, afterCommit)
+	return writeAtomicallyWithCallbacksStage(path, text, true, nil, afterCommit, "v1")
 }
 
 // AcquireProjectLock excludes engine writers while callers inspect a Project
@@ -444,7 +456,7 @@ func WriteAuxiliaryAtomic(path string, data []byte) error {
 	if len(data) > MaxFileSize {
 		return errors.New("auxiliary Project data exceeds the 64 MiB limit")
 	}
-	return writeAtomically(path, data, true)
+	return writeAtomicallyStage(path, data, true, "sidecar")
 }
 
 func Diagnose(path string) Diagnostics {
@@ -638,6 +650,7 @@ func acquireLock(lockPath string, metadata LockMetadata, wait time.Duration) (Lo
 		}
 		err = os.Mkdir(lockPath, 0700)
 		if err == nil {
+			crashPoint("lock-directory-created")
 			if err := writeLockMetadata(filepath.Join(lockPath, "lock.json"), metadata); err != nil {
 				cleanupErr := removeIncompleteLock(lockPath)
 				guardErr := guard.Close()
@@ -726,6 +739,7 @@ func writeLockMetadata(path string, metadata LockMetadata) error {
 		return err
 	}
 	temp := file.Name()
+	crashPoint("lock-metadata-temp-created")
 	cleanup := func(cause error) error {
 		removeErr := os.Remove(temp)
 		if removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
@@ -733,24 +747,37 @@ func writeLockMetadata(path string, metadata LockMetadata) error {
 		}
 		return cause
 	}
-	n, writeErr := file.Write(data)
-	if writeErr == nil && n != len(data) {
+	half := len(data) / 2
+	n, writeErr := file.Write(data[:half])
+	if writeErr == nil && n != half {
 		writeErr = io.ErrShortWrite
+	}
+	if writeErr == nil {
+		crashPoint("lock-metadata-partial-write")
+		var rest int
+		rest, writeErr = file.Write(data[half:])
+		if writeErr == nil && rest != len(data)-half {
+			writeErr = io.ErrShortWrite
+		}
 	}
 	if writeErr != nil {
 		closeErr := file.Close()
 		return cleanup(errors.Join(writeErr, closeErr))
 	}
+	crashPoint("lock-metadata-written-before-sync")
 	if err := file.Sync(); err != nil {
 		closeErr := file.Close()
 		return cleanup(errors.Join(err, closeErr))
 	}
+	crashPoint("lock-metadata-synced-before-close")
 	if err := file.Close(); err != nil {
 		return cleanup(err)
 	}
+	crashPoint("lock-metadata-closed-before-rename")
 	if err := os.Rename(temp, path); err != nil {
 		return cleanup(err)
 	}
+	crashPoint("lock-metadata-renamed")
 	return nil
 }
 
@@ -857,10 +884,16 @@ func removeOwnedLockUnderGuard(lockPath, token string) error {
 	if err := json.Unmarshal(data, &metadata); err != nil || metadata.Token != token {
 		return errors.New("lock ownership changed before cleanup")
 	}
+	crashPoint("lock-release-before-metadata-remove")
 	if err := os.Remove(filepath.Join(lockPath, "lock.json")); err != nil {
 		return err
 	}
-	return os.Remove(lockPath)
+	crashPoint("lock-release-after-metadata-remove")
+	if err := os.Remove(lockPath); err != nil {
+		return err
+	}
+	crashPoint("lock-release-after-directory-remove")
+	return nil
 }
 
 func listTempFiles(dir, lockPath string) ([]string, error) {
@@ -960,6 +993,10 @@ func writeAtomically(path string, data []byte, replace bool) error {
 	return writeAtomicallyBeforePublish(path, data, replace, nil)
 }
 
+func writeAtomicallyStage(path string, data []byte, replace bool, stage string) error {
+	return writeAtomicallyWithCallbacksStage(path, data, replace, nil, nil, stage)
+}
+
 func writeAtomicallyBeforePublish(path string, data []byte, replace bool, beforePublish func() error) error {
 	return writeAtomicallyWithCallbacks(path, data, replace, beforePublish, nil)
 }
@@ -971,29 +1008,45 @@ func writeAtomicallyWithCallbacks(
 	beforePublish func() error,
 	afterPublish func() error,
 ) error {
+	return writeAtomicallyWithCallbacksStage(path, data, replace, beforePublish, afterPublish, "atomic")
+}
+
+func writeAtomicallyWithCallbacksStage(
+	path string,
+	data []byte,
+	replace bool,
+	beforePublish func() error,
+	afterPublish func() error,
+	stage string,
+) error {
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, tempFilePrefix(path)+"*")
 	if err != nil {
 		return err
 	}
 	temp := f.Name()
+	crashPoint(stage + "-temp-created")
 	defer os.Remove(temp)
 	defer f.Close()
 	// CreateTemp uses 0600: only the owner can read/write the project on Unix.
-	if _, err := f.Write(data); err != nil {
+	if err := writeInChunks(f, data, stage); err != nil {
 		return err
 	}
+	crashPoint(stage + "-written-before-sync")
 	if err := f.Sync(); err != nil {
 		return err
 	}
+	crashPoint(stage + "-synced-before-close")
 	if err := f.Close(); err != nil {
 		return err
 	}
+	crashPoint(stage + "-closed-before-publish")
 	if beforePublish != nil {
 		if err := beforePublish(); err != nil {
 			return err
 		}
 	}
+	crashPoint(stage + "-before-publish")
 	if replace {
 		if err := os.Rename(temp, path); err != nil {
 			return fmt.Errorf("atomically replace project: %w", err)
@@ -1001,10 +1054,12 @@ func writeAtomicallyWithCallbacks(
 	} else if err := os.Link(temp, path); err != nil {
 		return fmt.Errorf("publish project (existing files are never overwritten): %w", err)
 	}
+	crashPoint(stage + "-published")
 	var afterPublishErr error
 	if afterPublish != nil {
 		afterPublishErr = afterPublish()
 	}
+	crashPoint(stage + "-directory-sync-before")
 	// Windows does not support syncing directories through os.File.Sync.
 	if runtime.GOOS != "windows" {
 		d, err := os.Open(dir)
@@ -1016,7 +1071,30 @@ func writeAtomicallyWithCallbacks(
 			return errors.Join(afterPublishErr, fmt.Errorf("file published but directory sync failed: %w", err))
 		}
 	}
+	crashPoint(stage + "-directory-sync-after")
 	return afterPublishErr
+}
+
+// writeInChunks writes data in bounded chunks. The partial write crash point
+// after the first chunk lets tests kill a writer with a genuinely partial
+// temporary file on disk. Chunking does not change the published bytes.
+func writeInChunks(file *os.File, data []byte, stage string) error {
+	const chunkSize = 32 << 10
+	for offset := 0; offset < len(data); {
+		end := min(offset+chunkSize, len(data))
+		n, err := file.Write(data[offset:end])
+		if err != nil {
+			return err
+		}
+		if n != end-offset {
+			return io.ErrShortWrite
+		}
+		offset = end
+		if offset < len(data) {
+			crashPoint(stage + "-partial-write")
+		}
+	}
+	return nil
 }
 
 func validatePath(path string) error {
