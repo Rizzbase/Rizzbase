@@ -1,6 +1,18 @@
 {
   "rewrites": [
     {
+      "source": "/compare",
+      "destination": "/compare/index.html"
+    },
+    {
+      "source": "/docs/overview",
+      "destination": "/docs/overview/index.html"
+    },
+    {
+      "source": "/pricing",
+      "destination": "/pricing/index.html"
+    },
+    {
       "source": "/((?!assets/|brand/|.*\\..*).*)",
       "destination": "/index.html"
     }
