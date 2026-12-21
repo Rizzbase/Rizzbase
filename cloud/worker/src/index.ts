@@ -4115,7 +4115,18 @@ async function loadEntitlement(
 ): Promise<EntitlementRow | null> {
   try {
     return await env.DB.prepare(
-      "SELECT user_id, plan_code, kind, status, currency, current_period_end, cancel_at_period_end, bachs_customer_id, bachs_subscription_id, last_event_at, updated_at FROM billing_entitlements WHERE user_id = ?"
+      `SELECT u.id AS user_id, COALESCE(b.plan_code, 'free') AS plan_code,
+              COALESCE(b.kind, 'pass') AS kind, COALESCE(b.status, 'free') AS status,
+              COALESCE(b.currency, 'NGN') AS currency, b.current_period_end,
+              COALESCE(b.cancel_at_period_end, 0) AS cancel_at_period_end,
+              b.bachs_customer_id, b.bachs_subscription_id, b.last_event_at,
+              COALESCE(b.updated_at, u.created_at) AS updated_at,
+              o.project_limit AS override_project_limit,
+              o.storage_limit_bytes AS override_storage_limit_bytes
+         FROM users u
+         LEFT JOIN billing_entitlements b ON b.user_id = u.id
+         LEFT JOIN account_limit_overrides o ON o.user_id = u.id
+        WHERE u.id = ?`
     )
       .bind(userId)
       .first<EntitlementRow>();
