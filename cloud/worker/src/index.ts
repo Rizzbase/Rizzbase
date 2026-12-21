@@ -74,6 +74,12 @@ import {
   type WebhookEvent,
 } from "./agentWebhooks.ts";
 import {
+  billingProofState, cleanChangeEventName, cleanFunctionName,
+  cleanFunctionTrigger, cleanHttpsUrl, cleanProviderName, cleanSitePath,
+  decodeBase64, manifestHash, siteContentType, verifyExternalJwt,
+  MAX_SITE_BYTES, MAX_SITE_FILES,
+} from "./edge.ts";
+import {
   cleanObjectId,
   decideObjectPut,
   objectR2Key,
@@ -184,7 +190,7 @@ const ALLOWED_ORIGINS = [
 ];
 const CORS_ALLOW_METHODS = "GET, POST, PUT, DELETE, OPTIONS";
 const CORS_ALLOW_HEADERS =
-  "Content-Type, X-Api-Key, X-App-Session, X-Expected-Version, X-Device-Id, If-Match, Range";
+  "Content-Type, X-Api-Key, X-App-Session, X-Expected-Version, X-Device-Id, X-Function-Secret, If-Match, Range";
 const CORS_EXPOSE_HEADERS =
   "X-Project-Version, X-Pack-Version, X-Base-Version, X-Object-Size, X-Object-Version, X-Object-Sha256, Content-Range, Accept-Ranges";
 
@@ -1440,28 +1446,47 @@ async function liveRoom(
   request: Request,
   env: Env,
   params: Record<string, string>,
-  auth: AuthContext | null
+  _auth: AuthContext | null
 ): Promise<Response> {
-  const { userId } = auth!;
-  const row = await loadProject(env, userId, params.id);
-  if (!row) {
-    return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  // Browsers cannot set headers on a WebSocket, so a one time ticket
+  // minted behind the gate may open the room. SDK clients keep using
+  // the API key header, and the gate check runs here for that path.
+  const ticket = new URL(request.url).searchParams.get("ticket");
+  let projectId: string | null = null;
+  if (ticket) {
+    const row = await env.DB.prepare(
+      "SELECT id, project_id FROM live_tickets WHERE token_hash = ? AND project_id = ? AND used_at IS NULL AND expires_at > datetime('now')"
+    ).bind(await hashApiKey(ticket), params.id).first<{ id: string; project_id: string }>().catch(() => null);
+    if (!row) return jsonError(401, "INVALID_API_KEY", "That live ticket is not active.");
+    const claim = await env.DB.prepare(
+      "UPDATE live_tickets SET used_at = datetime('now') WHERE id = ? AND used_at IS NULL"
+    ).bind(row.id).run();
+    if ((claim.meta.changes ?? 0) === 0) return jsonError(401, "INVALID_API_KEY", "That live ticket is not active.");
+    projectId = row.project_id;
+  } else {
+    const result = await authenticate(request, env);
+    if (result instanceof Response) return result;
+    if (result.agentKeyId || result.appUserId || result.projectKeyType) return forbidden();
+    const caller = await env.DB.prepare(
+      "SELECT email, must_change_password FROM users WHERE id = ?"
+    ).bind(result.userId).first<{ email: string; must_change_password: number }>();
+    if (cloudGateActive(env) && (!caller || !(await hasCloudAccess(env, caller.email, result.userId)))) {
+      return cloudGateError();
+    }
+    if (caller?.must_change_password) {
+      return jsonError(403, "PASSWORD_CHANGE_REQUIRED", "Change your temporary password before using Rizzbase Cloud.");
+    }
+    const row = await loadProject(env, result.userId, params.id);
+    if (!row) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+    projectId = row.id;
   }
   if (!env.ROOMS) {
-    return jsonError(
-      503,
-      "NOT_FOUND",
-      "Live notices are not bound on this deploy yet. Pull packs to catch up."
-    );
+    return jsonError(503, "NOT_FOUND", "Live notices are not bound on this deploy yet. Pull packs to catch up.");
   }
   if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
-    return jsonError(
-      400,
-      "VALIDATION_FAILED",
-      "Open this route as a WebSocket to receive live notices."
-    );
+    return jsonError(400, "VALIDATION_FAILED", "Open this route as a WebSocket to receive live notices.");
   }
-  const stub = env.ROOMS.get(env.ROOMS.idFromName(row.id));
+  const stub = env.ROOMS.get(env.ROOMS.idFromName(projectId));
   return stub.fetch(request);
 }
 
@@ -4674,6 +4699,7 @@ async function emitChangeEvent(
       parseWebhookEvents(hook.events).includes(input.type as WebhookEvent)
     );
     await Promise.allSettled(matching.map((hook) => deliverWebhook(env, hook, payload)));
+    await runChangeFunctions(env, input.projectId, payload);
   }
   return payload;
 }
@@ -5605,6 +5631,340 @@ async function mcpCall(
   }
 }
 
+
+// --- Hosting, live tickets, identity bridge, sealed hooks, billing proof ---
+// Each surface deepens the sealed core instead of cloning a rival.
+// Hosting publishes only files a developer marks public, chained by a
+// manifest hash to the encrypted project. Live tickets let a browser
+// join the content free room without exposing a long lived key. The
+// identity bridge trusts a signed token from a provider the developer
+// already uses, then issues a normal app session. Sealed hooks run a
+// declared metadata pipeline at the edge and never execute uploaded
+// code or read record content. Billing proof reports readiness only
+// and never starts a charge.
+
+interface SiteDeployRow {
+  id: string; project_id: string; manifest_hash: string;
+  file_count: number; total_bytes: number; status: string;
+  created_at: string; published_at: string | null;
+}
+
+function siteDeployJson(row: SiteDeployRow, projectId: string) {
+  return {
+    id: row.id, projectId, manifestHash: row.manifest_hash,
+    fileCount: row.file_count, totalBytes: row.total_bytes,
+    status: row.status, createdAt: row.created_at,
+    publishedAt: row.published_at,
+    url: row.status === "live" ? `/sites/${projectId}/` : null,
+  };
+}
+
+async function createSiteDeploy(request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  if (!roleAllows(project.role ?? null, "write")) return forbidden();
+  const body = await readJsonBody(request);
+  const files = body && Array.isArray(body.files) ? body.files : null;
+  if (!files || files.length === 0 || files.length > MAX_SITE_FILES) {
+    return jsonError(400, "VALIDATION_FAILED", `Send 1 to ${MAX_SITE_FILES} site files.`);
+  }
+  const seen = new Set<string>();
+  const prepared: Array<{ path: string; bytes: Uint8Array; sha256: string; contentType: string }> = [];
+  let total = 0;
+  for (const entry of files) {
+    if (typeof entry !== "object" || entry === null) return jsonError(400, "VALIDATION_FAILED", "Each site file needs a path and base64 content.");
+    const record = entry as Record<string, unknown>;
+    const path = cleanSitePath(record.path);
+    const bytes = decodeBase64(record.contentBase64);
+    if (!path || !bytes || seen.has(path)) return jsonError(400, "VALIDATION_FAILED", "Site paths must be unique, relative and plain, with base64 content.");
+    seen.add(path);
+    total += bytes.byteLength;
+    if (total > MAX_SITE_BYTES) return jsonError(413, "SITE_TOO_LARGE", "One site deploy may be at most 10 MB.");
+    prepared.push({ path, bytes, sha256: await hashApiKeyBytes(bytes), contentType: siteContentType(path) });
+  }
+  if (!seen.has("index.html")) return jsonError(400, "VALIDATION_FAILED", "A site deploy needs index.html at its root.");
+  const limits = limitsFor(await loadEntitlement(env, project.user_id));
+  if (total > limits.storageLimitBytes) return jsonError(403, "STORAGE_LIMIT_REACHED", "That site deploy is larger than the account storage allowance.");
+  const deployId = crypto.randomUUID();
+  const hash = await manifestHash(prepared.map((f) => ({ path: f.path, sha256: f.sha256, sizeBytes: f.bytes.byteLength })));
+  for (const file of prepared) {
+    await env.PROJECTS.put(`sites/${project.id}/${deployId}/${file.path}`, file.bytes, { httpMetadata: { contentType: file.contentType } });
+  }
+  try {
+    await env.DB.prepare("INSERT INTO site_deploys (id, project_id, user_id, manifest_hash, file_count, total_bytes, status) VALUES (?, ?, ?, ?, ?, ?, 'preview')")
+      .bind(deployId, project.id, auth!.userId, hash, prepared.length, total).run();
+    for (const file of prepared) {
+      await env.DB.prepare("INSERT INTO site_files (deploy_id, project_id, path, r2_key, content_type, size_bytes, sha256) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .bind(deployId, project.id, file.path, `sites/${project.id}/${deployId}/${file.path}`, file.contentType, file.bytes.byteLength, file.sha256).run();
+    }
+  } catch {
+    await Promise.allSettled(prepared.map((f) => env.PROJECTS.delete(`sites/${project.id}/${deployId}/${f.path}`)));
+    return jsonError(503, "HOSTING_UNAVAILABLE", "Hosting storage is not ready on this deploy yet.");
+  }
+  await audit(env, project.id, auth!.userId, "site.deploy", null, hash.slice(0, 16));
+  const row = await env.DB.prepare("SELECT id, project_id, manifest_hash, file_count, total_bytes, status, created_at, published_at FROM site_deploys WHERE id = ?").bind(deployId).first<SiteDeployRow>();
+  return json({ deploy: siteDeployJson(row!, project.id), sealedBoundary: "Site files are public only after publish. Project records stay sealed." }, 201);
+}
+
+async function hashApiKeyBytes(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return bytesToHex(new Uint8Array(digest));
+}
+
+async function listSiteDeploys(_request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  const result = await env.DB.prepare("SELECT id, project_id, manifest_hash, file_count, total_bytes, status, created_at, published_at FROM site_deploys WHERE project_id = ? ORDER BY created_at DESC LIMIT 50")
+    .bind(project.id).all<SiteDeployRow>().catch(() => ({ results: [] as SiteDeployRow[] }));
+  return json({ deploys: (result.results ?? []).map((row) => siteDeployJson(row, project.id)) });
+}
+
+async function publishSiteDeploy(_request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  if (!roleAllows(project.role ?? null, "write")) return forbidden();
+  const deploy = await env.DB.prepare("SELECT id, project_id, manifest_hash, file_count, total_bytes, status, created_at, published_at FROM site_deploys WHERE id = ? AND project_id = ?")
+    .bind(params.deployId, project.id).first<SiteDeployRow>().catch(() => null);
+  if (!deploy) return jsonError(404, "NOT_FOUND", "That site deploy does not exist.");
+  await env.DB.prepare("UPDATE site_deploys SET status = 'superseded' WHERE project_id = ? AND status = 'live'").bind(project.id).run();
+  await env.DB.prepare("UPDATE site_deploys SET status = 'live', published_at = datetime('now') WHERE id = ?").bind(deploy.id).run();
+  await audit(env, project.id, auth!.userId, "site.publish", null, deploy.manifest_hash.slice(0, 16));
+  const row = await env.DB.prepare("SELECT id, project_id, manifest_hash, file_count, total_bytes, status, created_at, published_at FROM site_deploys WHERE id = ?").bind(deploy.id).first<SiteDeployRow>();
+  return json({ deploy: siteDeployJson(row!, project.id) });
+}
+
+async function serveSite(request: Request, env: Env, projectId: string, rawPath: string): Promise<Response> {
+  const deploy = await env.DB.prepare("SELECT id FROM site_deploys WHERE project_id = ? AND status = 'live' ORDER BY published_at DESC LIMIT 1")
+    .bind(projectId).first<{ id: string }>().catch(() => null);
+  if (!deploy) return jsonError(404, "NOT_FOUND", "No live site deploy exists for that project.");
+  let path = rawPath === "" ? "index.html" : cleanSitePath(rawPath);
+  if (!path) return jsonError(404, "NOT_FOUND", "That site file does not exist.");
+  let file = await env.DB.prepare("SELECT path, r2_key, content_type, sha256 FROM site_files WHERE deploy_id = ? AND path = ?")
+    .bind(deploy.id, path).first<{ path: string; r2_key: string; content_type: string; sha256: string }>().catch(() => null);
+  if (!file && !path.includes(".")) {
+    path = "index.html";
+    file = await env.DB.prepare("SELECT path, r2_key, content_type, sha256 FROM site_files WHERE deploy_id = ? AND path = ?")
+      .bind(deploy.id, path).first<{ path: string; r2_key: string; content_type: string; sha256: string }>().catch(() => null);
+  }
+  if (!file) return jsonError(404, "NOT_FOUND", "That site file does not exist.");
+  const object = await env.PROJECTS.get(file.r2_key);
+  if (!object) return jsonError(404, "NOT_FOUND", "That site file does not exist.");
+  return new Response(request.method === "HEAD" ? null : object.body, {
+    headers: {
+      "content-type": file.content_type,
+      "cache-control": path === "index.html" ? "no-cache" : "public, max-age=3600",
+      "x-content-type-options": "nosniff",
+      "x-rizzbase-manifest-file": file.sha256,
+      "referrer-policy": "no-referrer",
+    },
+  });
+}
+
+async function createLiveTicket(_request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  const raw = new Uint8Array(32);
+  crypto.getRandomValues(raw);
+  const ticket = `rzb_live_${bytesToHex(raw)}`;
+  const expiresAt = new Date(Date.now() + 60 * 1000).toISOString();
+  try {
+    await env.DB.prepare("INSERT INTO live_tickets (id, project_id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?, ?)")
+      .bind(crypto.randomUUID(), project.id, auth!.userId, await hashApiKey(ticket), expiresAt).run();
+  } catch {
+    return jsonError(503, "LIVE_UNAVAILABLE", "Live tickets are not ready on this deploy yet.");
+  }
+  return json({ ticket, expiresAt, livePath: `/projects/${project.id}/live?ticket=${ticket}` }, 201);
+}
+
+async function putAuthProvider(request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  if (!roleAllows(project.role ?? null, "manage")) return forbidden();
+  const provider = cleanProviderName(params.provider);
+  const body = await readJsonBody(request);
+  const issuer = body ? cleanHttpsUrl(body.issuer) : null;
+  const jwksUrl = body ? cleanHttpsUrl(body.jwksUrl) : null;
+  const audience = body ? cleanName(body.audience, 300) : null;
+  if (!provider || !issuer || !jwksUrl || !audience) {
+    return jsonError(400, "VALIDATION_FAILED", "Send a plain provider name, https issuer, https JWKS address and audience.");
+  }
+  try {
+    await env.DB.prepare(`INSERT INTO app_auth_providers (project_id, provider, issuer, audience, jwks_url) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(project_id, provider) DO UPDATE SET issuer = excluded.issuer, audience = excluded.audience, jwks_url = excluded.jwks_url, updated_at = datetime('now')`)
+      .bind(project.id, provider, issuer, audience, jwksUrl).run();
+  } catch {
+    return jsonError(503, "AUTH_PROVIDER_UNAVAILABLE", "Identity providers are not ready on this deploy yet.");
+  }
+  await audit(env, project.id, auth!.userId, "app_auth.provider", null, provider);
+  return json({ provider: { name: provider, issuer, audience, jwksUrl } });
+}
+
+async function listAuthProviders(_request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  if (!roleAllows(project.role ?? null, "manage")) return forbidden();
+  const result = await env.DB.prepare("SELECT provider, issuer, audience, jwks_url FROM app_auth_providers WHERE project_id = ? ORDER BY provider")
+    .bind(project.id).all<{ provider: string; issuer: string; audience: string; jwks_url: string }>().catch(() => ({ results: [] }));
+  return json({ providers: (result.results ?? []).map((row) => ({ name: row.provider, issuer: row.issuer, audience: row.audience, jwksUrl: row.jwks_url })) });
+}
+
+async function appAuthExternal(request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const project = await requireProjectKeyProject(request, env, params, auth!);
+  if (project instanceof Response) return project;
+  const body = await readJsonBody(request);
+  const provider = body ? cleanProviderName(body.provider) : null;
+  const idToken = body && typeof body.idToken === "string" && body.idToken.length <= 8192 ? body.idToken : null;
+  if (!provider || !idToken) return jsonError(400, "VALIDATION_FAILED", "Send provider and idToken.");
+  const config = await env.DB.prepare("SELECT issuer, audience, jwks_url FROM app_auth_providers WHERE project_id = ? AND provider = ?")
+    .bind(project.id, provider).first<{ issuer: string; audience: string; jwks_url: string }>().catch(() => null);
+  if (!config) return jsonError(404, "NOT_FOUND", "That identity provider is not configured for this project.");
+  const verified = await verifyExternalJwt(idToken, { issuer: config.issuer, audience: config.audience, jwksUrl: config.jwks_url });
+  if (!verified.ok) return jsonError(401, "INVALID_CREDENTIALS", "That identity token did not verify.");
+  let user = await env.DB.prepare("SELECT id, project_id, email, password_hash, status, is_anonymous, external_id, source, created_at, updated_at, last_login_at FROM app_users WHERE project_id = ? AND auth_provider = ? AND auth_subject = ?")
+    .bind(project.id, provider, verified.subject).first<AppUserRow>().catch(() => null);
+  if (!user) {
+    const id = crypto.randomUUID();
+    const email = verified.email ? cleanAppEmail(verified.email) : null;
+    try {
+      await env.DB.prepare("INSERT INTO app_users (id, project_id, email, status, is_anonymous, source, external_id, auth_provider, auth_subject) VALUES (?, ?, ?, 'active', 0, ?, ?, ?, ?)")
+        .bind(id, project.id, email, provider, verified.subject, provider, verified.subject).run();
+    } catch {
+      return jsonError(409, "ACCOUNT_EXISTS", "That app account already exists with another sign in route.");
+    }
+    user = await loadAppUser(env, project.id, id);
+  }
+  if (!user || user.status !== "active") return jsonError(403, "FORBIDDEN", "That app account cannot sign in.");
+  const session = await issueAppSession(env, project.id, user.id);
+  await audit(env, project.id, project.user_id, "app_user.external_login", null, provider);
+  return json({ user: appUserJson(user), session });
+}
+
+interface EdgeFunctionRow {
+  id: string; project_id: string; name: string; trigger_kind: string;
+  event_type: string | null; action_url: string; secret_hash: string;
+  secret_prefix: string; enabled: number; created_at: string; updated_at: string;
+}
+
+function edgeFunctionJson(row: EdgeFunctionRow) {
+  return { id: row.id, projectId: row.project_id, name: row.name, trigger: row.trigger_kind, eventType: row.event_type, actionUrl: row.action_url, secretPrefix: row.secret_prefix, enabled: row.enabled === 1, createdAt: row.created_at, updatedAt: row.updated_at };
+}
+
+async function createEdgeFunction(request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  if (!roleAllows(project.role ?? null, "manage")) return forbidden();
+  const body = await readJsonBody(request);
+  const name = body ? cleanFunctionName(body.name) : null;
+  const trigger = body ? cleanFunctionTrigger(body.trigger) : null;
+  const actionUrl = body ? cleanWebhookUrl(body.actionUrl) : null;
+  const eventType = trigger === "change" && body ? cleanChangeEventName(body.eventType) : null;
+  if (!name || !trigger || !actionUrl || (trigger === "change" && !eventType)) {
+    return jsonError(400, "VALIDATION_FAILED", "Send a plain function name, http or change trigger, public https action address and event type for change hooks.");
+  }
+  const raw = new Uint8Array(32);
+  crypto.getRandomValues(raw);
+  const secret = `rzb_fn_${bytesToHex(raw)}`;
+  const id = crypto.randomUUID();
+  try {
+    await env.DB.prepare("INSERT INTO edge_functions (id, project_id, user_id, name, trigger_kind, event_type, action_url, secret_hash, secret_prefix) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(id, project.id, auth!.userId, name, trigger, eventType, actionUrl, await hashApiKey(secret), secret.slice(0, 14)).run();
+  } catch {
+    return jsonError(409, "FUNCTION_EXISTS", "A sealed hook with that name already exists, or hooks are not ready on this deploy yet.");
+  }
+  await audit(env, project.id, auth!.userId, "function.create", null, name);
+  const row = await env.DB.prepare("SELECT id, project_id, name, trigger_kind, event_type, action_url, secret_hash, secret_prefix, enabled, created_at, updated_at FROM edge_functions WHERE id = ?").bind(id).first<EdgeFunctionRow>();
+  return json({ function: edgeFunctionJson(row!), secret, sealedBoundary: "Hooks receive routing metadata only. Uploaded code never runs and record content never leaves the device sealed." }, 201);
+}
+
+async function listEdgeFunctions(_request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  if (!roleAllows(project.role ?? null, "manage")) return forbidden();
+  const result = await env.DB.prepare("SELECT id, project_id, name, trigger_kind, event_type, action_url, secret_hash, secret_prefix, enabled, created_at, updated_at FROM edge_functions WHERE project_id = ? ORDER BY created_at DESC LIMIT 100")
+    .bind(project.id).all<EdgeFunctionRow>().catch(() => ({ results: [] as EdgeFunctionRow[] }));
+  return json({ functions: (result.results ?? []).map(edgeFunctionJson) });
+}
+
+async function deleteEdgeFunction(_request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  if (!roleAllows(project.role ?? null, "manage")) return forbidden();
+  const result = await env.DB.prepare("DELETE FROM edge_functions WHERE project_id = ? AND name = ?").bind(project.id, params.name).run().catch(() => null);
+  if (!result || (result.meta.changes ?? 0) === 0) return jsonError(404, "NOT_FOUND", "That sealed hook does not exist.");
+  await audit(env, project.id, auth!.userId, "function.delete", null, params.name);
+  return json({ ok: true });
+}
+
+async function runEdgeFunction(env: Env, fn: EdgeFunctionRow, payload: Record<string, unknown>): Promise<{ delivered: boolean; status: number | null; error: string | null }> {
+  const body = JSON.stringify(payload);
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  let status: number | null = null;
+  let error: string | null = null;
+  try {
+    const response = await fetch(fn.action_url, {
+      method: "POST", redirect: "manual", signal: AbortSignal.timeout(5000),
+      headers: {
+        "content-type": "application/json", "user-agent": "Rizzbase-Sealed-Hooks/1.0",
+        "x-rizzbase-function": fn.name, "x-rizzbase-timestamp": timestamp,
+        "x-rizzbase-signature": `sha256=${await signWebhook(fn.secret_hash, timestamp, body)}`,
+      },
+      body,
+    });
+    status = response.status;
+    if (status < 200 || status >= 300) error = `Receiver answered ${status}.`;
+  } catch (caught) {
+    error = caught instanceof Error ? caught.message.slice(0, 240) : "Delivery failed.";
+  }
+  const delivered = status !== null && status >= 200 && status < 300;
+  await env.DB.prepare("INSERT INTO function_invocations (id, function_id, project_id, trigger_kind, status, response_status, error) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .bind(crypto.randomUUID(), fn.id, fn.project_id, fn.trigger_kind, delivered ? "delivered" : "failed", status, error).run().catch(() => {});
+  return { delivered, status, error };
+}
+
+async function invokeEdgeFunction(request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  if (!roleAllows(project.role ?? null, "write")) return forbidden();
+  const fn = await env.DB.prepare("SELECT id, project_id, name, trigger_kind, event_type, action_url, secret_hash, secret_prefix, enabled, created_at, updated_at FROM edge_functions WHERE project_id = ? AND name = ? AND trigger_kind = 'http' AND enabled = 1")
+    .bind(project.id, params.name).first<EdgeFunctionRow>().catch(() => null);
+  if (!fn) return jsonError(404, "NOT_FOUND", "That sealed hook does not exist.");
+  const presented = request.headers.get("X-Function-Secret") ?? "";
+  if ((await hashApiKey(presented)) !== fn.secret_hash) return jsonError(401, "INVALID_API_KEY", "That function secret is not active.");
+  const body = await readJsonBody(request);
+  const metadata = body && typeof body.metadata === "object" && body.metadata !== null && !Array.isArray(body.metadata) ? body.metadata : {};
+  if (JSON.stringify(metadata).length > 4096) return jsonError(413, "PAYLOAD_TOO_LARGE", "Hook metadata may be at most 4 KB.");
+  const payload = { id: crypto.randomUUID(), type: "function.invoke", projectId: project.id, function: fn.name, metadata, createdAt: new Date().toISOString() };
+  const result = await runEdgeFunction(env, fn, payload);
+  return json({ invocation: payload.id, ...result }, result.delivered ? 200 : 502);
+}
+
+async function runChangeFunctions(env: Env, projectId: string, payload: Record<string, unknown>): Promise<void> {
+  const result = await env.DB.prepare("SELECT id, project_id, name, trigger_kind, event_type, action_url, secret_hash, secret_prefix, enabled, created_at, updated_at FROM edge_functions WHERE project_id = ? AND trigger_kind = 'change' AND event_type = ? AND enabled = 1 ORDER BY created_at LIMIT 20")
+    .bind(projectId, String(payload.type)).all<EdgeFunctionRow>().catch(() => ({ results: [] as EdgeFunctionRow[] }));
+  await Promise.allSettled((result.results ?? []).map((fn) => runEdgeFunction(env, fn, payload)));
+}
+
+async function billingProof(_request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const entitlement = await loadEntitlement(env, auth!.userId);
+  const events = await env.DB.prepare("SELECT COUNT(*) AS total, MAX(processed_at) AS last_at FROM billing_events WHERE user_id = ?")
+    .bind(auth!.userId).first<{ total: number; last_at: string | null }>().catch(() => null);
+  const proof = billingProofState({
+    apiKeyConfigured: Boolean(env.BACHS_API_KEY),
+    webhookSecretConfigured: Boolean(env.BACHS_WEBHOOK_SECRET),
+    apiKeyPrefix: env.BACHS_API_KEY ? env.BACHS_API_KEY.slice(0, 11) : null,
+    webhookEventCount: events?.total ?? 0,
+    lastWebhookAt: events?.last_at ?? null,
+    entitlementPro: entitlementIsPro(entitlement),
+  });
+  return json({ proof, chargeMade: false, sealedBoundary: "Proof reads configuration and webhook history only. No checkout was created and no charge was made." });
+}
+
 const routes: Route[] = [
   { method: "GET", segments: ["health"], requiresAuth: false, handler: health },
   { method: "POST", segments: ["projects"], requiresAuth: true, handler: createProject },
@@ -5624,7 +5984,7 @@ const routes: Route[] = [
   { method: "POST", segments: ["projects", ":id", "packs"], requiresAuth: true, handler: uploadPack },
   { method: "GET", segments: ["projects", ":id", "packs"], requiresAuth: true, handler: listPacks },
   { method: "GET", segments: ["projects", ":id", "packs", ":packId"], requiresAuth: true, handler: downloadPack },
-  { method: "GET", segments: ["projects", ":id", "live"], requiresAuth: true, handler: liveRoom },
+  { method: "GET", segments: ["projects", ":id", "live"], requiresAuth: false, handler: liveRoom },
   { method: "GET", segments: ["projects", ":id", "members"], requiresAuth: true, handler: listMembers },
   { method: "POST", segments: ["projects", ":id", "members"], requiresAuth: true, handler: addMember },
   { method: "DELETE", segments: ["projects", ":id", "members", ":userId"], requiresAuth: true, handler: removeMember },
@@ -5700,6 +6060,18 @@ const routes: Route[] = [
   { method: "GET", segments: ["billing", "status"], requiresAuth: true, handler: billingStatus },
   { method: "POST", segments: ["billing", "checkout"], requiresAuth: true, handler: createBillingCheckout },
   { method: "POST", segments: ["billing", "webhook"], requiresAuth: false, handler: bachsWebhook },
+  { method: "POST", segments: ["projects", ":id", "site", "deploys"], requiresAuth: true, handler: createSiteDeploy },
+  { method: "GET", segments: ["projects", ":id", "site", "deploys"], requiresAuth: true, handler: listSiteDeploys },
+  { method: "POST", segments: ["projects", ":id", "site", "deploys", ":deployId", "publish"], requiresAuth: true, handler: publishSiteDeploy },
+  { method: "POST", segments: ["projects", ":id", "live-ticket"], requiresAuth: true, handler: createLiveTicket },
+  { method: "PUT", segments: ["projects", ":id", "auth-providers", ":provider"], requiresAuth: true, handler: putAuthProvider },
+  { method: "GET", segments: ["projects", ":id", "auth-providers"], requiresAuth: true, handler: listAuthProviders },
+  { method: "POST", segments: ["projects", ":id", "app-auth", "external"], requiresAuth: true, handler: appAuthExternal },
+  { method: "POST", segments: ["projects", ":id", "functions"], requiresAuth: true, handler: createEdgeFunction },
+  { method: "GET", segments: ["projects", ":id", "functions"], requiresAuth: true, handler: listEdgeFunctions },
+  { method: "DELETE", segments: ["projects", ":id", "functions", ":name"], requiresAuth: true, handler: deleteEdgeFunction },
+  { method: "POST", segments: ["projects", ":id", "functions", ":name", "invoke"], requiresAuth: true, handler: invokeEdgeFunction },
+  { method: "GET", segments: ["billing", "proof"], requiresAuth: true, handler: billingProof },
 ];
 
 function matchSegments(
@@ -5777,6 +6149,10 @@ async function handleFetch(
 
     const url = new URL(request.url);
     const segments = url.pathname.split("/").filter(Boolean);
+    if ((request.method === "GET" || request.method === "HEAD") && segments[0] === "sites" && segments[1]) {
+      const sitePath = segments.slice(2).map((part) => decodeURIComponent(part)).join("/");
+      return withCors(await serveSite(request, env, segments[1], sitePath), cors);
+    }
 
     for (const route of routes) {
       if (route.method !== request.method) continue;

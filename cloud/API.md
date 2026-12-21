@@ -174,3 +174,18 @@ Apply `cloud/migrations/0012_agent_webhooks_changes.sql` before deploying these 
 3. `GET /projects/:id/changes?since=0&limit=100`. Ordered sealed change metadata and `nextSince`.
 4. `POST /projects/:id/webhooks`, `GET /projects/:id/webhooks`, `PUT /projects/:id/webhooks/:webhookId`, `DELETE /projects/:id/webhooks/:webhookId`, `POST /projects/:id/webhooks/:webhookId/test`, `GET /projects/:id/webhooks/:webhookId/deliveries`. Dashboard project managers only. Public https URLs only, signed metadata payloads, secret shown once.
 5. Storage objects now return `version` and `sha256`, accept `If-Match` on put, byte `Range` on get, `HEAD`, and list `limit` plus `cursor`.
+
+## Hosting, live tickets, identity bridge, sealed hooks and billing proof
+
+Apply `cloud/migrations/0013_hosting_edge.sql` before deploying these routes. Nothing here is announced before 1 January 2027. Creation routes stay behind the early access gate.
+
+1. `POST /projects/:id/site/deploys`. Editor or owner. Body carries `files`, each with a relative `path` and `contentBase64`, at most 100 files and 10 MB in total, with `index.html` at the root. The deploy starts as a preview and answers with a manifest hash over every file path, size and SHA 256. Site files are the one public surface, and only after publish. Project records stay sealed.
+2. `GET /projects/:id/site/deploys`. Latest 50 deploys with status and manifest hash.
+3. `POST /projects/:id/site/deploys/:deployId/publish`. Editor or owner. The chosen deploy goes live and the earlier live deploy is superseded, so rollback is publishing an older deploy again.
+4. `GET /sites/:projectId/` and below. Public serving of the live deploy only, with single page fallback to `index.html`, plain content types, no sniffing and a file hash header.
+5. `POST /projects/:id/live-ticket`. Mints a one time 60 second ticket so a browser can open `GET /projects/:id/live?ticket=...` without exposing a long lived key. The ticket dies on first use. SDK clients may keep using the API key header.
+6. `PUT /projects/:id/auth-providers/:provider` and `GET /projects/:id/auth-providers`. Dashboard owner only. Configures a bring your own identity provider by https issuer, audience and JWKS address. No provider secret is stored.
+7. `POST /projects/:id/app-auth/external`. Publishable or secret project key. Body carries `provider` and `idToken`. The Worker verifies the RS256 signature against the provider JWKS, then issuer, audience and expiry, and answers with the app user and a normal app session. Google, Firebase, Supabase, Auth0 or any OIDC provider that issues RS256 tokens can sit in front of sealed records this way.
+8. `POST /projects/:id/functions`, `GET /projects/:id/functions`, `DELETE /projects/:id/functions/:name`. Dashboard owner only. A sealed hook is a declared edge pipeline, never uploaded code. Trigger is `http` or `change` with one change event type. The action is one public https address that receives signed routing metadata only. The hook secret shows once and rests as a hash.
+9. `POST /projects/:id/functions/:name/invoke`. Project write role plus the `X-Function-Secret` header. Body metadata is capped at 4 KB and forwarded signed to the action address. Change hooks run from the sealed change feed beside webhooks.
+10. `GET /billing/proof`. Auth. Reports Bachs configuration mode, webhook history and entitlement readiness with the next step. It creates no checkout and makes no charge, so billing can be proven ready before Paul approves any real payment.
