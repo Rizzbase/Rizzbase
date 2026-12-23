@@ -2,9 +2,10 @@
   <a href="https://rizzbase.tech"><img src="public/brand/rizzbase-wordmark-on-dark.svg" alt="Rizzbase" width="270" /></a>
 </p>
 
-<h1 align="center">The database that never phones home.</h1>
+<h1 align="center">Build without limits. Own what you build.</h1>
 
-<p align="center"><strong>One encrypted file. Your device. Your keys.</strong><br/>
+<p align="center"><strong>The database that never phones home.</strong><br/>
+Your database. Your device. Your keys. One file. Total encryption. Zero servers.<br/>
 Local encrypted document database for Node, Python and Go. No account and no server for local use.</p>
 
 <p align="center">

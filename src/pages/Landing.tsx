@@ -113,12 +113,13 @@ export default function Landing({ theme, toggle, go }: PageProps) {
               <i /> LOCAL FIRST ENCRYPTED DATABASE
             </div>
             <h1 className="hero-title">
-              The database that <span>never phones home.</span>
+              Build without limits. <span>Own what you build.</span>
             </h1>
             <p>
-              V1 uses one encrypted file per project on the owner’s device. V2
-              preview uses an encrypted project directory. No server or
-              account is required for local use. Build with Go, Python or Node.
+              The database that never phones home. V1 uses one encrypted file
+              per project on the owner’s device. V2 preview uses an encrypted
+              project directory. Your database. Your device. Your keys. One
+              file. Total encryption. Zero servers.
             </p>
             <div className="button-row">
               <a
@@ -188,7 +189,7 @@ export default function Landing({ theme, toggle, go }: PageProps) {
           <div className="closing-copy">
             <small>LOCAL FIRST ENCRYPTED DATABASE</small>
             <h2>
-              Your project. Your device. <span>Your keys.</span>
+              Your database. Your device. <span>Your keys.</span>
             </h2>
             <p>
               Start with the SDK, inspect a project in Studio, and read the
