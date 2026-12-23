@@ -113,7 +113,7 @@ export default function Landing({ theme, toggle, go }: PageProps) {
               <i /> LOCAL FIRST ENCRYPTED DATABASE
             </div>
             <h1 className="hero-title">
-              Build without limits. <span>Own what you build.</span>
+              Build your backend. <span>Own your database.</span>
             </h1>
             <p>
               The database that never phones home. V1 uses one encrypted file
