@@ -293,7 +293,7 @@ test("SDK sends time series operations with normalized timestamps", async () => 
       "timeseries.append": { ok: true, points: request.points },
       "timeseries.query": { ok: true, points: [point] },
       "timeseries.latest": { ok: true, points: [point] },
-      "timeseries.aggregate": { ok: true, aggregate: { aggregate: request.timeSeriesQuery.aggregate, value: 27.5, count: 1 } },
+      "timeseries.aggregate": { ok: true, aggregate: { aggregate: request.timeSeriesQuery?.aggregate, value: 27.5, count: 1 } },
       "timeseries.downsample": { ok: true, buckets: [{ start: "2026-12-23T00:00:00.000Z", end: "2026-12-23T01:00:00.000Z", value: 27.5, count: 1 }] },
       "timeseries.prune": { ok: true, pruned: 3 },
       "timeseries.delete": { ok: true },
