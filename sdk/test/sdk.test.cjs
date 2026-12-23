@@ -355,3 +355,22 @@ test("SDK sends time series operations with normalized timestamps", async () => 
   await assert.rejects(db.pruneTimeSeries("ts1", new Date(NaN)), invalid);
   assert.equal((await readFile(capture, "utf8")).trim().split("\n").length, requests.length);
 });
+
+test("SDK stores time series points in the encrypted project", async () => {
+  const path = join(directory, "timeseries-live.rizz");
+  const db = new Rizzbase(path, "passphrase", { binaryPath: binary });
+  await db.create("Time series live");
+  const readings = await db.createTimeSeries("readings");
+  await db.appendTimeSeriesPoints(readings.id, [
+    { series: "battery", metric: "percent", tags: { device: "phone" }, timestamp: "2026-12-23T00:00:00Z", value: 80 },
+    { series: "battery", metric: "percent", tags: { device: "phone" }, timestamp: "2026-12-23T01:00:00Z", value: 79 },
+  ]);
+  assert.equal((await db.listTimeSeries())[0].pointCount, 2);
+  assert.equal((await db.latestTimeSeries(readings.id, { series: "battery" }))[0].value, 79);
+  assert.equal((await db.aggregateTimeSeries(readings.id, { series: "battery", aggregate: "avg" })).value, 79.5);
+  assert.equal((await db.downsampleTimeSeries(readings.id, { series: "battery", bucketMs: 3600000, aggregate: "last" })).length, 2);
+  assert.deepEqual(await db.listLobbies(), []);
+  assert.equal(await db.pruneTimeSeries(readings.id, "2026-12-23T00:30:00Z"), 1);
+  await db.deleteTimeSeries(readings.id);
+  assert.deepEqual(await db.listTimeSeries(), []);
+});
