@@ -61,6 +61,62 @@ export interface EventPage<T = JsonValue> {
   events: Event<T>[];
   nextCursor: string;
 }
+export type TimeSeriesTimestamp = string | number | Date;
+export type TimeSeriesAggregateKind = "count" | "sum" | "avg" | "min" | "max" | "first" | "last";
+export interface TimeSeriesCollection {
+  id: string;
+  name: string;
+  createdAt: string;
+  retentionMs?: number;
+  pointCount: number;
+}
+export interface TimeSeriesPoint {
+  series: string;
+  metric?: string;
+  tags?: Record<string, string>;
+  timestamp: string;
+  value: number;
+}
+export interface TimeSeriesPointInput {
+  series: string;
+  metric?: string;
+  tags?: Record<string, string>;
+  timestamp: TimeSeriesTimestamp;
+  value: number;
+}
+export interface CreateTimeSeriesOptions {
+  retentionMs?: number;
+}
+export interface TimeSeriesQueryOptions {
+  series?: string;
+  metric?: string;
+  tags?: Record<string, string>;
+  from?: TimeSeriesTimestamp;
+  to?: TimeSeriesTimestamp;
+  limit?: number;
+  order?: OrderDirection;
+}
+export interface TimeSeriesAggregateOptions extends TimeSeriesQueryOptions {
+  aggregate: TimeSeriesAggregateKind;
+}
+export interface TimeSeriesDownsampleOptions extends TimeSeriesQueryOptions {
+  bucketMs: number;
+  aggregate: TimeSeriesAggregateKind;
+}
+export interface TimeSeriesAggregate {
+  aggregate: TimeSeriesAggregateKind;
+  count: number;
+  value?: number;
+  firstAt?: string;
+  lastAt?: string;
+}
+export interface TimeSeriesBucket {
+  start: string;
+  end: string;
+  aggregate: TimeSeriesAggregateKind;
+  count: number;
+  value: number;
+}
 export interface ProjectSync {
   ownerPublicKey: number[];
   membershipHistory: unknown[];

@@ -76,6 +76,37 @@ Indexes are managed with `createIndex(name, fieldPath)`, `listIndexes()`,
 and `dropIndex(name)`. They are stored in an encrypted sidecar, and queries
 use a usable index automatically with scan fallback.
 
+## Time series
+
+Time series collections hold numeric points inside the same encrypted Project
+file. Create one with `createTimeSeries(name, options)`, where `options` may
+carry a positive `retentionMs`. Append batches of 1 to 1000 points with
+`appendTimeSeriesPoints(id, points)`. Each point names a `series`, may name a
+`metric` and string `tags`, and carries a finite numeric `value`. A point
+`timestamp` may be a string, an epoch millisecond number or a `Date`, and the
+SDK sends it to the engine as an ISO string.
+
+```ts
+const readings = await db.createTimeSeries("readings", { retentionMs: 86400000 });
+await db.appendTimeSeriesPoints(readings.id, [
+  { series: "room", metric: "temperature", tags: { site: "jos" }, timestamp: new Date(), value: 27.5 },
+]);
+const points = await db.queryTimeSeries(readings.id, { series: "room", order: "desc", limit: 100 });
+const latest = await db.latestTimeSeries(readings.id, { series: "room" });
+const average = await db.aggregateTimeSeries(readings.id, { series: "room", aggregate: "avg" });
+const hourly = await db.downsampleTimeSeries(readings.id, { series: "room", bucketMs: 3600000, aggregate: "avg" });
+const pruned = await db.pruneTimeSeries(readings.id, Date.now() - 86400000);
+```
+
+`listTimeSeries()` lists collections and `deleteTimeSeries(id)` removes one.
+Query, latest, aggregate and downsample calls accept `series`, `metric`,
+`tags`, `from`, `to`, `limit` and `order` filters, with `from` and `to`
+accepting the same timestamp forms as points. Aggregate kinds are `count`,
+`sum`, `avg`, `min`, `max`, `first` and `last`. Downsample also requires a
+positive `bucketMs` and returns buckets with `start`, `end`, `value` and
+`count`. `pruneTimeSeries(id, before)` deletes points before the given
+timestamp and returns how many were pruned.
+
 For the full API reference, query semantics, decrypted-backup safety, security
 guidance and V1 limits, see the
 [SDK guide](https://github.com/Rizzbase/node). JSON

@@ -117,6 +117,65 @@ not-found, duplicate, or sync-journal error rolls back the entire batch.
 Synced projects journal each mutation in order. Events, project metadata,
 membership, and sync exchange are not supported in this batch API.
 
+## Time series
+
+Time series storage keeps numeric points inside the same encrypted Project.
+Create a time series with `create_time_series(name, retention_ms=None)`, read
+the available entries with `list_time_series()`, and remove one with
+`delete_time_series(time_series_id)`. Retention is optional and is measured
+in milliseconds when supplied.
+
+```python
+from datetime import datetime, timezone
+
+series = db.create_time_series("sensors", retention_ms=30 * 24 * 60 * 60 * 1000)
+points = db.append_time_series_points(series["id"], [
+    {
+        "series": "kitchen",
+        "metric": "temperature",
+        "tags": {"room": "kitchen"},
+        "timestamp": datetime.now(timezone.utc),
+        "value": 21.5,
+    },
+])
+recent = db.query_time_series(series["id"], {
+    "series": "kitchen",
+    "metric": "temperature",
+    "limit": 100,
+    "order": "desc",
+})
+latest = db.latest_time_series(series["id"], {"metric": "temperature"})
+average = db.aggregate_time_series(series["id"], "avg", {"metric": "temperature"})
+buckets = db.downsample_time_series(
+    series["id"], 60 * 60 * 1000, "avg", {"metric": "temperature"}
+)
+pruned = db.prune_time_series(series["id"], datetime.now(timezone.utc))
+```
+
+Each append call accepts 1 to 1000 points. Every point carries `series`,
+`timestamp`, and a finite numeric `value`, and may carry `metric` and string
+`tags`. A timestamp may be a `datetime`, an integer or float count of epoch
+milliseconds, or an ISO 8601 string. Values without an offset are read as
+UTC, and every timestamp is sent in UTC ISO form ending in `Z`.
+
+Query options may carry `series`, `metric`, `tags`, `from`, `to`, `limit`,
+and `order`, where order is `asc` or `desc`. The same options may be passed
+as keyword arguments, with `from_time` and `to_time` naming the bounds.
+`latest_time_series` accepts the same options and returns the latest matching
+points. `aggregate_time_series` adds an aggregate name and returns the engine
+aggregate result. `downsample_time_series` adds a bucket width in
+milliseconds plus an aggregate name and returns the engine buckets. Aggregate
+names are `count`, `sum`, `avg`, `min`, `max`, `first`, and `last`. The
+aggregate name and bucket width may also ride inside the options mapping as
+`aggregate` and `bucketMs`.
+`prune_time_series` takes a cutoff timestamp and returns the pruned count
+reported by the engine.
+
+List, query, latest, aggregate, and downsample calls count as reads for
+timeout retry. Create, delete, append, and prune calls count as writes, wait
+for the writer lock within `lock_wait_ms`, and are never replayed after a
+timeout.
+
 ## Mini Cloud
 
 Cloud mode moves the encrypted Project file between this machine and the

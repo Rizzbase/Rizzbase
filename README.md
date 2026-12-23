@@ -35,6 +35,9 @@ If this shape fits your app, a star helps other developers find it.
   stores authenticated encrypted pages in a `.rizz` directory.
 - **Ordinary TypeScript.** Store JSON documents and query them with a small,
   typed API backed by a Go engine.
+- **Encrypted time series.** Store timestamped measurements in the same
+  project file, with range, latest, aggregate, downsample and retention
+  operations. See [time series collections](docs/time-series.md).
 - **Back up on your terms.** Keep encrypted `.rizz` copies, or export a
   decrypted JSON snapshot when you need an interoperable backup.
 - **Small, transparent scope.** Rizzbase is a local file library, not a

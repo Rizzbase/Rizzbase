@@ -53,28 +53,39 @@ type request struct {
 	Operations         []rizzsync.Operation         `json:"operations,omitempty"`
 	Kind               string                       `json:"kind,omitempty"`
 	Source             string                       `json:"source,omitempty"`
+	TimeSeriesID       string                       `json:"timeSeriesId,omitempty"`
+	RetentionMs        int64                        `json:"retentionMs,omitempty"`
+	Points             []core.TimeSeriesPoint       `json:"points,omitempty"`
+	TimeSeriesQuery    core.TimeSeriesQuery         `json:"timeSeriesQuery,omitempty"`
+	Before             *time.Time                   `json:"before,omitempty"`
 }
 
 type response struct {
-	OK           bool                          `json:"ok"`
-	Project      *core.Project                 `json:"project,omitempty"`
-	Lobby        *core.Lobby                   `json:"lobby,omitempty"`
-	Lobbies      []core.Lobby                  `json:"lobbies,omitempty"`
-	Yap          *core.Yap                     `json:"yap,omitempty"`
-	Yaps         []core.Yap                    `json:"yaps,omitempty"`
-	Page         *core.QueryPage               `json:"page,omitempty"`
-	Data         json.RawMessage               `json:"data,omitempty"`
-	Doctor       *storage.Diagnostics          `json:"doctor,omitempty"`
-	SyncIdentity *core.ProjectSyncIdentityInfo `json:"syncIdentity,omitempty"`
-	Membership   *rizzsync.MembershipManifest  `json:"membership,omitempty"`
-	Conflicts    []rizzsync.Conflict           `json:"conflicts,omitempty"`
-	Event        *core.Event                   `json:"event,omitempty"`
-	Events       []core.Event                  `json:"events,omitempty"`
-	EventPage    *core.EventPage               `json:"eventPage,omitempty"`
-	Indexes      []core.IndexDefinition        `json:"indexes,omitempty"`
-	Error        string                        `json:"error,omitempty"`
-	ErrorCode    string                        `json:"errorCode,omitempty"`
-	ErrorContext *storage.LockInfo             `json:"errorContext,omitempty"`
+	OK             bool                          `json:"ok"`
+	Project        *core.Project                 `json:"project,omitempty"`
+	Lobby          *core.Lobby                   `json:"lobby,omitempty"`
+	Lobbies        []core.Lobby                  `json:"lobbies,omitempty"`
+	Yap            *core.Yap                     `json:"yap,omitempty"`
+	Yaps           []core.Yap                    `json:"yaps,omitempty"`
+	Page           *core.QueryPage               `json:"page,omitempty"`
+	Data           json.RawMessage               `json:"data,omitempty"`
+	Doctor         *storage.Diagnostics          `json:"doctor,omitempty"`
+	SyncIdentity   *core.ProjectSyncIdentityInfo `json:"syncIdentity,omitempty"`
+	Membership     *rizzsync.MembershipManifest  `json:"membership,omitempty"`
+	Conflicts      []rizzsync.Conflict           `json:"conflicts,omitempty"`
+	Event          *core.Event                   `json:"event,omitempty"`
+	Events         []core.Event                  `json:"events,omitempty"`
+	EventPage      *core.EventPage               `json:"eventPage,omitempty"`
+	Indexes        []core.IndexDefinition        `json:"indexes,omitempty"`
+	TimeSeries     *core.TimeSeriesCollection    `json:"timeSeries,omitempty"`
+	TimeSeriesList []core.TimeSeriesCollection   `json:"timeSeriesList,omitempty"`
+	Points         []core.TimeSeriesPoint        `json:"points,omitempty"`
+	Aggregate      *core.TimeSeriesAggregate     `json:"aggregate,omitempty"`
+	Buckets        []core.TimeSeriesBucket       `json:"buckets,omitempty"`
+	Pruned         *int                          `json:"pruned,omitempty"`
+	Error          string                        `json:"error,omitempty"`
+	ErrorCode      string                        `json:"errorCode,omitempty"`
+	ErrorContext   *storage.LockInfo             `json:"errorContext,omitempty"`
 }
 
 func run(input io.Reader, output io.Writer) error {
@@ -100,7 +111,7 @@ func run(input io.Reader, output io.Writer) error {
 	for field := range fields {
 		switch field {
 		case "operation", "path", "indexName", "fieldPath", "destinationPath", "backupPath", "lobbyId", "yapId", "name", "data", "yaps", "passphrase", "lockWaitMs", "query",
-			"identityPassphrase", "identityEnvelope", "trustedOwner", "operationKey", "deleted", "members", "membership", "operations", "kind", "source", "eventQuery", "mutations":
+			"identityPassphrase", "identityEnvelope", "trustedOwner", "operationKey", "deleted", "members", "membership", "operations", "kind", "source", "eventQuery", "mutations", "timeSeriesId", "retentionMs", "points", "timeSeriesQuery", "before":
 		default:
 			return errors.New("unknown request field")
 		}
@@ -224,6 +235,39 @@ func run(input io.Reader, output io.Writer) error {
 		}
 	case "yap.delete":
 		err = core.DeleteYap(req.Path, req.Passphrase, req.LobbyID, req.YapID, time.Duration(req.LockWaitMs)*time.Millisecond)
+	case "timeseries.create":
+		var collection core.TimeSeriesCollection
+		collection, err = core.CreateTimeSeries(req.Path, req.Passphrase, req.Name, req.RetentionMs, time.Duration(req.LockWaitMs)*time.Millisecond)
+		if err == nil {
+			res.TimeSeries = &collection
+		}
+	case "timeseries.list":
+		res.TimeSeriesList, err = core.ListTimeSeries(req.Path, req.Passphrase)
+	case "timeseries.delete":
+		err = core.DeleteTimeSeries(req.Path, req.Passphrase, req.TimeSeriesID, time.Duration(req.LockWaitMs)*time.Millisecond)
+	case "timeseries.append":
+		res.Points, err = core.AppendTimeSeriesPoints(req.Path, req.Passphrase, req.TimeSeriesID, req.Points, time.Duration(req.LockWaitMs)*time.Millisecond)
+	case "timeseries.query":
+		res.Points, err = core.QueryTimeSeries(req.Path, req.Passphrase, req.TimeSeriesID, req.TimeSeriesQuery)
+	case "timeseries.latest":
+		res.Points, err = core.LatestTimeSeries(req.Path, req.Passphrase, req.TimeSeriesID, req.TimeSeriesQuery)
+	case "timeseries.aggregate":
+		var aggregate core.TimeSeriesAggregate
+		aggregate, err = core.AggregateTimeSeries(req.Path, req.Passphrase, req.TimeSeriesID, req.TimeSeriesQuery)
+		if err == nil {
+			res.Aggregate = &aggregate
+		}
+	case "timeseries.downsample":
+		res.Buckets, err = core.DownsampleTimeSeries(req.Path, req.Passphrase, req.TimeSeriesID, req.TimeSeriesQuery)
+	case "timeseries.prune":
+		if req.Before == nil {
+			return errors.New("timeseries.prune requires before")
+		}
+		var pruned int
+		pruned, err = core.PruneTimeSeries(req.Path, req.Passphrase, req.TimeSeriesID, *req.Before, time.Duration(req.LockWaitMs)*time.Millisecond)
+		if err == nil {
+			res.Pruned = &pruned
+		}
 	default:
 		return errors.New("unsupported engine operation")
 	}
@@ -297,6 +341,12 @@ func errorCode(err error) string {
 		return "INVALID_BACKUP"
 	case errors.Is(err, core.ErrYapExists):
 		return "YAP_EXISTS"
+	case errors.Is(err, core.ErrTimeSeriesNotFound):
+		return "TIME_SERIES_NOT_FOUND"
+	case errors.Is(err, core.ErrTimeSeriesExists):
+		return "TIME_SERIES_EXISTS"
+	case errors.Is(err, core.ErrInvalidTimeSeries):
+		return "INVALID_ARGUMENT"
 	case errors.Is(err, core.ErrProjectSyncNotEnabled):
 		return "SYNC_NOT_ENABLED"
 	case errors.Is(err, core.ErrProjectSyncIdentityUnavailable):

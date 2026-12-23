@@ -4,12 +4,15 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from rizzbase.errors import ErrorCode, RizzbaseError
 from rizzbase import DocumentQuery
 from rizzbase.sdk import (
     _OutputLimitExceeded,
+    _READ_OPERATIONS,
+    _WRITE_OPERATIONS,
     _parse_version,
     _resolve_binary,
     _run_bounded,
@@ -530,6 +533,199 @@ class NeutralAliasTests(unittest.TestCase):
             with self.subTest(mutations=mutations):
                 with self.assertRaises(RizzbaseError) as caught:
                     database.apply_batch(mutations)
+                self.assertEqual(caught.exception.code, ErrorCode.INVALID_ARGUMENT)
+        self.assertEqual(calls, [])
+
+
+class TimeSeriesTests(unittest.TestCase):
+    def _database_with_fake_request(self):
+        database = Rizzbase("series.rizz", "passphrase", binary_path="missing-engine")
+        calls = []
+
+        def fake_request(operation, **fields):
+            calls.append((operation, fields))
+            return {
+                "timeSeries": {"id": "series1", "name": "sensors"},
+                "timeSeriesList": [{"id": "series1", "name": "sensors"}],
+                "points": [{"series": "kitchen", "metric": "temperature", "value": 21.5}],
+                "aggregate": {"value": 21.5},
+                "buckets": [{"start": "2026-12-23T12:00:00Z", "value": 21.5}],
+                "pruned": 3,
+            }
+
+        database._request = fake_request
+        return database, calls
+
+    def test_time_series_methods_dispatch_and_unwrap(self):
+        database, calls = self._database_with_fake_request()
+        self.assertEqual(database.create_time_series("sensors")["id"], "series1")
+        self.assertEqual(database.create_time_series("sensors", retention_ms=60000)["id"], "series1")
+        self.assertEqual(len(database.list_time_series()), 1)
+        self.assertIsNone(database.delete_time_series("series1"))
+        points = [
+            {
+                "series": "kitchen",
+                "metric": "temperature",
+                "tags": {"room": "kitchen"},
+                "timestamp": datetime(2026, 12, 23, 13, 0, tzinfo=timezone(timedelta(hours=1))),
+                "value": 21.5,
+            },
+            {"series": "kitchen", "metric": "temperature", "timestamp": 0, "value": 1},
+            {"series": "kitchen", "metric": "temperature", "timestamp": 1500.0, "value": 2},
+        ]
+        self.assertEqual(len(database.append_time_series_points("series1", points)), 1)
+        self.assertIsInstance(points[0]["timestamp"], datetime)
+        self.assertNotIn("tags", points[1])
+        self.assertEqual(
+            len(database.query_time_series("series1", {
+                "series": "kitchen",
+                "metric": "temperature",
+                "tags": {"room": "kitchen"},
+                "from": "2026-12-23T13:00:00+01:00",
+                "to": datetime(2026, 12, 23, 12, 30),
+                "limit": 10,
+                "order": "DESC",
+            })),
+            1,
+        )
+        self.assertEqual(len(database.latest_time_series("series1", series="kitchen", metric="temperature")), 1)
+        self.assertEqual(database.aggregate_time_series("series1", "avg", {"metric": "temperature"}), {"value": 21.5})
+        self.assertEqual(database.aggregate_time_series("series1", {"metric": "temperature"}, "sum"), {"value": 21.5})
+        self.assertEqual(len(database.downsample_time_series("series1", 60000, "avg", {"metric": "temperature"})), 1)
+        self.assertEqual(
+            database.aggregate_time_series("series1", {"metric": "temperature", "aggregate": "max"}),
+            {"value": 21.5},
+        )
+        self.assertEqual(
+            len(database.downsample_time_series("series1", {"metric": "temperature", "bucketMs": 30000, "aggregate": "min"})),
+            1,
+        )
+        self.assertEqual(database.prune_time_series("series1", "2026-12-23T12:00:00Z"), 3)
+        self.assertEqual(
+            calls,
+            [
+                ("timeseries.create", {"name": "sensors"}),
+                ("timeseries.create", {"name": "sensors", "retentionMs": 60000}),
+                ("timeseries.list", {}),
+                ("timeseries.delete", {"timeSeriesId": "series1"}),
+                ("timeseries.append", {
+                    "timeSeriesId": "series1",
+                    "points": [
+                        {
+                            "series": "kitchen",
+                            "metric": "temperature",
+                            "tags": {"room": "kitchen"},
+                            "timestamp": "2026-12-23T12:00:00Z",
+                            "value": 21.5,
+                        },
+                        {
+                            "series": "kitchen",
+                            "metric": "temperature",
+                            "timestamp": "1970-01-01T00:00:00Z",
+                            "value": 1,
+                        },
+                        {
+                            "series": "kitchen",
+                            "metric": "temperature",
+                            "timestamp": "1970-01-01T00:00:01.500000Z",
+                            "value": 2,
+                        },
+                    ],
+                }),
+                ("timeseries.query", {
+                    "timeSeriesId": "series1",
+                    "timeSeriesQuery": {
+                        "series": "kitchen",
+                        "metric": "temperature",
+                        "tags": {"room": "kitchen"},
+                        "from": "2026-12-23T12:00:00Z",
+                        "to": "2026-12-23T12:30:00Z",
+                        "limit": 10,
+                        "order": "desc",
+                    },
+                }),
+                ("timeseries.latest", {
+                    "timeSeriesId": "series1",
+                    "timeSeriesQuery": {"series": "kitchen", "metric": "temperature"},
+                }),
+                ("timeseries.aggregate", {
+                    "timeSeriesId": "series1",
+                    "timeSeriesQuery": {"metric": "temperature", "aggregate": "avg"},
+                }),
+                ("timeseries.aggregate", {
+                    "timeSeriesId": "series1",
+                    "timeSeriesQuery": {"metric": "temperature", "aggregate": "sum"},
+                }),
+                ("timeseries.downsample", {
+                    "timeSeriesId": "series1",
+                    "timeSeriesQuery": {"metric": "temperature", "bucketMs": 60000, "aggregate": "avg"},
+                }),
+                ("timeseries.aggregate", {
+                    "timeSeriesId": "series1",
+                    "timeSeriesQuery": {"metric": "temperature", "aggregate": "max"},
+                }),
+                ("timeseries.downsample", {
+                    "timeSeriesId": "series1",
+                    "timeSeriesQuery": {"metric": "temperature", "bucketMs": 30000, "aggregate": "min"},
+                }),
+                ("timeseries.prune", {"timeSeriesId": "series1", "before": "2026-12-23T12:00:00Z"}),
+            ],
+        )
+
+    def test_time_series_operation_sets(self):
+        self.assertTrue({
+            "timeseries.list",
+            "timeseries.query",
+            "timeseries.latest",
+            "timeseries.aggregate",
+            "timeseries.downsample",
+        } <= _READ_OPERATIONS)
+        self.assertTrue({
+            "timeseries.create",
+            "timeseries.delete",
+            "timeseries.append",
+            "timeseries.prune",
+        } <= _WRITE_OPERATIONS)
+
+    def test_time_series_validation_precedes_engine_spawn(self):
+        database, calls = self._database_with_fake_request()
+        valid_point = {"series": "kitchen", "metric": "temperature", "timestamp": 0, "value": 1}
+        invalid_calls = (
+            lambda: database.create_time_series(""),
+            lambda: database.create_time_series("sensors", retention_ms=0),
+            lambda: database.create_time_series("sensors", retention_ms=True),
+            lambda: database.delete_time_series(""),
+            lambda: database.append_time_series_points("series1", []),
+            lambda: database.append_time_series_points("series1", [valid_point] * 1001),
+            lambda: database.append_time_series_points("series1", [{"series": "kitchen"}]),
+            lambda: database.append_time_series_points("series1", [{**valid_point, "extra": 1}]),
+            lambda: database.append_time_series_points("series1", [{**valid_point, "value": float("nan")}]),
+            lambda: database.append_time_series_points("series1", [{**valid_point, "value": float("inf")}]),
+            lambda: database.append_time_series_points("series1", [{**valid_point, "value": True}]),
+            lambda: database.append_time_series_points("series1", [{**valid_point, "value": "warm"}]),
+            lambda: database.append_time_series_points("series1", [{**valid_point, "timestamp": True}]),
+            lambda: database.append_time_series_points("series1", [{**valid_point, "timestamp": "not a time"}]),
+            lambda: database.append_time_series_points("series1", [{**valid_point, "tags": {"room": 1}}]),
+            lambda: database.query_time_series("series1", {"unknown": "option"}),
+            lambda: database.query_time_series("series1", {"limit": True}),
+            lambda: database.query_time_series("series1", {"limit": -1}),
+            lambda: database.query_time_series("series1", {"order": "sideways"}),
+            lambda: database.query_time_series("series1", {"from": 2000, "to": 1000}),
+            lambda: database.latest_time_series("series1", {"limit": 1.5}),
+            lambda: database.aggregate_time_series("series1", ""),
+            lambda: database.aggregate_time_series("series1", "median"),
+            lambda: database.append_time_series_points(
+                "series1",
+                [{**valid_point, "tags": {f"tag{index}": "value" for index in range(17)}}],
+            ),
+            lambda: database.downsample_time_series("series1", 0, "avg"),
+            lambda: database.downsample_time_series("series1", True, "avg"),
+            lambda: database.prune_time_series("series1", None),
+        )
+        for call in invalid_calls:
+            with self.subTest(call=call):
+                with self.assertRaises(RizzbaseError) as caught:
+                    call()
                 self.assertEqual(caught.exception.code, ErrorCode.INVALID_ARGUMENT)
         self.assertEqual(calls, [])
 
