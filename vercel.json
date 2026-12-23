@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/og-card-20261223.png",
+      "destination": "/og-image.png"
+    },
+    {
       "source": "/compare",
       "destination": "/compare/index.html"
     },
@@ -52,6 +56,21 @@
       "source": "/rust",
       "destination": "/rust-sdk/",
       "permanent": true
+    }
+  ],
+  "headers": [
+    {
+      "source": "/og-card-20261223.png",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        },
+        {
+          "key": "Content-Type",
+          "value": "image/png"
+        }
+      ]
     }
   ]
 }
