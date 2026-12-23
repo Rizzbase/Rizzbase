@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Encrypted time series collections | Rizzbase</title>
+<meta name="description" content="Store timestamped measurements in the same encrypted Rizzbase file as your documents. Range, latest, aggregate, downsample and retention, offline with your keys.">
+<link rel="canonical" href="https://www.rizzbase.tech/time-series/">
+<meta name="robots" content="index, follow">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Rizzbase">
+<meta property="og:title" content="Encrypted time series collections">
+<meta property="og:description" content="Timestamped measurements sealed in one encrypted local file.">
+<meta property="og:url" content="https://www.rizzbase.tech/time-series/">
+<meta property="og:image" content="https://www.rizzbase.tech/og-card-20261223.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Encrypted time series collections">
+<meta name="twitter:description" content="Timestamped measurements sealed in one encrypted local file.">
+<meta name="twitter:image" content="https://www.rizzbase.tech/og-card-20261223.png">
+<meta name="twitter:image:alt" content="Rizzbase. The database that never phones home.">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Rizzbase. The database that never phones home.">
+<link rel="icon" type="image/svg+xml" href="/brand/rizzbase-mark-light.svg">
+<link rel="stylesheet" href="/seo.css">
+<style>
+.sdk-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-top:54px}
+.sdk-card{min-width:0;padding:30px;border-radius:28px;background:var(--glass);border:1px solid var(--edge);box-shadow:var(--shadow);backdrop-filter:blur(22px) saturate(160%)}
+.sdk-card h2{font-family:Newsreader,Georgia,serif;font-weight:500;font-size:36px;line-height:1.05;margin:14px 0 10px}
+.sdk-card p{color:var(--soft);line-height:1.65;font-size:16px}
+.sdk-meta{display:flex;gap:8px;flex-wrap:wrap}
+.sdk-meta span{padding:7px 12px;border-radius:999px;background:var(--mint);color:var(--deep);font-size:13px;font-weight:800}
+.sdk-card pre{overflow:auto;padding:16px 18px;border-radius:16px;background:var(--ink);color:#EFFFF9;font-family:"JetBrains Mono",monospace;font-size:14px;line-height:1.6}
+.sdk-links{display:flex;gap:16px;flex-wrap:wrap;margin-top:16px}
+.sdk-card{position:relative}.sdk-icon{position:absolute;top:30px;left:30px;width:54px;height:54px;border-radius:16px;display:grid;place-items:center;background:var(--mint);border:1px solid var(--edge)}.sdk-meta{margin-left:68px;min-height:54px;align-content:center}.sdk-card h2{margin-top:18px}@media(max-width:760px){.sdk-icon{top:24px;left:24px}}
+.sdk-icon svg{width:42px;height:42px;display:block}
+
+
+
+
+
+
+@media(max-width:760px){}
+.sdk-note{max-width:920px;margin:28px auto 0;padding:26px 30px;border-radius:24px;background:var(--glass);border:1px solid var(--edge);box-shadow:var(--shadow);color:var(--soft);line-height:1.7}
+@media(max-width:760px){.sdk-grid{grid-template-columns:minmax(0,1fr)}.sdk-card{padding:24px}.sdk-card pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}}
+</style>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"CollectionPage","name":"Encrypted time series collections","url":"https://www.rizzbase.tech/time-series/","publisher":{"@type":"Organization","name":"Rizzbase","url":"https://www.rizzbase.tech/"}}</script>
+</head>
+<body>
+<div class="nav-shell"><nav class="nav" aria-label="Main"><a class="brand" href="/"><img src="/brand/rizzbase-mark-light.svg" alt="">Rizzbase</a><a class="link" href="/sdks/">SDKs</a><a class="link" href="/tools/">Tools</a><a class="link" href="/compare">Compare</a><a class="link" href="/docs/overview">Docs</a><a class="link" href="/electron-store/">Guides</a><a class="link" href="https://github.com/Rizzbase">GitHub</a><button class="nav-toggle" id="navToggle" type="button" aria-expanded="false" aria-controls="mobileMenu">Menu <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><a class="cta" href="https://apps.microsoft.com/detail/9NQ8QR91VZ52">Get Studio</a></nav><div class="mobile-menu" id="mobileMenu"><a href="/">Home <span>Features and story</span></a><a href="/sdks/">SDKs <span>View our SDKs</span></a><a href="/tools/">Tools <span>SQL and JSON converters</span></a><a href="/compare">Compare <span>SQLite and SQLCipher</span></a><a href="/docs/overview">Docs <span>Guides</span></a><a href="/electron-store/">Guides <span>Ranking pages</span></a><a href="/pricing">Pricing <span>Free local use</span></a><a href="/apply">Early access <span>Apply for cloud</span></a><a href="https://github.com/Rizzbase">GitHub <span>Source</span></a></div></div>
+<main>
+<section class="hero wrap"><span class="badge"><i></i>TIME SERIES</span><h1>Measurements over time. Sealed in your file.</h1><p class="sub">Build your backend. Own your database. Rizzbase time series collections store device readings, prices, stock levels and sales history inside the same encrypted project as your documents. No second database. No server. Your database. Your device. Your keys.</p><div class="actions"><a class="btn btn-dark" href="/docs/overview">Read the docs</a><a class="btn btn-glass" href="/sdks/">View our SDKs</a></div></section>
+<div class="wrap">
+<section class="sdk-grid" aria-label="Time series features">
+<article class="sdk-card"><div class="sdk-meta"><span>Append</span><span>Atomic batches</span></div><h2>Append points</h2><p>Each point carries a series, metric, tags, timestamp and finite value. Batches of up to 1000 points apply atomically, and replaying a point replaces its value instead of duplicating it.</p><pre><code>await db.appendTimeSeriesPoints(readings.id, [{
+  series: "battery",
+  metric: "percent",
+  tags: { device: "phone" },
+  timestamp: new Date(),
+  value: 79,
+}]);</code></pre></article>
+<article class="sdk-card"><div class="sdk-meta"><span>Query</span><span>Latest and range</span></div><h2>Ask what changed</h2><p>Read a time range, get the latest point for every device, aggregate count, sum, average, minimum, maximum, first or last, and downsample into fixed buckets for charts.</p><pre><code>const hourly = await db.downsampleTimeSeries(readings.id, {
+  series: "battery",
+  bucketMs: 3600000,
+  aggregate: "avg",
+});</code></pre></article>
+<article class="sdk-card"><div class="sdk-meta"><span>Retention</span><span>Prune</span></div><h2>Keep only what matters</h2><p>Set retention when the collection is created and old points prune as new ones arrive, or prune before a cutoff yourself and get the removed count back.</p><p>Honest limits: queries scan the decrypted collection, writes rewrite the project file, and the V1 file limit applies. This is a private local collection, not a distributed metrics platform.</p></article>
+<article class="sdk-card"><div class="sdk-meta"><span>Node</span><span>Python</span><span>Go</span></div><h2>Same file, your language</h2><p>Time series methods ship in the Node, Python and Go SDK source with the engine. The storage shape reuses the encrypted document format, so backups and older readers still open the file.</p><div class="sdk-links"><a href="/sdks/">All SDKs</a><a href="https://github.com/Rizzbase/Rizzbase">GitHub</a></div></article>
+</section>
+<p class="sdk-note">The database that never phones home. One file. Total encryption. Zero servers.</p>
+</div>
+</main>
+</body>
+</html>

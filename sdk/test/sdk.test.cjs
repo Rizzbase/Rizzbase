@@ -280,3 +280,97 @@ test("failed operations do not poison the instance queue", async () => {
   await assert.rejects(db.deleteLobby("does-not-exist"), e => e.code === "LOBBY_NOT_FOUND");
   assert.deepEqual(await db.listLobbies(), []);
 });
+
+test("SDK sends time series operations with normalized timestamps", async () => {
+  const capture = join(directory, "timeseries-requests");
+  const engine = await createFakeEngine("timeseries", `input => {
+    fs.appendFileSync(${JSON.stringify(capture)}, input + "\\n");
+    const request = JSON.parse(input);
+    const point = { series: "room", metric: "temperature", tags: { site: "jos" }, timestamp: "2026-12-23T00:00:00.000Z", value: 27.5 };
+    const responses = {
+      "timeseries.create": { ok: true, timeSeries: { id: "ts1", name: request.name, createdAt: "2026-12-23T00:00:00.000Z", retentionMs: request.retentionMs } },
+      "timeseries.list": { ok: true, timeSeriesList: [{ id: "ts1", name: "readings", createdAt: "2026-12-23T00:00:00.000Z" }] },
+      "timeseries.append": { ok: true, points: request.points },
+      "timeseries.query": { ok: true, points: [point] },
+      "timeseries.latest": { ok: true, points: [point] },
+      "timeseries.aggregate": { ok: true, aggregate: { aggregate: request.timeSeriesQuery?.aggregate, value: 27.5, count: 1 } },
+      "timeseries.downsample": { ok: true, buckets: [{ start: "2026-12-23T00:00:00.000Z", end: "2026-12-23T01:00:00.000Z", value: 27.5, count: 1 }] },
+      "timeseries.prune": { ok: true, pruned: 3 },
+      "timeseries.delete": { ok: true },
+    };
+    process.stdout.write(JSON.stringify(responses[request.operation]));
+  }`);
+  const db = new Rizzbase(join(directory, "timeseries.rizz"), "passphrase", { binaryPath: engine });
+  const created = await db.createTimeSeries("readings", { retentionMs: 86400000 });
+  assert.equal(created.id, "ts1");
+  assert.equal(created.retentionMs, 86400000);
+  assert.deepEqual((await db.listTimeSeries()).map(item => item.id), ["ts1"]);
+  const appended = await db.appendTimeSeriesPoints("ts1", [
+    { series: "room", metric: "temperature", tags: { site: "jos" }, timestamp: 1797984000000, value: 27.5 },
+    { series: "room", timestamp: new Date("2026-12-23T01:00:00Z"), value: 28 },
+  ]);
+  assert.equal(appended[0].timestamp, new Date(1797984000000).toISOString());
+  assert.equal(appended[1].timestamp, "2026-12-23T01:00:00.000Z");
+  assert.equal((await db.queryTimeSeries("ts1", { series: "room", from: 1797984000000, order: "desc", limit: 10 })).length, 1);
+  assert.equal((await db.latestTimeSeries("ts1", { series: "room" })).length, 1);
+  assert.deepEqual(await db.aggregateTimeSeries("ts1", { series: "room", aggregate: "avg" }),
+    { aggregate: "avg", value: 27.5, count: 1 });
+  assert.equal((await db.downsampleTimeSeries("ts1", { bucketMs: 3600000, aggregate: "avg" }))[0].count, 1);
+  assert.equal(await db.pruneTimeSeries("ts1", "2026-12-23T00:00:00Z"), 3);
+  await db.deleteTimeSeries("ts1");
+
+  const requests = (await readFile(capture, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(requests.map(request => request.operation), [
+    "timeseries.create", "timeseries.list", "timeseries.append", "timeseries.query",
+    "timeseries.latest", "timeseries.aggregate", "timeseries.downsample",
+    "timeseries.prune", "timeseries.delete",
+  ]);
+  assert.equal(requests[0].name, "readings");
+  assert.equal(requests[0].retentionMs, 86400000);
+  assert.equal(requests[2].timeSeriesId, "ts1");
+  assert.equal(requests[3].timeSeriesQuery.from, new Date(1797984000000).toISOString());
+  assert.equal(requests[5].timeSeriesQuery.aggregate, "avg");
+  assert.equal(requests[6].timeSeriesQuery.bucketMs, 3600000);
+  assert.equal(requests[7].before, "2026-12-23T00:00:00.000Z");
+  for (const request of requests) {
+    const write = ["timeseries.create", "timeseries.append", "timeseries.prune", "timeseries.delete"].includes(request.operation);
+    assert.equal("lockWaitMs" in request, write, request.operation);
+  }
+
+  const invalid = error => error.code === "INVALID_ARGUMENT";
+  await assert.rejects(db.createTimeSeries("  "), invalid);
+  await assert.rejects(db.createTimeSeries("readings", { retentionMs: 0 }), invalid);
+  await assert.rejects(db.createTimeSeries("readings", { stale: true }), invalid);
+  await assert.rejects(db.appendTimeSeriesPoints("ts1", []), invalid);
+  await assert.rejects(db.appendTimeSeriesPoints("ts1",
+    Array.from({ length: 1001 }, () => ({ series: "room", timestamp: 0, value: 1 }))), invalid);
+  await assert.rejects(db.appendTimeSeriesPoints("ts1", [{ series: "room", timestamp: 0, value: NaN }]), invalid);
+  await assert.rejects(db.appendTimeSeriesPoints("ts1", [{ series: "room", timestamp: "not a date", value: 1 }]), invalid);
+  await assert.rejects(db.appendTimeSeriesPoints("ts1", [{ series: " ", timestamp: 0, value: 1 }]), invalid);
+  await assert.rejects(db.appendTimeSeriesPoints("ts1", [{ series: "room", tags: { site: 7 }, timestamp: 0, value: 1 }]), invalid);
+  await assert.rejects(db.queryTimeSeries("ts1", { order: "sideways" }), invalid);
+  await assert.rejects(db.queryTimeSeries("ts1", { from: 2000, to: 1000 }), invalid);
+  await assert.rejects(db.aggregateTimeSeries("ts1", { aggregate: "median" }), invalid);
+  await assert.rejects(db.downsampleTimeSeries("ts1", { bucketMs: 0, aggregate: "avg" }), invalid);
+  await assert.rejects(db.pruneTimeSeries("ts1", new Date(NaN)), invalid);
+  assert.equal((await readFile(capture, "utf8")).trim().split("\n").length, requests.length);
+});
+
+test("SDK stores time series points in the encrypted project", async () => {
+  const path = join(directory, "timeseries-live.rizz");
+  const db = new Rizzbase(path, "passphrase", { binaryPath: binary });
+  await db.create("Time series live");
+  const readings = await db.createTimeSeries("readings");
+  await db.appendTimeSeriesPoints(readings.id, [
+    { series: "battery", metric: "percent", tags: { device: "phone" }, timestamp: "2026-12-23T00:00:00Z", value: 80 },
+    { series: "battery", metric: "percent", tags: { device: "phone" }, timestamp: "2026-12-23T01:00:00Z", value: 79 },
+  ]);
+  assert.equal((await db.listTimeSeries())[0].pointCount, 2);
+  assert.equal((await db.latestTimeSeries(readings.id, { series: "battery" }))[0].value, 79);
+  assert.equal((await db.aggregateTimeSeries(readings.id, { series: "battery", aggregate: "avg" })).value, 79.5);
+  assert.equal((await db.downsampleTimeSeries(readings.id, { series: "battery", bucketMs: 3600000, aggregate: "last" })).length, 2);
+  assert.deepEqual(await db.listLobbies(), []);
+  assert.equal(await db.pruneTimeSeries(readings.id, "2026-12-23T00:30:00Z"), 1);
+  await db.deleteTimeSeries(readings.id);
+  assert.deepEqual(await db.listTimeSeries(), []);
+});

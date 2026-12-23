@@ -526,6 +526,9 @@ func ListLobbies(path, passphrase string) ([]Lobby, error) {
 	}
 	lobbies := make([]Lobby, 0, len(project.Lobbies))
 	for _, lobby := range project.Lobbies {
+		if _, isTimeSeries := decodeTimeSeriesMeta(lobby); isTimeSeries {
+			continue
+		}
 		lobbies = append(lobbies, lobby)
 	}
 	sort.Slice(lobbies, func(i, j int) bool { return lobbies[i].ID < lobbies[j].ID })

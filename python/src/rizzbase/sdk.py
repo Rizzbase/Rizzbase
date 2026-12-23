@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 
 from .errors import ErrorCode, RizzbaseError
 
@@ -35,6 +36,8 @@ _ENGINE_ERROR_CODES = {
     ErrorCode.INDEX_NOT_FOUND,
     ErrorCode.INDEX_EXISTS,
     ErrorCode.INDEX_LIMIT,
+    "TIME_SERIES_NOT_FOUND",
+    "TIME_SERIES_EXISTS",
     ErrorCode.FILE_NOT_FOUND,
     ErrorCode.FILE_EXISTS,
     ErrorCode.PERMISSION_DENIED,
@@ -61,8 +64,38 @@ _ENGINE_ERROR_CODES = {
     ErrorCode.SYNC_INVALID_CHECKPOINT,
     ErrorCode.SYNC_INVALID_VALUE,
 }
-_READ_OPERATIONS = {"open", "lobby.list", "yap.get", "yap.list", "yap.query", "event.list", "event.query", "index.list"}
-_WRITE_OPERATIONS = {"create.paged", "project.migrate", "project.batch", "lobby.create", "lobby.delete", "yap.create", "yap.bulkCreate", "yap.update", "yap.delete", "sync.initialize", "event.append"}
+_READ_OPERATIONS = {
+    "open",
+    "lobby.list",
+    "yap.get",
+    "yap.list",
+    "yap.query",
+    "event.list",
+    "event.query",
+    "index.list",
+    "timeseries.list",
+    "timeseries.query",
+    "timeseries.latest",
+    "timeseries.aggregate",
+    "timeseries.downsample",
+}
+_WRITE_OPERATIONS = {
+    "create.paged",
+    "project.migrate",
+    "project.batch",
+    "lobby.create",
+    "lobby.delete",
+    "yap.create",
+    "yap.bulkCreate",
+    "yap.update",
+    "yap.delete",
+    "sync.initialize",
+    "event.append",
+    "timeseries.create",
+    "timeseries.delete",
+    "timeseries.append",
+    "timeseries.prune",
+}
 
 
 def _invalid(message: str):
@@ -348,6 +381,161 @@ def _validate_query(options):
             _invalid("orderBy field must have non-empty path segments.")
         if order_by.get("direction") not in ("asc", "desc"):
             _invalid("orderBy direction must be asc or desc.")
+
+
+def _validate_time_series_id(time_series_id):
+    if not isinstance(time_series_id, str) or not time_series_id.strip() or len(time_series_id.encode("utf-8")) > 128:
+        _invalid("Time series IDs must be between 1 and 128 bytes.")
+
+
+def _validate_time_series_label(value, field):
+    if not isinstance(value, str) or not value.strip() or len(value.encode("utf-8")) > 256:
+        _invalid(f"{field} must be between 1 and 256 bytes.")
+    return value
+
+
+def _validate_positive_ms(value, field):
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 2**53 - 1:
+        _invalid(f"{field} must be a positive safe integer.")
+    return value
+
+
+def _coerce_timestamp(value, field="timestamp"):
+    """Return an aware UTC datetime for a supported timestamp value.
+
+    Datetime values and ISO 8601 strings without an offset are read as UTC.
+    Integer and float values are epoch milliseconds.
+    """
+    if isinstance(value, bool):
+        _invalid(f"{field} must be a datetime, epoch milliseconds, or an ISO 8601 string.")
+    if isinstance(value, datetime):
+        moment = value
+    elif isinstance(value, (int, float)):
+        if isinstance(value, float) and not math.isfinite(value):
+            _invalid(f"{field} must be a finite epoch millisecond value.")
+        try:
+            moment = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=value)
+        except (OverflowError, ValueError):
+            _invalid(f"{field} is outside the supported timestamp range.")
+    elif isinstance(value, str):
+        text = value.strip()
+        if not text:
+            _invalid(f"{field} must be a datetime, epoch milliseconds, or an ISO 8601 string.")
+        candidate = text[:-1] + "+00:00" if text[-1] in ("Z", "z") else text
+        try:
+            moment = datetime.fromisoformat(candidate)
+        except ValueError:
+            _invalid(f"{field} must be a datetime, epoch milliseconds, or an ISO 8601 string.")
+    else:
+        _invalid(f"{field} must be a datetime, epoch milliseconds, or an ISO 8601 string.")
+    if moment.tzinfo is None or moment.utcoffset() is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(timezone.utc)
+
+
+def _normalize_timestamp(value, field="timestamp"):
+    return _coerce_timestamp(value, field).isoformat().replace("+00:00", "Z")
+
+
+def _validate_time_series_tags(tags):
+    if not isinstance(tags, dict):
+        _invalid("Time series tags must be a mapping of strings to strings.")
+    if len(tags) > 16:
+        _invalid("Time series tags must have at most 16 entries.")
+    for key, value in tags.items():
+        if not isinstance(key, str) or not key.strip() or len(key.encode("utf-8")) > 128:
+            _invalid("Time series tag names must be between 1 and 128 bytes.")
+        if not isinstance(value, str) or len(value.encode("utf-8")) > 256:
+            _invalid("Time series tag values must be strings of at most 256 bytes.")
+    return dict(tags)
+
+
+def _normalize_time_series_point(point):
+    if not isinstance(point, dict):
+        _invalid("Each time series point must be a mapping.")
+    if not {"series", "timestamp", "value"} <= set(point) <= {"series", "metric", "tags", "timestamp", "value"}:
+        _invalid("Each time series point requires series, timestamp, and value, with optional metric and tags.")
+    value = point["value"]
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        _invalid("Time series point values must be finite numbers.")
+    normalized = {"series": _validate_time_series_label(point["series"], "Time series point series")}
+    if "metric" in point:
+        normalized["metric"] = _validate_time_series_label(point["metric"], "Time series point metric")
+    if "tags" in point:
+        normalized["tags"] = _validate_time_series_tags(point["tags"])
+    normalized["timestamp"] = _normalize_timestamp(point["timestamp"])
+    normalized["value"] = value
+    return normalized
+
+
+_TIME_SERIES_QUERY_ALIASES = {
+    "from_": "from",
+    "from_time": "from",
+    "start": "from",
+    "to_": "to",
+    "to_time": "to",
+    "end": "to",
+    "bucket_ms": "bucketMs",
+}
+
+
+def _normalize_time_series_query(options, keyword_options, extra_fields=()):
+    if options is None:
+        options = {}
+    if not isinstance(options, dict):
+        _invalid("time series query options must be a mapping.")
+    merged = dict(options)
+    for key, value in keyword_options.items():
+        if key in merged:
+            _invalid(f"Duplicate time series query option: {key}.")
+        merged[key] = value
+    allowed = {"series", "metric", "tags", "from", "to", "limit", "order", *extra_fields}
+    normalized = {}
+    bounds = {}
+    for key, value in merged.items():
+        field = _TIME_SERIES_QUERY_ALIASES.get(key, key)
+        if field not in allowed:
+            _invalid(f"Unknown time series query option: {key}.")
+        if field in normalized:
+            _invalid(f"Duplicate time series query option: {field}.")
+        if value is None:
+            continue
+        if field in ("series", "metric"):
+            normalized[field] = _validate_time_series_label(value, f"Time series query {field}")
+        elif field == "tags":
+            normalized[field] = _validate_time_series_tags(value)
+        elif field in ("from", "to"):
+            bounds[field] = _coerce_timestamp(value, f"time series query {field}")
+            normalized[field] = bounds[field].isoformat().replace("+00:00", "Z")
+        elif field == "limit":
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 2**53 - 1:
+                _invalid("time series query limit must be a non negative safe integer.")
+            normalized[field] = value
+        elif field == "order":
+            if not isinstance(value, str) or value.strip().lower() not in ("asc", "desc"):
+                _invalid("time series query order must be asc or desc.")
+            normalized[field] = value.strip().lower()
+        elif field == "aggregate":
+            normalized[field] = _validate_time_series_aggregate(value)
+        elif field == "bucketMs":
+            normalized[field] = _validate_positive_ms(value, "bucket_ms")
+    if "from" in bounds and "to" in bounds and bounds["from"] > bounds["to"]:
+        _invalid("time series query from must not be after to.")
+    return normalized
+
+
+def _validate_time_series_aggregate(aggregate):
+    if not isinstance(aggregate, str) or aggregate.strip().lower() not in (
+        "count",
+        "sum",
+        "avg",
+        "min",
+        "max",
+        "first",
+        "last",
+    ):
+        _invalid("Time series aggregate must be one of count, sum, avg, min, max, first, or last.")
+    return aggregate.strip().lower()
 
 
 # Neutral collection/document names for batch mutations. Each entry maps a
@@ -688,6 +876,105 @@ class Rizzbase:
         if cursor is not None and (not isinstance(cursor, str) or len(cursor) > 4096):
             _invalid("event query cursor must be a string no longer than 4096 characters.")
         return self._request("event.query", eventQuery=options)["eventPage"]
+
+    def create_time_series(self, name, retention_ms=None):
+        fields = {"name": _validate_time_series_label(name, "Time series name")}
+        if retention_ms is not None:
+            fields["retentionMs"] = _validate_positive_ms(retention_ms, "retention_ms")
+        return self._request("timeseries.create", **fields)["timeSeries"]
+
+    def list_time_series(self):
+        return self._request("timeseries.list").get("timeSeriesList", [])
+
+    def delete_time_series(self, time_series_id):
+        _validate_time_series_id(time_series_id)
+        self._request("timeseries.delete", timeSeriesId=time_series_id)
+
+    def append_time_series_points(self, time_series_id, points):
+        _validate_time_series_id(time_series_id)
+        if not isinstance(points, (list, tuple)) or not 1 <= len(points) <= 1000:
+            _invalid("points must be a list of 1 to 1000 time series points.")
+        normalized = [_normalize_time_series_point(point) for point in points]
+        return self._request("timeseries.append", timeSeriesId=time_series_id, points=normalized).get("points", [])
+
+    def query_time_series(self, time_series_id, options=None, **keyword_options):
+        _validate_time_series_id(time_series_id)
+        query = _normalize_time_series_query(options, keyword_options)
+        return self._request(
+            "timeseries.query",
+            timeSeriesId=time_series_id,
+            timeSeriesQuery=query,
+        ).get("points", [])
+
+    def latest_time_series(self, time_series_id, options=None, **keyword_options):
+        _validate_time_series_id(time_series_id)
+        query = _normalize_time_series_query(options, keyword_options)
+        return self._request(
+            "timeseries.latest",
+            timeSeriesId=time_series_id,
+            timeSeriesQuery=query,
+        ).get("points", [])
+
+    def aggregate_time_series(self, time_series_id, aggregate=None, options=None, **keyword_options):
+        _validate_time_series_id(time_series_id)
+        if isinstance(aggregate, dict) and isinstance(options, str):
+            aggregate, options = options, aggregate
+        elif isinstance(aggregate, dict):
+            aggregate, options = None, aggregate
+        query = _normalize_time_series_query(options, keyword_options, extra_fields={"aggregate"})
+        if aggregate is not None:
+            validated = _validate_time_series_aggregate(aggregate)
+            if "aggregate" in query and query["aggregate"] != validated:
+                _invalid("Duplicate time series query option: aggregate.")
+            query["aggregate"] = validated
+        elif "aggregate" not in query:
+            _validate_time_series_aggregate(aggregate)
+        return self._request(
+            "timeseries.aggregate",
+            timeSeriesId=time_series_id,
+            timeSeriesQuery=query,
+        )["aggregate"]
+
+    def downsample_time_series(self, time_series_id, bucket_ms=None, aggregate=None, options=None, **keyword_options):
+        _validate_time_series_id(time_series_id)
+        if isinstance(bucket_ms, dict) and isinstance(aggregate, int) and not isinstance(aggregate, bool) and isinstance(options, str):
+            bucket_ms, aggregate, options = aggregate, options, bucket_ms
+        elif isinstance(bucket_ms, dict):
+            bucket_ms, options = None, bucket_ms
+        if isinstance(aggregate, dict):
+            aggregate, options = None, aggregate
+        query = _normalize_time_series_query(
+            options,
+            keyword_options,
+            extra_fields={"aggregate", "bucketMs"},
+        )
+        if bucket_ms is not None:
+            validated_bucket = _validate_positive_ms(bucket_ms, "bucket_ms")
+            if "bucketMs" in query and query["bucketMs"] != validated_bucket:
+                _invalid("Duplicate time series query option: bucketMs.")
+            query["bucketMs"] = validated_bucket
+        elif "bucketMs" not in query:
+            _validate_positive_ms(bucket_ms, "bucket_ms")
+        if aggregate is not None:
+            validated_aggregate = _validate_time_series_aggregate(aggregate)
+            if "aggregate" in query and query["aggregate"] != validated_aggregate:
+                _invalid("Duplicate time series query option: aggregate.")
+            query["aggregate"] = validated_aggregate
+        elif "aggregate" not in query:
+            _validate_time_series_aggregate(aggregate)
+        return self._request(
+            "timeseries.downsample",
+            timeSeriesId=time_series_id,
+            timeSeriesQuery=query,
+        ).get("buckets", [])
+
+    def prune_time_series(self, time_series_id, before):
+        _validate_time_series_id(time_series_id)
+        return self._request(
+            "timeseries.prune",
+            timeSeriesId=time_series_id,
+            before=_normalize_timestamp(before, "before"),
+        )["pruned"]
 
     def query_yaps(self, lobby_id, options=None):
         options = deepcopy(options or {})

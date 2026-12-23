@@ -3,17 +3,17 @@ import { dirname, join, resolve } from "node:path";
 import { ensureCompatibleEngine, resolveBinary } from "./binary.js";
 import { RizzbaseError } from "./errors.js";
 import { callEngine } from "./transport.js";
-import type { BatchMutation, Collection, DoctorReport, Document, DocumentInput, DocumentQueryPage, Event, EventPage, EventQueryOptions, Filter, IndexDefinition, JsonValue, Lobby, Operator, OrderDirection, Project, QueryOptions, QueryPage, RetryOptions, RizzbaseOptions, SyncIdentityInfo, Yap, YapInput } from "./types.js";
+import type { BatchMutation, Collection, CreateTimeSeriesOptions, DoctorReport, Document, DocumentInput, DocumentQueryPage, Event, EventPage, EventQueryOptions, Filter, IndexDefinition, JsonValue, Lobby, Operator, OrderDirection, Project, QueryOptions, QueryPage, RetryOptions, RizzbaseOptions, SyncIdentityInfo, TimeSeriesAggregate, TimeSeriesAggregateOptions, TimeSeriesBucket, TimeSeriesCollection, TimeSeriesDownsampleOptions, TimeSeriesPoint, TimeSeriesPointInput, TimeSeriesQueryOptions, TimeSeriesTimestamp, Yap, YapInput } from "./types.js";
 export { RizzbaseCloud } from "./cloud.js";
 export { RizzbaseError } from "./errors.js";
 export { installEngine } from "./install.js";
 export type { ErrorCode } from "./errors.js";
 export type { InstallEngineOptions } from "./install.js";
-export type { BatchMutation, CloudKey, CloudMember, CloudObject, CloudPack, CloudProject, CloudRole, CloudSyncResult, CloudSyncWork, CloudUsage, Collection, DoctorReport, Document, DocumentInput, DocumentQueryPage, Event, EventPage, EventQueryOptions, Filter, IndexDefinition, JsonValue, JsonPrimitive, LockDiagnostics, LockMetadata, Lobby, Operator, OrderBy, OrderDirection, Project, ProjectSync, QueryOptions, QueryPage, RetryOptions, RizzbaseCloudOptions, RizzbaseOptions, SyncConflict, SyncIdentityInfo, SyncOperation, Yap, YapInput } from "./types.js";
+export type { BatchMutation, CloudKey, CloudMember, CloudObject, CloudPack, CloudProject, CloudRole, CloudSyncResult, CloudSyncWork, CloudUsage, Collection, CreateTimeSeriesOptions, DoctorReport, Document, DocumentInput, DocumentQueryPage, Event, EventPage, EventQueryOptions, Filter, IndexDefinition, JsonValue, JsonPrimitive, LockDiagnostics, LockMetadata, Lobby, Operator, OrderBy, OrderDirection, Project, ProjectSync, QueryOptions, QueryPage, RetryOptions, RizzbaseCloudOptions, RizzbaseOptions, SyncConflict, SyncIdentityInfo, SyncOperation, TimeSeriesAggregate, TimeSeriesAggregateKind, TimeSeriesAggregateOptions, TimeSeriesBucket, TimeSeriesCollection, TimeSeriesDownsampleOptions, TimeSeriesPoint, TimeSeriesPointInput, TimeSeriesQueryOptions, TimeSeriesTimestamp, Yap, YapInput } from "./types.js";
 
 const MAX_BACKUP_SIZE = 64 << 20;
-const READ_OPERATIONS = new Set(["open", "lobby.list", "yap.get", "yap.list", "yap.query", "event.list", "event.query", "index.list"]);
-const WRITE_OPERATIONS = new Set(["create.paged", "project.migrate", "project.batch", "lobby.create", "lobby.delete", "yap.create", "yap.bulkCreate", "yap.update", "yap.delete", "sync.initialize", "event.append"]);
+const READ_OPERATIONS = new Set(["open", "lobby.list", "yap.get", "yap.list", "yap.query", "event.list", "event.query", "index.list", "timeseries.list", "timeseries.query", "timeseries.latest", "timeseries.aggregate", "timeseries.downsample"]);
+const WRITE_OPERATIONS = new Set(["create.paged", "project.migrate", "project.batch", "lobby.create", "lobby.delete", "yap.create", "yap.bulkCreate", "yap.update", "yap.delete", "sync.initialize", "event.append", "timeseries.create", "timeseries.delete", "timeseries.append", "timeseries.prune"]);
 const sleep = (delayMs: number) => new Promise(resolve => setTimeout(resolve, delayMs));
 
 function normalizeRetryOptions(options: RetryOptions | undefined, timeoutMs: number) {
@@ -77,6 +77,122 @@ function validateQuery(options: QueryOptions): void {
       invalid("orderBy direction must be asc or desc.");
     }
   }
+}
+
+const TIME_SERIES_AGGREGATES = new Set(["count", "sum", "avg", "min", "max", "first", "last"]);
+
+function validatePlainOptions(options: unknown, allowed: readonly string[], label: string): Record<string, unknown> {
+  if (!options || typeof options !== "object" || Array.isArray(options) ||
+    (Object.getPrototypeOf(options) !== Object.prototype && Object.getPrototypeOf(options) !== null)) {
+    invalid(`${label} must be an options object.`);
+  }
+  for (const key of Object.keys(options)) {
+    if (!allowed.includes(key)) invalid(`Unknown ${label} option: ${key}.`);
+  }
+  return options as Record<string, unknown>;
+}
+
+function validateTimeSeriesId(timeSeriesId: string): string {
+  if (typeof timeSeriesId !== "string" || !timeSeriesId.trim() || Buffer.byteLength(timeSeriesId) > 128) {
+    invalid("Time series IDs must be between 1 and 128 bytes.");
+  }
+  return timeSeriesId;
+}
+
+function validateTimeSeriesName(value: unknown, label: string): string {
+  if (typeof value !== "string" || !value.trim() || Buffer.byteLength(value) > 256) {
+    invalid(`${label} must be between 1 and 256 bytes.`);
+  }
+  return value;
+}
+
+function validateTimeSeriesTags(tags: Record<string, string> | undefined): Record<string, string> | undefined {
+  if (tags === undefined) return undefined;
+  if (!tags || typeof tags !== "object" || Array.isArray(tags) ||
+    (Object.getPrototypeOf(tags) !== Object.prototype && Object.getPrototypeOf(tags) !== null)) {
+    invalid("Time series tags must be a plain object.");
+  }
+  const entries = Object.entries(tags);
+  if (entries.length > 32) invalid("Time series tags must have at most 32 entries.");
+  const normalized: Record<string, string> = {};
+  for (const [key, value] of entries) {
+    if (!key.trim() || Buffer.byteLength(key) > 128) invalid("Time series tag names must be between 1 and 128 bytes.");
+    if (typeof value !== "string" || Buffer.byteLength(value) > 256) invalid("Time series tag values must be strings of at most 256 bytes.");
+    normalized[key] = value;
+  }
+  return normalized;
+}
+
+function normalizeTimeSeriesTimestamp(value: TimeSeriesTimestamp, label: string): string {
+  let date: Date;
+  if (value instanceof Date) {
+    date = value;
+  } else if (typeof value === "number") {
+    if (!Number.isFinite(value)) invalid(`${label} must be a valid timestamp.`);
+    date = new Date(value);
+  } else if (typeof value === "string" && value.trim()) {
+    date = new Date(value);
+  } else {
+    invalid(`${label} must be a valid timestamp.`);
+  }
+  if (Number.isNaN(date.getTime())) invalid(`${label} must be a valid timestamp.`);
+  return date.toISOString();
+}
+
+function normalizeTimeSeriesPoint(point: TimeSeriesPointInput): TimeSeriesPoint {
+  if (!point || typeof point !== "object" || Array.isArray(point) ||
+    (Object.getPrototypeOf(point) !== Object.prototype && Object.getPrototypeOf(point) !== null)) {
+    invalid("Each time series point must be a plain object.");
+  }
+  for (const key of Object.keys(point)) {
+    if (!["series", "metric", "tags", "timestamp", "value"].includes(key)) invalid(`Unknown time series point field: ${key}.`);
+  }
+  const series = validateTimeSeriesName(point.series, "Time series series names");
+  const metric = point.metric === undefined ? undefined : validateTimeSeriesName(point.metric, "Time series metric names");
+  const tags = validateTimeSeriesTags(point.tags);
+  if (typeof point.value !== "number" || !Number.isFinite(point.value)) invalid("Time series point values must be finite numbers.");
+  const normalized: TimeSeriesPoint = {
+    series,
+    timestamp: normalizeTimeSeriesTimestamp(point.timestamp, "Time series point timestamp"),
+    value: point.value,
+  };
+  if (metric !== undefined) normalized.metric = metric;
+  if (tags !== undefined) normalized.tags = tags;
+  return normalized;
+}
+
+function normalizeTimeSeriesQuery(
+  options: TimeSeriesQueryOptions,
+  extraAllowed: readonly string[] = [],
+): Record<string, unknown> {
+  const allowed = ["series", "metric", "tags", "from", "to", "limit", "order", ...extraAllowed];
+  validatePlainOptions(options, allowed, "time series query");
+  const normalized: Record<string, unknown> = {};
+  if (options.series !== undefined) normalized.series = validateTimeSeriesName(options.series, "Time series series names");
+  if (options.metric !== undefined) normalized.metric = validateTimeSeriesName(options.metric, "Time series metric names");
+  const tags = validateTimeSeriesTags(options.tags);
+  if (tags !== undefined) normalized.tags = tags;
+  const from = options.from === undefined ? undefined : normalizeTimeSeriesTimestamp(options.from, "Time series query from");
+  const to = options.to === undefined ? undefined : normalizeTimeSeriesTimestamp(options.to, "Time series query to");
+  if (from !== undefined && to !== undefined && from > to) invalid("Time series query from must not be after to.");
+  if (from !== undefined) normalized.from = from;
+  if (to !== undefined) normalized.to = to;
+  if (options.limit !== undefined) {
+    if (!Number.isSafeInteger(options.limit) || options.limit < 0) invalid("Time series query limit must be a non negative safe integer.");
+    normalized.limit = options.limit;
+  }
+  if (options.order !== undefined) {
+    if (options.order !== "asc" && options.order !== "desc") invalid("Time series query order must be asc or desc.");
+    normalized.order = options.order;
+  }
+  return normalized;
+}
+
+function validateTimeSeriesAggregate(value: unknown): string {
+  if (typeof value !== "string" || !TIME_SERIES_AGGREGATES.has(value)) {
+    invalid("Time series aggregate must be one of count, sum, avg, min, max, first or last.");
+  }
+  return value;
 }
 
 function exportError(error: unknown): RizzbaseError {
@@ -348,6 +464,64 @@ export class Rizzbase {
     const response = await this.request("event.query", { eventQuery: options });
     if (!response.eventPage) throw new RizzbaseError("Engine response omitted the event query page.", "ENGINE_PROTOCOL_ERROR");
     return response.eventPage as EventPage<T>;
+  }
+  async createTimeSeries(name: string, options: CreateTimeSeriesOptions = {}): Promise<TimeSeriesCollection> {
+    validateTimeSeriesName(name, "Time series names");
+    validatePlainOptions(options, ["retentionMs"], "create time series");
+    const fields: Record<string, unknown> = { name };
+    if (options.retentionMs !== undefined) {
+      if (!Number.isSafeInteger(options.retentionMs) || options.retentionMs <= 0) {
+        invalid("retentionMs must be a positive safe integer.");
+      }
+      fields.retentionMs = options.retentionMs;
+    }
+    return (await this.request("timeseries.create", fields)).timeSeries as TimeSeriesCollection;
+  }
+  async listTimeSeries(): Promise<TimeSeriesCollection[]> {
+    return (await this.request("timeseries.list")).timeSeriesList as TimeSeriesCollection[] ?? [];
+  }
+  async deleteTimeSeries(timeSeriesId: string): Promise<void> {
+    await this.request("timeseries.delete", { timeSeriesId: validateTimeSeriesId(timeSeriesId) });
+  }
+  async appendTimeSeriesPoints(timeSeriesId: string, points: readonly TimeSeriesPointInput[]): Promise<TimeSeriesPoint[]> {
+    validateTimeSeriesId(timeSeriesId);
+    if (!Array.isArray(points) || points.length === 0 || points.length > 1000) {
+      invalid("points must be an array of 1 to 1000 time series points.");
+    }
+    const normalized = points.map(point => normalizeTimeSeriesPoint(point));
+    return (await this.request("timeseries.append", { timeSeriesId, points: normalized })).points as TimeSeriesPoint[] ?? [];
+  }
+  async queryTimeSeries(timeSeriesId: string, options: TimeSeriesQueryOptions = {}): Promise<TimeSeriesPoint[]> {
+    validateTimeSeriesId(timeSeriesId);
+    const timeSeriesQuery = normalizeTimeSeriesQuery(options);
+    return (await this.request("timeseries.query", { timeSeriesId, timeSeriesQuery })).points as TimeSeriesPoint[] ?? [];
+  }
+  async latestTimeSeries(timeSeriesId: string, options: TimeSeriesQueryOptions = {}): Promise<TimeSeriesPoint[]> {
+    validateTimeSeriesId(timeSeriesId);
+    const timeSeriesQuery = normalizeTimeSeriesQuery(options);
+    return (await this.request("timeseries.latest", { timeSeriesId, timeSeriesQuery })).points as TimeSeriesPoint[] ?? [];
+  }
+  async aggregateTimeSeries(timeSeriesId: string, options: TimeSeriesAggregateOptions): Promise<TimeSeriesAggregate> {
+    validateTimeSeriesId(timeSeriesId);
+    const timeSeriesQuery = normalizeTimeSeriesQuery(options, ["aggregate"]);
+    timeSeriesQuery.aggregate = validateTimeSeriesAggregate(options?.aggregate);
+    return (await this.request("timeseries.aggregate", { timeSeriesId, timeSeriesQuery })).aggregate as TimeSeriesAggregate;
+  }
+  async downsampleTimeSeries(timeSeriesId: string, options: TimeSeriesDownsampleOptions): Promise<TimeSeriesBucket[]> {
+    validateTimeSeriesId(timeSeriesId);
+    const timeSeriesQuery = normalizeTimeSeriesQuery(options, ["bucketMs", "aggregate"]);
+    if (!Number.isSafeInteger(options?.bucketMs) || options.bucketMs <= 0) {
+      invalid("bucketMs must be a positive safe integer.");
+    }
+    timeSeriesQuery.bucketMs = options.bucketMs;
+    timeSeriesQuery.aggregate = validateTimeSeriesAggregate(options?.aggregate);
+    return (await this.request("timeseries.downsample", { timeSeriesId, timeSeriesQuery })).buckets as TimeSeriesBucket[] ?? [];
+  }
+  async pruneTimeSeries(timeSeriesId: string, before: TimeSeriesTimestamp): Promise<number> {
+    validateTimeSeriesId(timeSeriesId);
+    const normalizedBefore = normalizeTimeSeriesTimestamp(before, "Time series prune before");
+    const response = await this.request("timeseries.prune", { timeSeriesId, before: normalizedBefore });
+    return (response.pruned ?? response.count) as number;
   }
   async queryYaps<T = JsonValue>(lobbyId: string, options: QueryOptions = {}): Promise<Yap<T>[]> {
     validateQuery(options);

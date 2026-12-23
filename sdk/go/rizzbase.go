@@ -359,30 +359,38 @@ type DoctorReport struct {
 }
 
 type engineResponse struct {
-	OK           *bool               `json:"ok"`
-	Project      *Project            `json:"project,omitempty"`
-	Lobby        *Lobby              `json:"lobby,omitempty"`
-	Lobbies      []Lobby             `json:"lobbies,omitempty"`
-	Yap          *Yap                `json:"yap,omitempty"`
-	Yaps         []Yap               `json:"yaps,omitempty"`
-	Page         *QueryPage          `json:"page,omitempty"`
-	Event        *Event              `json:"event,omitempty"`
-	Events       []Event             `json:"events,omitempty"`
-	EventPage    *EventPage          `json:"eventPage,omitempty"`
-	Data         json.RawMessage     `json:"data,omitempty"`
-	Doctor       *DoctorReport       `json:"doctor,omitempty"`
-	SyncIdentity *SyncIdentityInfo   `json:"syncIdentity,omitempty"`
-	Membership   *MembershipManifest `json:"membership,omitempty"`
-	Conflicts    []SyncConflict      `json:"conflicts,omitempty"`
-	Indexes      []IndexDefinition   `json:"indexes,omitempty"`
-	Error        string              `json:"error,omitempty"`
-	ErrorCode    string              `json:"errorCode,omitempty"`
-	Context      map[string]any      `json:"errorContext,omitempty"`
+	OK             *bool                  `json:"ok"`
+	Project        *Project               `json:"project,omitempty"`
+	Lobby          *Lobby                 `json:"lobby,omitempty"`
+	Lobbies        []Lobby                `json:"lobbies,omitempty"`
+	Yap            *Yap                   `json:"yap,omitempty"`
+	Yaps           []Yap                  `json:"yaps,omitempty"`
+	Page           *QueryPage             `json:"page,omitempty"`
+	Event          *Event                 `json:"event,omitempty"`
+	Events         []Event                `json:"events,omitempty"`
+	EventPage      *EventPage             `json:"eventPage,omitempty"`
+	Data           json.RawMessage        `json:"data,omitempty"`
+	Doctor         *DoctorReport          `json:"doctor,omitempty"`
+	SyncIdentity   *SyncIdentityInfo      `json:"syncIdentity,omitempty"`
+	Membership     *MembershipManifest    `json:"membership,omitempty"`
+	Conflicts      []SyncConflict         `json:"conflicts,omitempty"`
+	Indexes        []IndexDefinition      `json:"indexes,omitempty"`
+	TimeSeries     *TimeSeriesCollection  `json:"timeSeries,omitempty"`
+	TimeSeriesList []TimeSeriesCollection `json:"timeSeriesList,omitempty"`
+	Points         []TimeSeriesPoint      `json:"points,omitempty"`
+	Aggregate      *TimeSeriesAggregate   `json:"aggregate,omitempty"`
+	Buckets        []TimeSeriesBucket     `json:"buckets,omitempty"`
+	Pruned         *int                   `json:"pruned,omitempty"`
+	Error          string                 `json:"error,omitempty"`
+	ErrorCode      string                 `json:"errorCode,omitempty"`
+	Context        map[string]any         `json:"errorContext,omitempty"`
 }
 
 var readOperations = map[string]bool{
 	"open": true, "lobby.list": true, "yap.get": true, "yap.list": true, "yap.query": true,
 	"event.list": true, "event.query": true, "index.list": true,
+	"timeseries.list": true, "timeseries.query": true, "timeseries.latest": true,
+	"timeseries.aggregate": true, "timeseries.downsample": true,
 }
 
 func (db *DB) request(ctx context.Context, operation string, fields map[string]any) (engineResponse, error) {
@@ -673,7 +681,9 @@ func isWriteOperation(operation string) bool {
 		strings.HasPrefix(operation, "sync.initialize") || strings.HasPrefix(operation, "sync.identity.attach") ||
 		strings.HasPrefix(operation, "sync.members") || strings.HasPrefix(operation, "sync.membership") ||
 		strings.HasPrefix(operation, "sync.operations.merge") || strings.HasPrefix(operation, "sync.conflict.resolve") ||
-		strings.HasPrefix(operation, "event.append")
+		strings.HasPrefix(operation, "event.append") ||
+		strings.HasPrefix(operation, "timeseries.create") || strings.HasPrefix(operation, "timeseries.delete") ||
+		strings.HasPrefix(operation, "timeseries.append") || strings.HasPrefix(operation, "timeseries.prune")
 }
 
 func (db *DB) GenerateSyncIdentity(ctx context.Context, identityPassphrase string) (*SyncIdentityInfo, error) {

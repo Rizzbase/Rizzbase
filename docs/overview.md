@@ -30,6 +30,7 @@ materialize the Project. See [V2 storage](#/docs/format-v2) and
 | Lobby | A named collection with a generated ID |
 | Yap | A JSON document with an ID chosen by the caller |
 | Event | An append-only activity record with an engine timestamp |
+| Time series collection | Timestamped numeric points with range, latest, aggregate, downsample and retention operations |
 | Field | A value inside a JSON document |
 
 ```text
@@ -85,6 +86,8 @@ For positioning against relational tools, read the
 [comparison with SQLite and SQLCipher](comparison.md). In short: SQL belongs
 to SQLite, encrypted SQL belongs to SQLCipher, and Rizzbase is for encrypted
 personal and offline JSON data.
+
+Encrypted time series collections store measurements in the same project file. See [time series collections](time-series.md).
 
 For installation, start with the [engine installation guide](#/docs/installation)
 and then choose a [Go](#/docs/go-sdk), [Node.js](#/docs/node-sdk), or
