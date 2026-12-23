@@ -393,3 +393,5 @@ for tested per-SDK results.
 See [SDK guide](docs/node-sdk.md), [file format and Go API](doc/FORMAT-legacy.md),
 [contributing](CONTRIBUTING.md) and [security](SECURITY.md). Rizzbase is
 licensed under the [MIT License](LICENSE).
+
+Relational schemas add required, unique and foreign key constraints, named relations, joins and grouped aggregates inside the encrypted project. See [relational strengths](docs/relations.md).

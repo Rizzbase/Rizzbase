@@ -72,7 +72,7 @@ _READ_OPERATIONS = {
     "yap.query",
     "event.list",
     "event.query",
-    "index.list",
+    "index.list", "relation.schema.get", "relation.schema.list", "yap.aggregate", "yap.join",
     "timeseries.list",
     "timeseries.query",
     "timeseries.latest",
@@ -95,6 +95,8 @@ _WRITE_OPERATIONS = {
     "timeseries.delete",
     "timeseries.append",
     "timeseries.prune",
+    "relation.schema.set",
+    "relation.schema.delete",
 }
 
 
@@ -805,6 +807,24 @@ class Rizzbase:
     def drop_index(self, name):
         _validate_index_name(name)
         self._request("index.drop", indexName=name)
+
+    def set_relational_schema(self, schema):
+        return self._request("relation.schema.set", schema=schema)["schema"]
+
+    def get_relational_schema(self, lobby_id):
+        return self._request("relation.schema.get", lobbyId=lobby_id)["schema"]
+
+    def list_relational_schemas(self):
+        return self._request("relation.schema.list").get("schemas", [])
+
+    def delete_relational_schema(self, lobby_id):
+        self._request("relation.schema.delete", lobbyId=lobby_id)
+
+    def aggregate_yaps(self, lobby_id, options):
+        return self._request("yap.aggregate", lobbyId=lobby_id, aggregateOptions=options).get("aggregates", [])
+
+    def join_yaps(self, options):
+        return self._request("yap.join", joinOptions=options).get("joinRows", [])
 
     def apply_batch(self, mutations):
         mutations = _translate_batch_mutations(mutations)

@@ -526,7 +526,7 @@ func ListLobbies(path, passphrase string) ([]Lobby, error) {
 	}
 	lobbies := make([]Lobby, 0, len(project.Lobbies))
 	for _, lobby := range project.Lobbies {
-		if _, isTimeSeries := decodeTimeSeriesMeta(lobby); isTimeSeries {
+		if _, isTimeSeries := decodeTimeSeriesMeta(lobby); isTimeSeries || isRelationalLobby(lobby) {
 			continue
 		}
 		lobbies = append(lobbies, lobby)
@@ -540,8 +540,12 @@ func DeleteLobby(path, passphrase, lobbyID string, lockWait ...time.Duration) er
 		return errors.New("invalid lobby ID")
 	}
 	return modifyProject(path, passphrase, func(project *Project) error {
-		if _, exists := project.Lobbies[lobbyID]; !exists {
+		lobby, exists := project.Lobbies[lobbyID]
+		if !exists {
 			return ErrLobbyNotFound
+		}
+		if isRelationalLobby(lobby) {
+			return ErrConstraintViolation
 		}
 		delete(project.Lobbies, lobbyID)
 		return recordProjectSyncMutation(project, lobbyOperationKey(lobbyID), nil, true)
@@ -766,6 +770,9 @@ func modifyProject(path, passphrase string, change func(*Project) error, lockWai
 			return nil, err
 		}
 		if err := change(project); err != nil {
+			return nil, err
+		}
+		if err := validateRelationalConstraints(project); err != nil {
 			return nil, err
 		}
 		changedProject = project

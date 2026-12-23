@@ -58,6 +58,9 @@ type request struct {
 	Points             []core.TimeSeriesPoint       `json:"points,omitempty"`
 	TimeSeriesQuery    core.TimeSeriesQuery         `json:"timeSeriesQuery,omitempty"`
 	Before             *time.Time                   `json:"before,omitempty"`
+	Schema             *core.RelationalSchema       `json:"schema,omitempty"`
+	AggregateOptions   core.AggregateOptions        `json:"aggregateOptions,omitempty"`
+	JoinOptions        core.JoinOptions             `json:"joinOptions,omitempty"`
 }
 
 type response struct {
@@ -83,6 +86,10 @@ type response struct {
 	Aggregate      *core.TimeSeriesAggregate     `json:"aggregate,omitempty"`
 	Buckets        []core.TimeSeriesBucket       `json:"buckets,omitempty"`
 	Pruned         *int                          `json:"pruned,omitempty"`
+	Schema         *core.RelationalSchema        `json:"schema,omitempty"`
+	Schemas        []core.RelationalSchema       `json:"schemas,omitempty"`
+	Aggregates     []core.AggregateResult        `json:"aggregates,omitempty"`
+	JoinRows       []core.JoinRow                `json:"joinRows,omitempty"`
 	Error          string                        `json:"error,omitempty"`
 	ErrorCode      string                        `json:"errorCode,omitempty"`
 	ErrorContext   *storage.LockInfo             `json:"errorContext,omitempty"`
@@ -111,7 +118,7 @@ func run(input io.Reader, output io.Writer) error {
 	for field := range fields {
 		switch field {
 		case "operation", "path", "indexName", "fieldPath", "destinationPath", "backupPath", "lobbyId", "yapId", "name", "data", "yaps", "passphrase", "lockWaitMs", "query",
-			"identityPassphrase", "identityEnvelope", "trustedOwner", "operationKey", "deleted", "members", "membership", "operations", "kind", "source", "eventQuery", "mutations", "timeSeriesId", "retentionMs", "points", "timeSeriesQuery", "before":
+			"identityPassphrase", "identityEnvelope", "trustedOwner", "operationKey", "deleted", "members", "membership", "operations", "kind", "source", "eventQuery", "mutations", "timeSeriesId", "retentionMs", "points", "timeSeriesQuery", "before", "schema", "aggregateOptions", "joinOptions":
 		default:
 			return errors.New("unknown request field")
 		}
@@ -235,6 +242,29 @@ func run(input io.Reader, output io.Writer) error {
 		}
 	case "yap.delete":
 		err = core.DeleteYap(req.Path, req.Passphrase, req.LobbyID, req.YapID, time.Duration(req.LockWaitMs)*time.Millisecond)
+	case "relation.schema.set":
+		if req.Schema == nil {
+			return errors.New("relation.schema.set requires schema")
+		}
+		var schema core.RelationalSchema
+		schema, err = core.SetRelationalSchema(req.Path, req.Passphrase, *req.Schema, time.Duration(req.LockWaitMs)*time.Millisecond)
+		if err == nil {
+			res.Schema = &schema
+		}
+	case "relation.schema.get":
+		var schema core.RelationalSchema
+		schema, err = core.GetRelationalSchema(req.Path, req.Passphrase, req.LobbyID)
+		if err == nil {
+			res.Schema = &schema
+		}
+	case "relation.schema.list":
+		res.Schemas, err = core.ListRelationalSchemas(req.Path, req.Passphrase)
+	case "relation.schema.delete":
+		err = core.DeleteRelationalSchema(req.Path, req.Passphrase, req.LobbyID, time.Duration(req.LockWaitMs)*time.Millisecond)
+	case "yap.aggregate":
+		res.Aggregates, err = core.AggregateYaps(req.Path, req.Passphrase, req.LobbyID, req.AggregateOptions)
+	case "yap.join":
+		res.JoinRows, err = core.JoinYaps(req.Path, req.Passphrase, req.JoinOptions)
 	case "timeseries.create":
 		var collection core.TimeSeriesCollection
 		collection, err = core.CreateTimeSeries(req.Path, req.Passphrase, req.Name, req.RetentionMs, time.Duration(req.LockWaitMs)*time.Millisecond)
@@ -345,6 +375,12 @@ func errorCode(err error) string {
 		return "TIME_SERIES_NOT_FOUND"
 	case errors.Is(err, core.ErrTimeSeriesExists):
 		return "TIME_SERIES_EXISTS"
+	case errors.Is(err, core.ErrRelationalSchemaNotFound):
+		return "RELATIONAL_SCHEMA_NOT_FOUND"
+	case errors.Is(err, core.ErrConstraintViolation):
+		return "CONSTRAINT_VIOLATION"
+	case errors.Is(err, core.ErrInvalidRelationalSchema):
+		return "INVALID_ARGUMENT"
 	case errors.Is(err, core.ErrInvalidTimeSeries):
 		return "INVALID_ARGUMENT"
 	case errors.Is(err, core.ErrProjectSyncNotEnabled):

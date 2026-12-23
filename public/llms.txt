@@ -22,6 +22,7 @@ SDKs cover Python, Go, Ruby, React Native, Node, Rust and Flutter. Python 1.3.0 
 - [Privacy](https://www.rizzbase.tech/privacy/): Privacy policy.
 - [Security](https://www.rizzbase.tech/security/): Threat model, key management, memory, temporary files, crash recovery, assessment status and version parity.
 - [Android](https://www.rizzbase.tech/android/): React Native distribution, device test status, updates and binary integrity limits.
+- [Relations](https://www.rizzbase.tech/relations/): Required, unique and foreign key constraints, named relations, inner and left joins, and grouped aggregates inside the encrypted project file.
 - [Time series](https://www.rizzbase.tech/time-series/): Encrypted time series collections in the same project file, with append, range, latest, aggregate, downsample, retention and prune in Node, Python and Go SDK source.
 - [Agent test pack](https://www.rizzbase.tech/agents/): Public benchmark task, scoring rules, canonical sources and measured results.
 - [Early access](https://rizzbase.tech/apply): Apply to test Rizzbase Cloud.

@@ -196,3 +196,7 @@ optional fixture paths and validates expected fields and error codes before
 emitting normalized results. `go test -race ./...` also tests read-timeout
 retry behavior, write non-replay, active-lock waiting, stale-lock reporting,
 and the full engine lifecycle.
+
+## Relations
+
+Use `SetRelationalSchema`, `JoinYaps` and `AggregateYaps` for required, unique and foreign key constraints, inner or left joins, and grouped aggregates inside the encrypted project.

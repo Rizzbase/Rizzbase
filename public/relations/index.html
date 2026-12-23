@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Relational strengths in one encrypted file | Rizzbase</title>
+<meta name="description" content="Required, unique and foreign key constraints, joins and aggregates for documents in the same encrypted Rizzbase file.">
+<link rel="canonical" href="https://www.rizzbase.tech/relations/">
+<meta name="robots" content="index, follow">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Rizzbase">
+<meta property="og:title" content="Relational strengths in one encrypted file">
+<meta property="og:description" content="Relational discipline sealed in one encrypted local file.">
+<meta property="og:url" content="https://www.rizzbase.tech/relations/">
+<meta property="og:image" content="https://www.rizzbase.tech/og-share-20261223-v2.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Relational strengths in one encrypted file">
+<meta name="twitter:description" content="Relational discipline sealed in one encrypted local file.">
+<meta name="twitter:image" content="https://www.rizzbase.tech/og-share-20261223-v2.png">
+<meta name="twitter:image:alt" content="Rizzbase. The database that never phones home.">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Rizzbase. The database that never phones home.">
+<link rel="icon" type="image/svg+xml" href="/brand/rizzbase-mark-light.svg">
+<link rel="stylesheet" href="/seo.css">
+<style>
+.sdk-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-top:54px}
+.sdk-card{min-width:0;padding:30px;border-radius:28px;background:var(--glass);border:1px solid var(--edge);box-shadow:var(--shadow);backdrop-filter:blur(22px) saturate(160%)}
+.sdk-card h2{font-family:Newsreader,Georgia,serif;font-weight:500;font-size:36px;line-height:1.05;margin:14px 0 10px}
+.sdk-card p{color:var(--soft);line-height:1.65;font-size:16px}
+.sdk-meta{display:flex;gap:8px;flex-wrap:wrap}
+.sdk-meta span{padding:7px 12px;border-radius:999px;background:var(--mint);color:var(--deep);font-size:13px;font-weight:800}
+.sdk-card pre{overflow:auto;padding:16px 18px;border-radius:16px;background:var(--ink);color:#EFFFF9;font-family:"JetBrains Mono",monospace;font-size:14px;line-height:1.6}
+.sdk-links{display:flex;gap:16px;flex-wrap:wrap;margin-top:16px}
+.sdk-card{position:relative}.sdk-icon{position:absolute;top:30px;left:30px;width:54px;height:54px;border-radius:16px;display:grid;place-items:center;background:var(--mint);border:1px solid var(--edge)}.sdk-meta{margin-left:68px;min-height:54px;align-content:center}.sdk-card h2{margin-top:18px}@media(max-width:760px){.sdk-icon{top:24px;left:24px}}
+.sdk-icon svg{width:42px;height:42px;display:block}
+
+
+
+
+
+
+@media(max-width:760px){}
+.sdk-note{max-width:920px;margin:28px auto 0;padding:26px 30px;border-radius:24px;background:var(--glass);border:1px solid var(--edge);box-shadow:var(--shadow);color:var(--soft);line-height:1.7}
+@media(max-width:760px){.sdk-grid{grid-template-columns:minmax(0,1fr)}.sdk-card{padding:24px}.sdk-card pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}}
+</style>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"CollectionPage","name":"Relational strengths in one encrypted file","url":"https://www.rizzbase.tech/relations/","publisher":{"@type":"Organization","name":"Rizzbase","url":"https://www.rizzbase.tech/"}}</script>
+</head>
+<body>
+<div class="nav-shell"><nav class="nav" aria-label="Main"><a class="brand" href="/"><img src="/brand/rizzbase-mark-light.svg" alt="">Rizzbase</a><a class="link" href="/sdks/">SDKs</a><a class="link" href="/tools/">Tools</a><a class="link" href="/compare">Compare</a><a class="link" href="/docs/overview">Docs</a><a class="link" href="/electron-store/">Guides</a><a class="link" href="https://github.com/Rizzbase">GitHub</a><button class="nav-toggle" id="navToggle" type="button" aria-expanded="false" aria-controls="mobileMenu">Menu <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><a class="cta" href="https://apps.microsoft.com/detail/9NQ8QR91VZ52">Get Studio</a></nav><div class="mobile-menu" id="mobileMenu"><a href="/">Home <span>Features and story</span></a><a href="/sdks/">SDKs <span>View our SDKs</span></a><a href="/tools/">Tools <span>SQL and JSON converters</span></a><a href="/compare">Compare <span>SQLite and SQLCipher</span></a><a href="/docs/overview">Docs <span>Guides</span></a><a href="/electron-store/">Guides <span>Ranking pages</span></a><a href="/pricing">Pricing <span>Free local use</span></a><a href="/apply">Early access <span>Apply for cloud</span></a><a href="https://github.com/Rizzbase">GitHub <span>Source</span></a></div></div>
+<main>
+<section class="hero wrap"><span class="badge"><i></i>RELATIONS</span><h1>Documents with relational discipline.</h1><p class="sub">Build your backend. Own your database. Rizzbase keeps JSON documents, then adds required fields, unique fields, foreign keys, named relations, joins and aggregates inside the same encrypted project. No second database. No server. Your database. Your device. Your keys.</p><div class="actions"><a class="btn btn-dark" href="/docs/overview">Read the docs</a><a class="btn btn-glass" href="/sdks/">View our SDKs</a></div></section>
+<div class="wrap">
+<section class="sdk-grid" aria-label="Relational features">
+<article class="sdk-card"><div class="sdk-meta"><span>Constraints</span><span>Enforced on write</span></div><h2>Required, unique, foreign keys</h2><p>Set a schema per collection. Every create, update, delete and batch is checked before the encrypted file is sealed. Referenced documents cannot be deleted while a foreign key points at them.</p><pre><code>await db.setRelationalSchema({
+  lobbyId: orders.id,
+  required: ["userId", "total"],
+  foreignKeys: [{ field: "userId", referencedLobbyId: users.id }],
+});</code></pre></article>
+<article class="sdk-card"><div class="sdk-meta"><span>Joins</span><span>Inner and left</span></div><h2>Join collections</h2><p>Name a relation once, then join orders to users without copying user data into every order. Filters, sorting, offset and limit apply to the left side.</p><pre><code>const rows = await db.joinYaps({ relation: "orderUser", type: "left" });</code></pre></article>
+<article class="sdk-card"><div class="sdk-meta"><span>Aggregate</span><span>Group by</span></div><h2>Count, sum, average</h2><p>Aggregate count, sum, average, minimum and maximum, optionally grouped by a field, with the same filters as document queries.</p><pre><code>const totals = await db.aggregateYaps(orders.id, {
+  aggregate: "sum", field: "total", groupBy: "status",
+});</code></pre></article>
+<article class="sdk-card"><div class="sdk-meta"><span>Indexes</span><span>Honest limits</span></div><h2>Indexes already there</h2><p>Optional persistent indexes live in an encrypted sidecar and supply candidate values during scans. Relational checks scan decrypted collections, so this is local discipline, not a server query planner or distributed SQL engine.</p></article>
+</section>
+<p class="sdk-note">The database that never phones home. One file. Total encryption. Zero servers.</p>
+</div>
+</main>
+</body>
+</html>

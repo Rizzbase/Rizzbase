@@ -21,6 +21,8 @@ const (
 	CodeIndexNotFound           ErrorCode = "INDEX_NOT_FOUND"
 	CodeIndexExists             ErrorCode = "INDEX_EXISTS"
 	CodeIndexLimit              ErrorCode = "INDEX_LIMIT"
+	CodeRelationalSchemaNotFound ErrorCode = "RELATIONAL_SCHEMA_NOT_FOUND"
+	CodeConstraintViolation     ErrorCode = "CONSTRAINT_VIOLATION"
 	CodeFileNotFound            ErrorCode = "FILE_NOT_FOUND"
 	CodeFileExists              ErrorCode = "FILE_EXISTS"
 	CodePermissionDenied        ErrorCode = "PERMISSION_DENIED"
