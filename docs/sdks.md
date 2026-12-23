@@ -1,6 +1,6 @@
 # SDKs in other languages
 
-Python, Go, Ruby, React Native, Node and Rust SDKs are available.
+Python, Go, Ruby, React Native, Node, Rust, Flutter and experimental Blood SDKs are available.
 Install the engine separately, or explicitly call the SDK install helper;
 no SDK downloads it automatically. The Go, Node.js and Python SDKs provide
 language specific APIs and binary resolution over the same protocol: one JSON
@@ -18,6 +18,8 @@ behavioral specification.
 | Ruby | V1 | `gem install rizzbase`; whole file in memory, 64 MiB limit |
 | React Native | V1 | `npm install rizzbase-react-native`; native adapter not device tested yet, development build required |
 | Rust | V1 | GitHub install for now; crates.io publish is not live yet |
+| Flutter | V1 | GitHub install; pub.dev publish is not live yet |
+| Blood | Experimental V1 | GitHub only; Blood is pre-alpha, cryptography unaudited, no production claim |
 
 The Python package is under [`python/`](../python/README.md). The Node.js,
 Python, and Go SDKs share the same engine protocol and offline fixtures in
