@@ -95,6 +95,8 @@ _WRITE_OPERATIONS = {
     "timeseries.delete",
     "timeseries.append",
     "timeseries.prune",
+    "relation.schema.set",
+    "relation.schema.delete",
 }
 
 
@@ -990,6 +992,8 @@ class Rizzbase:
         _validate_time_series_id(time_series_id)
         return self._request(
             "timeseries.prune",
+    "relation.schema.set",
+    "relation.schema.delete",
             timeSeriesId=time_series_id,
             before=_normalize_timestamp(before, "before"),
         )["pruned"]

@@ -688,7 +688,8 @@ func isWriteOperation(operation string) bool {
 		strings.HasPrefix(operation, "sync.operations.merge") || strings.HasPrefix(operation, "sync.conflict.resolve") ||
 		strings.HasPrefix(operation, "event.append") ||
 		strings.HasPrefix(operation, "timeseries.create") || strings.HasPrefix(operation, "timeseries.delete") ||
-		strings.HasPrefix(operation, "timeseries.append") || strings.HasPrefix(operation, "timeseries.prune")
+		strings.HasPrefix(operation, "timeseries.append") || strings.HasPrefix(operation, "timeseries.prune") ||
+		strings.HasPrefix(operation, "relation.schema.set") || strings.HasPrefix(operation, "relation.schema.delete")
 }
 
 func (db *DB) GenerateSyncIdentity(ctx context.Context, identityPassphrase string) (*SyncIdentityInfo, error) {

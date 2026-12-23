@@ -13,7 +13,7 @@ export type { AggregateKind, AggregateOptions, AggregateResult, BatchMutation, C
 
 const MAX_BACKUP_SIZE = 64 << 20;
 const READ_OPERATIONS = new Set(["open", "lobby.list", "yap.get", "yap.list", "yap.query", "event.list", "event.query", "index.list", "relation.schema.get", "relation.schema.list", "yap.aggregate", "yap.join", "timeseries.list", "timeseries.query", "timeseries.latest", "timeseries.aggregate", "timeseries.downsample"]);
-const WRITE_OPERATIONS = new Set(["create.paged", "project.migrate", "project.batch", "lobby.create", "lobby.delete", "yap.create", "yap.bulkCreate", "yap.update", "yap.delete", "sync.initialize", "event.append", "timeseries.create", "timeseries.delete", "timeseries.append", "timeseries.prune"]);
+const WRITE_OPERATIONS = new Set(["create.paged", "project.migrate", "project.batch", "lobby.create", "lobby.delete", "yap.create", "yap.bulkCreate", "yap.update", "yap.delete", "sync.initialize", "event.append", "timeseries.create", "timeseries.delete", "timeseries.append", "timeseries.prune", "relation.schema.set", "relation.schema.delete"]);
 const sleep = (delayMs: number) => new Promise(resolve => setTimeout(resolve, delayMs));
 
 function normalizeRetryOptions(options: RetryOptions | undefined, timeoutMs: number) {
