@@ -381,6 +381,10 @@ type engineResponse struct {
 	Aggregate      *TimeSeriesAggregate   `json:"aggregate,omitempty"`
 	Buckets        []TimeSeriesBucket     `json:"buckets,omitempty"`
 	Pruned         *int                   `json:"pruned,omitempty"`
+	Schema         *RelationalSchema      `json:"schema,omitempty"`
+	Schemas        []RelationalSchema     `json:"schemas,omitempty"`
+	Aggregates     []AggregateResult      `json:"aggregates,omitempty"`
+	JoinRows       []JoinRow              `json:"joinRows,omitempty"`
 	Error          string                 `json:"error,omitempty"`
 	ErrorCode      string                 `json:"errorCode,omitempty"`
 	Context        map[string]any         `json:"errorContext,omitempty"`
@@ -391,6 +395,7 @@ var readOperations = map[string]bool{
 	"event.list": true, "event.query": true, "index.list": true,
 	"timeseries.list": true, "timeseries.query": true, "timeseries.latest": true,
 	"timeseries.aggregate": true, "timeseries.downsample": true,
+	"relation.schema.get": true, "relation.schema.list": true, "yap.aggregate": true, "yap.join": true,
 }
 
 func (db *DB) request(ctx context.Context, operation string, fields map[string]any) (engineResponse, error) {

@@ -267,3 +267,12 @@ export interface RizzbaseOptions {
   /** Safe retry and lock-wait policy. Writes are never replayed after timeout. */
   retry?: RetryOptions;
 }
+
+export interface ForeignKey { field: string; referencedLobbyId: string; referencedField?: string; onDelete?: "restrict" }
+export interface Relation { name: string; fromLobbyId: string; fromField: string; toLobbyId: string; toField?: string }
+export interface RelationalSchema { lobbyId: string; required?: string[]; unique?: string[]; foreignKeys?: ForeignKey[]; relations?: Relation[] }
+export type AggregateKind = "count" | "sum" | "avg" | "min" | "max";
+export interface AggregateOptions { where?: Filter[]; field?: string; aggregate: AggregateKind; groupBy?: string }
+export interface AggregateResult { group?: JsonValue; aggregate: AggregateKind; count: number; value?: number }
+export interface JoinOptions { relation?: string; spec?: Relation; type?: "inner" | "left"; query?: QueryOptions; offset?: number }
+export interface JoinRow<L = JsonValue, R = JsonValue> { left: Yap<L>; right?: Yap<R> }

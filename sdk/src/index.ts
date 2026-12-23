@@ -3,16 +3,16 @@ import { dirname, join, resolve } from "node:path";
 import { ensureCompatibleEngine, resolveBinary } from "./binary.js";
 import { RizzbaseError } from "./errors.js";
 import { callEngine } from "./transport.js";
-import type { BatchMutation, Collection, CreateTimeSeriesOptions, DoctorReport, Document, DocumentInput, DocumentQueryPage, Event, EventPage, EventQueryOptions, Filter, IndexDefinition, JsonValue, Lobby, Operator, OrderDirection, Project, QueryOptions, QueryPage, RetryOptions, RizzbaseOptions, SyncIdentityInfo, TimeSeriesAggregate, TimeSeriesAggregateOptions, TimeSeriesBucket, TimeSeriesCollection, TimeSeriesDownsampleOptions, TimeSeriesPoint, TimeSeriesPointInput, TimeSeriesQueryOptions, TimeSeriesTimestamp, Yap, YapInput } from "./types.js";
+import type { BatchMutation, Collection, CreateTimeSeriesOptions, DoctorReport, Document, DocumentInput, DocumentQueryPage, Event, EventPage, EventQueryOptions, Filter, IndexDefinition, JoinOptions, JoinRow, JsonValue, Lobby, Operator, OrderDirection, Project, QueryOptions, QueryPage, RelationalSchema, RetryOptions, RizzbaseOptions, SyncIdentityInfo, TimeSeriesAggregate, TimeSeriesAggregateOptions, TimeSeriesBucket, TimeSeriesCollection, TimeSeriesDownsampleOptions, TimeSeriesPoint, TimeSeriesPointInput, TimeSeriesQueryOptions, TimeSeriesTimestamp, Yap, YapInput } from "./types.js";
 export { RizzbaseCloud } from "./cloud.js";
 export { RizzbaseError } from "./errors.js";
 export { installEngine } from "./install.js";
 export type { ErrorCode } from "./errors.js";
 export type { InstallEngineOptions } from "./install.js";
-export type { BatchMutation, CloudKey, CloudMember, CloudObject, CloudPack, CloudProject, CloudRole, CloudSyncResult, CloudSyncWork, CloudUsage, Collection, CreateTimeSeriesOptions, DoctorReport, Document, DocumentInput, DocumentQueryPage, Event, EventPage, EventQueryOptions, Filter, IndexDefinition, JsonValue, JsonPrimitive, LockDiagnostics, LockMetadata, Lobby, Operator, OrderBy, OrderDirection, Project, ProjectSync, QueryOptions, QueryPage, RetryOptions, RizzbaseCloudOptions, RizzbaseOptions, SyncConflict, SyncIdentityInfo, SyncOperation, TimeSeriesAggregate, TimeSeriesAggregateKind, TimeSeriesAggregateOptions, TimeSeriesBucket, TimeSeriesCollection, TimeSeriesDownsampleOptions, TimeSeriesPoint, TimeSeriesPointInput, TimeSeriesQueryOptions, TimeSeriesTimestamp, Yap, YapInput } from "./types.js";
+export type { AggregateKind, AggregateOptions, AggregateResult, BatchMutation, CloudKey, CloudMember, CloudObject, CloudPack, CloudProject, CloudRole, CloudSyncResult, CloudSyncWork, CloudUsage, Collection, CreateTimeSeriesOptions, DoctorReport, Document, DocumentInput, DocumentQueryPage, Event, EventPage, EventQueryOptions, Filter, ForeignKey, IndexDefinition, JoinOptions, JoinRow, JsonValue, JsonPrimitive, LockDiagnostics, LockMetadata, Lobby, Operator, OrderBy, OrderDirection, Project, ProjectSync, QueryOptions, QueryPage, Relation, RelationalSchema, RetryOptions, RizzbaseCloudOptions, RizzbaseOptions, SyncConflict, SyncIdentityInfo, SyncOperation, TimeSeriesAggregate, TimeSeriesAggregateKind, TimeSeriesAggregateOptions, TimeSeriesBucket, TimeSeriesCollection, TimeSeriesDownsampleOptions, TimeSeriesPoint, TimeSeriesPointInput, TimeSeriesQueryOptions, TimeSeriesTimestamp, Yap, YapInput } from "./types.js";
 
 const MAX_BACKUP_SIZE = 64 << 20;
-const READ_OPERATIONS = new Set(["open", "lobby.list", "yap.get", "yap.list", "yap.query", "event.list", "event.query", "index.list", "timeseries.list", "timeseries.query", "timeseries.latest", "timeseries.aggregate", "timeseries.downsample"]);
+const READ_OPERATIONS = new Set(["open", "lobby.list", "yap.get", "yap.list", "yap.query", "event.list", "event.query", "index.list", "relation.schema.get", "relation.schema.list", "yap.aggregate", "yap.join", "timeseries.list", "timeseries.query", "timeseries.latest", "timeseries.aggregate", "timeseries.downsample"]);
 const WRITE_OPERATIONS = new Set(["create.paged", "project.migrate", "project.batch", "lobby.create", "lobby.delete", "yap.create", "yap.bulkCreate", "yap.update", "yap.delete", "sync.initialize", "event.append", "timeseries.create", "timeseries.delete", "timeseries.append", "timeseries.prune"]);
 const sleep = (delayMs: number) => new Promise(resolve => setTimeout(resolve, delayMs));
 
@@ -412,6 +412,24 @@ export class Rizzbase {
   async dropIndex(name: string): Promise<void> {
     validateIndexName(name);
     await this.request("index.drop", { indexName: name });
+  }
+  async setRelationalSchema(schema: RelationalSchema): Promise<RelationalSchema> {
+    return (await this.request("relation.schema.set", { schema })).schema as RelationalSchema;
+  }
+  async getRelationalSchema(lobbyId: string): Promise<RelationalSchema> {
+    return (await this.request("relation.schema.get", { lobbyId })).schema as RelationalSchema;
+  }
+  async listRelationalSchemas(): Promise<RelationalSchema[]> {
+    return (await this.request("relation.schema.list")).schemas as RelationalSchema[] ?? [];
+  }
+  async deleteRelationalSchema(lobbyId: string): Promise<void> {
+    await this.request("relation.schema.delete", { lobbyId });
+  }
+  async aggregateYaps(lobbyId: string, options: AggregateOptions): Promise<AggregateResult[]> {
+    return (await this.request("yap.aggregate", { lobbyId, aggregateOptions: options })).aggregates as AggregateResult[] ?? [];
+  }
+  async joinYaps<L = JsonValue, R = JsonValue>(options: JoinOptions): Promise<JoinRow<L, R>[]> {
+    return (await this.request("yap.join", { joinOptions: options })).joinRows as JoinRow<L, R>[] ?? [];
   }
   async applyBatch(mutations: readonly BatchMutation[]): Promise<void> {
     const normalized = validateBatchMutations(mutations);

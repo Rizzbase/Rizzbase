@@ -24,6 +24,15 @@ been lost.
   must be protected. V1 and V2 format migration is a separate copy operation
   and uses the existing passphrase.
 
+- Anyone who obtains an encrypted file can try passphrase guesses offline.
+  PBKDF2 makes each guess expensive, but a weak or reused passphrase can still
+  fall. Use a long, unique passphrase.
+- Encryption hides contents, not existence, approximate size, update timing,
+  page structure or index sidecar growth.
+- Authenticated encryption proves a presented copy is genuine. It does not
+  prove it is the newest copy, so rollback to an older valid copy is not
+  detected without an external freshness record.
+
 ## Files, locks, recovery, and backups
 
 - V1 is one `.rizz` file with a 64 MiB encoded-size limit. V2 is a `.rizz`

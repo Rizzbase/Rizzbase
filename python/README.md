@@ -221,3 +221,7 @@ See the [SDK overview](https://github.com/Rizzbase/Rizzbase/blob/main/docs/sdks.
 and [runnable Node examples](https://github.com/Rizzbase/Rizzbase/blob/main/examples/README.md).
 Protocol, query, security, and limit details are also covered in the
 [Node.js SDK guide](https://github.com/Rizzbase/node).
+
+## Relations
+
+Use `set_relational_schema`, `join_yaps` and `aggregate_yaps` for required, unique and foreign key constraints, inner or left joins, and grouped aggregates inside the encrypted project.

@@ -113,3 +113,7 @@ guidance and V1 limits, see the
 backups contain plaintext Project data: store them securely and never commit
 them. Get private passphrases from your own secure input flow; never commit or
 log them. This is a local file library, not a cloud or realtime database.
+
+## Relations
+
+Use `setRelationalSchema`, `joinYaps` and `aggregateYaps` for required, unique and foreign key constraints, inner or left joins, and grouped aggregates inside the encrypted project.

@@ -89,6 +89,8 @@ personal and offline JSON data.
 
 Encrypted time series collections store measurements in the same project file. See [time series collections](time-series.md).
 
+Relational schemas add required, unique and foreign key constraints, joins and aggregates. See [relational strengths](relations.md).
+
 For installation, start with the [engine installation guide](#/docs/installation)
 and then choose a [Go](#/docs/go-sdk), [Node.js](#/docs/node-sdk), or
 [Python](#/docs/python-sdk) SDK. For the desktop application, see

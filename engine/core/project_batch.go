@@ -58,8 +58,12 @@ func ApplyProjectBatch(path, passphrase string, mutations []BatchMutation, lockW
 					return err
 				}
 			case "lobby.delete":
-				if _, exists := project.Lobbies[mutation.LobbyID]; !exists {
+				lobby, exists := project.Lobbies[mutation.LobbyID]
+				if !exists {
 					return ErrLobbyNotFound
+				}
+				if isRelationalLobby(lobby) {
+					return ErrConstraintViolation
 				}
 				delete(project.Lobbies, mutation.LobbyID)
 				if err := recordProjectSyncMutation(project, lobbyOperationKey(mutation.LobbyID), nil, true); err != nil {
