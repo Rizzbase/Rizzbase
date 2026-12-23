@@ -18,7 +18,7 @@ and do not replace a dedicated finance or health product.
 
 ## Run from this repository
 
-The published `rizzbase@1.2.0` includes these features. The example scripts
+The published `rizzbase@1.3.0` includes these features. The example scripts
 import the SDK from this repository, so build the local SDK and engine to run
 them against the checked-out source:
 
