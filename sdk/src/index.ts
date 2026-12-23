@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { ensureCompatibleEngine, resolveBinary } from "./binary.js";
 import { RizzbaseError } from "./errors.js";
 import { callEngine } from "./transport.js";
-import type { BatchMutation, Collection, CreateTimeSeriesOptions, DoctorReport, Document, DocumentInput, DocumentQueryPage, Event, EventPage, EventQueryOptions, Filter, IndexDefinition, JoinOptions, JoinRow, JsonValue, Lobby, Operator, OrderDirection, Project, QueryOptions, QueryPage, RelationalSchema, RetryOptions, RizzbaseOptions, SyncIdentityInfo, TimeSeriesAggregate, TimeSeriesAggregateOptions, TimeSeriesBucket, TimeSeriesCollection, TimeSeriesDownsampleOptions, TimeSeriesPoint, TimeSeriesPointInput, TimeSeriesQueryOptions, TimeSeriesTimestamp, Yap, YapInput } from "./types.js";
+import type { AggregateOptions, AggregateResult, BatchMutation, Collection, CreateTimeSeriesOptions, DoctorReport, Document, DocumentInput, DocumentQueryPage, Event, EventPage, EventQueryOptions, Filter, IndexDefinition, JoinOptions, JoinRow, JsonValue, Lobby, Operator, OrderDirection, Project, QueryOptions, QueryPage, RelationalSchema, RetryOptions, RizzbaseOptions, SyncIdentityInfo, TimeSeriesAggregate, TimeSeriesAggregateOptions, TimeSeriesBucket, TimeSeriesCollection, TimeSeriesDownsampleOptions, TimeSeriesPoint, TimeSeriesPointInput, TimeSeriesQueryOptions, TimeSeriesTimestamp, Yap, YapInput } from "./types.js";
 export { RizzbaseCloud } from "./cloud.js";
 export { RizzbaseError } from "./errors.js";
 export { installEngine } from "./install.js";
