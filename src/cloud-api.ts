@@ -40,6 +40,7 @@ export interface CloudProject {
   createdAt: string
   updatedAt: string
   role?: CloudRole
+  organisationId?: string | null
 }
 
 export interface CloudKey {
@@ -1209,4 +1210,248 @@ export async function exportProjectStream(projectId: string): Promise<Blob> {
     throw await readError(response)
   }
   return response.blob()
+}
+
+// Organisations and machine keys. Organisation roles are owner, admin,
+// member and viewer. Machine keys are scoped server credentials. The
+// plain machine key is returned once when a key is created or rotated.
+
+export type OrganisationRole = "owner" | "admin" | "member" | "viewer"
+
+export interface CloudOrganisation {
+  id: string
+  name: string
+  role: OrganisationRole
+  memberCount: number
+  projectCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface CloudOrganisationMember {
+  userId: string
+  email: string
+  role: OrganisationRole
+  createdAt: string
+}
+
+export interface CloudOrganisationInvite {
+  id: string
+  organisationId: string
+  email: string
+  role: OrganisationRole
+  expiresAt: string
+  token: string
+}
+
+export interface CloudOrganisationInviteAcceptance {
+  ok?: boolean
+  organisation?: CloudOrganisation
+  member?: CloudOrganisationMember
+}
+
+export interface CloudProjectOrganisationLink {
+  ok?: boolean
+  project?: CloudProject
+  organisationId?: string | null
+}
+
+export async function listOrganisations(): Promise<CloudOrganisation[]> {
+  const body = await request<
+    { organisations: CloudOrganisation[] } | CloudOrganisation[]
+  >("/organisations")
+  return Array.isArray(body) ? body : body.organisations
+}
+
+export async function createOrganisation(
+  name: string,
+): Promise<CloudOrganisation> {
+  const body = await request<
+    { organisation: CloudOrganisation } | CloudOrganisation
+  >("/organisations", { method: "POST", body: { name } })
+  return "organisation" in body ? body.organisation : body
+}
+
+export async function getOrganisation(
+  organisationId: string,
+): Promise<CloudOrganisation> {
+  const body = await request<
+    { organisation: CloudOrganisation } | CloudOrganisation
+  >(`/organisations/${encodeURIComponent(organisationId)}`)
+  return "organisation" in body ? body.organisation : body
+}
+
+export async function updateOrganisation(
+  organisationId: string,
+  name: string,
+): Promise<CloudOrganisation> {
+  const body = await request<
+    { organisation: CloudOrganisation } | CloudOrganisation
+  >(`/organisations/${encodeURIComponent(organisationId)}`, {
+    method: "PUT",
+    body: { name },
+  })
+  return "organisation" in body ? body.organisation : body
+}
+
+export async function deleteOrganisation(
+  organisationId: string,
+): Promise<void> {
+  await request<{ ok: boolean }>(
+    `/organisations/${encodeURIComponent(organisationId)}`,
+    { method: "DELETE" },
+  )
+}
+
+export async function listOrganisationMembers(
+  organisationId: string,
+): Promise<CloudOrganisationMember[]> {
+  const body = await request<
+    { members: CloudOrganisationMember[] } | CloudOrganisationMember[]
+  >(`/organisations/${encodeURIComponent(organisationId)}/members`)
+  return Array.isArray(body) ? body : body.members
+}
+
+export async function addOrganisationMember(
+  organisationId: string,
+  email: string,
+  role: OrganisationRole,
+): Promise<CloudOrganisationMember> {
+  const body = await request<
+    { member: CloudOrganisationMember } | CloudOrganisationMember
+  >(`/organisations/${encodeURIComponent(organisationId)}/members`, {
+    method: "POST",
+    body: { email, role },
+  })
+  return "member" in body ? body.member : body
+}
+
+export async function updateOrganisationMember(
+  organisationId: string,
+  userId: string,
+  role: OrganisationRole,
+): Promise<CloudOrganisationMember> {
+  const body = await request<
+    { member: CloudOrganisationMember } | CloudOrganisationMember
+  >(
+    `/organisations/${encodeURIComponent(organisationId)}/members/${encodeURIComponent(userId)}`,
+    { method: "PUT", body: { role } },
+  )
+  return "member" in body ? body.member : body
+}
+
+export async function removeOrganisationMember(
+  organisationId: string,
+  userId: string,
+): Promise<void> {
+  await request<{ ok: boolean }>(
+    `/organisations/${encodeURIComponent(organisationId)}/members/${encodeURIComponent(userId)}`,
+    { method: "DELETE" },
+  )
+}
+
+export async function createOrganisationInvite(
+  organisationId: string,
+  email: string,
+  role: OrganisationRole,
+): Promise<CloudOrganisationInvite> {
+  const body = await request<{ invite: CloudOrganisationInvite }>(
+    `/organisations/${encodeURIComponent(organisationId)}/invites`,
+    { method: "POST", body: { email, role } },
+  )
+  return body.invite
+}
+
+export async function acceptOrganisationInvite(
+  token: string,
+): Promise<CloudOrganisationInviteAcceptance> {
+  return request<CloudOrganisationInviteAcceptance>(
+    "/organisations/invites/accept",
+    { method: "POST", body: { token } },
+  )
+}
+
+export async function setProjectOrganisation(
+  projectId: string,
+  organisationId: string | null,
+): Promise<CloudProjectOrganisationLink> {
+  return request<CloudProjectOrganisationLink>(
+    `/projects/${encodeURIComponent(projectId)}/organisation`,
+    { method: "PUT", body: { organisationId } },
+  )
+}
+
+export const attachProjectToOrganisation = setProjectOrganisation
+
+export type MachineKeyScope =
+  | "projects:read"
+  | "records:read"
+  | "records:write"
+  | "records:delete"
+  | "usage:read"
+
+export interface CloudMachineKey {
+  id: string
+  name: string
+  prefix: string
+  scopes: MachineKeyScope[]
+  projectIds: string[]
+  organisationId: string | null
+  expiresAt: string | null
+  lastUsedAt: string | null
+  revokedAt: string | null
+  createdAt: string
+}
+
+export interface IssuedMachineKey extends CloudMachineKey {
+  apiKey: string
+}
+
+export interface CreateMachineKeyInput {
+  name: string
+  scopes: MachineKeyScope[]
+  projectIds: string[]
+  organisationId?: string | null
+  expiresAt?: string | null
+}
+
+export async function listMachineKeys(): Promise<CloudMachineKey[]> {
+  const body = await request<
+    { keys: CloudMachineKey[] } | { machineKeys: CloudMachineKey[] } | CloudMachineKey[]
+  >("/machine-keys")
+  if (Array.isArray(body)) return body
+  return "keys" in body ? body.keys : body.machineKeys
+}
+
+export async function createMachineKey(
+  input: CreateMachineKeyInput,
+): Promise<IssuedMachineKey> {
+  const body = await request<
+    { key: IssuedMachineKey } | { machineKey: IssuedMachineKey } | IssuedMachineKey
+  >("/machine-keys", { method: "POST", body: input })
+  if ("key" in body) return body.key
+  if ("machineKey" in body) return body.machineKey
+  return body
+}
+
+export async function deleteMachineKey(id: string): Promise<void> {
+  await request<{ ok: boolean }>(`/machine-keys/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  })
+}
+
+export const revokeMachineKey = deleteMachineKey
+
+export async function rotateMachineKey(
+  id: string,
+): Promise<IssuedMachineKey> {
+  const body = await request<
+    { key: IssuedMachineKey } | { machineKey: IssuedMachineKey } | IssuedMachineKey
+  >(`/machine-keys/${encodeURIComponent(id)}/rotate`, {
+    method: "POST",
+    body: {},
+  })
+  if ("key" in body) return body.key
+  if ("machineKey" in body) return body.machineKey
+  return body
 }

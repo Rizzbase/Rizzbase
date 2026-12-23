@@ -80,6 +80,18 @@ import {
   MAX_SITE_BYTES, MAX_SITE_FILES,
 } from "./edge.ts";
 import {
+  cleanOrganisationInviteRole,
+  cleanOrganisationRole,
+  organisationRoleAllows,
+  type OrganisationRole,
+} from "./organisations.ts";
+import {
+  cleanMachineKeyScopes,
+  machineRouteScope,
+  parseMachineKeyScopes,
+  type MachineKeyScope,
+} from "./machineKeys.ts";
+import {
   cleanObjectId,
   decideObjectPut,
   objectR2Key,
@@ -139,6 +151,10 @@ interface AuthContext {
   agentKeyId?: string;
   agentScopes?: AgentScope[];
   agentProjectIds?: string[];
+  machineKeyId?: string;
+  machineScopes?: MachineKeyScope[];
+  machineProjectIds?: string[];
+  machineOrganisationId?: string | null;
 }
 
 type Handler = (
@@ -196,6 +212,7 @@ const CORS_EXPOSE_HEADERS =
 
 interface ProjectRow {
   role?: ProjectRole;
+  organisation_id?: string | null;
   id: string;
   user_id: string;
   name: string;
@@ -231,6 +248,7 @@ function projectJson(row: ProjectRow): Record<string, unknown> {
     version: row.version,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    organisationId: row.organisation_id ?? null,
     ...(row.role ? { role: row.role } : {}),
   };
 }
@@ -266,7 +284,7 @@ async function loadProject(
   projectId: string
 ): Promise<ProjectRow | null> {
   const row = await env.DB.prepare(
-    "SELECT id, user_id, name, r2_key, size_bytes, version, created_at, updated_at FROM projects WHERE id = ?"
+    "SELECT id, user_id, name, r2_key, size_bytes, version, organisation_id, created_at, updated_at FROM projects WHERE id = ?"
   )
     .bind(projectId)
     .first<ProjectRow>();
@@ -421,6 +439,41 @@ async function authenticate(
       projectKeyType: projectKey.key_type,
       projectKeyScopes: parseStoredScopes(projectKey.scopes),
       allowedOrigins,
+    };
+  }
+  if (rawKey.startsWith("rzb_m2m_")) {
+    if (request.headers.get("Origin")) {
+      return jsonError(
+        403,
+        "MACHINE_KEY_BROWSER_FORBIDDEN",
+        "Machine keys belong on a server. Use a publishable key in a browser."
+      );
+    }
+    const machineKey = await env.DB.prepare(
+      "SELECT id, user_id, organisation_id, scopes, project_ids FROM machine_keys WHERE key_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > datetime('now'))"
+    )
+      .bind(keyHash)
+      .first<{
+        id: string;
+        user_id: string;
+        organisation_id: string | null;
+        scopes: string;
+        project_ids: string;
+      }>()
+      .catch(() => null);
+    if (!machineKey) {
+      return jsonError(401, "INVALID_API_KEY", "That machine key is not active.");
+    }
+    await env.DB.prepare(
+      "UPDATE machine_keys SET last_used_at = datetime('now') WHERE id = ?"
+    ).bind(machineKey.id).run().catch(() => {});
+    return {
+      userId: machineKey.user_id,
+      keyId: machineKey.id,
+      machineKeyId: machineKey.id,
+      machineScopes: parseMachineKeyScopes(machineKey.scopes),
+      machineProjectIds: parseProjectAllowlist(machineKey.project_ids),
+      machineOrganisationId: machineKey.organisation_id,
     };
   }
   if (rawKey.startsWith("rzb_agent_")) {
@@ -614,11 +667,16 @@ async function listProjects(
 ): Promise<Response> {
   const { userId } = auth!;
   const result = await env.DB.prepare(
-    "SELECT p.id, p.user_id, p.name, p.r2_key, p.size_bytes, p.version, p.created_at, p.updated_at, m.role AS role FROM projects p JOIN project_members m ON m.project_id = p.id AND m.user_id = ? ORDER BY p.updated_at DESC"
+    "SELECT p.id, p.user_id, p.name, p.r2_key, p.size_bytes, p.version, p.organisation_id, p.created_at, p.updated_at, m.role AS role FROM projects p JOIN project_members m ON m.project_id = p.id AND m.user_id = ? ORDER BY p.updated_at DESC"
   )
     .bind(userId)
     .all<ProjectRow>();
-  return json({ projects: result.results.map(projectJson) });
+  const rows = auth?.machineKeyId
+    ? result.results.filter((row) =>
+        (auth.machineProjectIds ?? []).includes(row.id)
+      )
+    : result.results;
+  return json({ projects: rows.map(projectJson) });
 }
 
 async function downloadProjectFile(
@@ -1854,7 +1912,7 @@ async function directRateLimited(
   env: Env,
   auth: AuthContext
 ): Promise<boolean> {
-  if (!auth.projectKeyType) return false;
+  if (!auth.projectKeyType && !auth.machineKeyId) return false;
   const address =
     request.headers.get("CF-Connecting-IP") ??
     request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ??
@@ -1886,6 +1944,15 @@ async function loadRecordProject(
   if (auth.projectId && auth.projectId !== params.id) {
     return jsonError(404, "NOT_FOUND", "That project does not exist.");
   }
+  if (auth.machineKeyId) {
+    if (!(auth.machineProjectIds ?? []).includes(params.id)) {
+      return jsonError(404, "NOT_FOUND", "That project does not exist.");
+    }
+    if (!(auth.machineScopes ?? []).includes(scope)) return forbidden();
+    if (await directRateLimited(request, env, auth)) {
+      return jsonError(429, "RATE_LIMITED", "Too many machine calls. Wait a minute and try again.");
+    }
+  }
   if (auth.projectKeyType) {
     if (!(auth.projectKeyScopes ?? []).includes(scope)) return forbidden();
     if (auth.projectKeyType === "publishable" && scope !== "records:write") {
@@ -1897,7 +1964,7 @@ async function loadRecordProject(
   }
   const project = await loadProject(env, auth.userId, params.id);
   if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
-  if (!auth.projectKeyType && !auth.appUserId && write && !roleAllows(project.role ?? null, "write")) {
+  if (!auth.projectKeyType && !auth.appUserId && !roleAllows(project.role ?? null, write ? "write" : "read")) {
     return forbidden();
   }
   return project;
@@ -1920,7 +1987,7 @@ async function loadRulePreset(env: Env, projectId: string): Promise<RulePreset> 
 function ruleActor(auth: AuthContext): RuleActor {
   if (auth.appUserId) return "app_user";
   if (auth.projectKeyType === "publishable") return "publishable";
-  if (auth.projectKeyType === "secret") return "secret";
+  if (auth.projectKeyType === "secret" || auth.machineKeyId) return "secret";
   return "dashboard";
 }
 
@@ -2814,6 +2881,12 @@ async function listCollections(
   auth: AuthContext | null
 ): Promise<Response> {
   if (auth!.appUserId || auth!.projectKeyType) return forbidden();
+  if (
+    auth!.machineKeyId &&
+    !(auth!.machineProjectIds ?? []).includes(params.id)
+  ) {
+    return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  }
   const project = await loadProject(env, auth!.userId, params.id);
   if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
   const result = await env.DB.prepare(
@@ -4540,6 +4613,7 @@ function changeEventJson(row: ChangeEventRow): Record<string, unknown> {
 function actorKind(auth: AuthContext): string {
   if (auth.appUserId) return "app_user";
   if (auth.projectKeyType) return auth.projectKeyType;
+  if (auth.machineKeyId) return "machine";
   if (auth.agentKeyId) return "agent";
   if (auth.sessionId) return "dashboard";
   return "account_key";
@@ -4952,6 +5026,8 @@ async function usagePayload(env: Env, userId: string) {
     activeAccountKeys,
     activeProjectKeys,
     activeAgentKeys,
+    activeMachineKeys,
+    organisationCount,
     teamMemberCount,
     appUserCount,
     lastWriteAt,
@@ -4966,6 +5042,8 @@ async function usagePayload(env: Env, userId: string) {
     scalarCount(env, "SELECT COUNT(*) AS n FROM api_keys WHERE user_id = ? AND revoked_at IS NULL", [userId]),
     scalarCount(env, "SELECT COUNT(*) AS n FROM project_keys WHERE user_id = ? AND revoked_at IS NULL", [userId]),
     scalarCount(env, "SELECT COUNT(*) AS n FROM agent_keys WHERE user_id = ? AND revoked_at IS NULL", [userId]),
+    scalarCount(env, "SELECT COUNT(*) AS n FROM machine_keys WHERE user_id = ? AND revoked_at IS NULL", [userId]),
+    scalarCount(env, "SELECT COUNT(*) AS n FROM organisation_members WHERE user_id = ?", [userId]),
     scalarCount(env, "SELECT COUNT(DISTINCT m.user_id) AS n FROM project_members m JOIN projects p ON p.id = m.project_id WHERE p.user_id = ? AND m.user_id <> ?", [userId, userId]),
     scalarCount(env, "SELECT COUNT(*) AS n FROM app_users a JOIN projects p ON p.id = a.project_id WHERE p.user_id = ?", [userId]),
     scalarText(env, "SELECT MAX(updated_at) AS value FROM projects WHERE user_id = ?", [userId]),
@@ -4988,6 +5066,8 @@ async function usagePayload(env: Env, userId: string) {
     activeAccountKeys,
     activeProjectKeys,
     activeAgentKeys,
+    activeMachineKeys,
+    organisationCount,
     teamMemberCount,
     appUserCount,
     lastWriteAt,
@@ -5434,11 +5514,42 @@ async function deleteAccount(
     r2Deleted += receipt.r2Deleted;
     r2Failed += receipt.r2Failed;
   }
+  const createdOrganisations = await env.DB.prepare(
+    "SELECT id FROM organisations WHERE created_by = ?"
+  ).bind(user.id).all<{ id: string }>().catch(() => ({ results: [] as { id: string }[] }));
+  for (const org of createdOrganisations.results ?? []) {
+    const successor = await env.DB.prepare(
+      "SELECT user_id FROM organisation_members WHERE organisation_id = ? AND user_id <> ? AND role = 'owner' ORDER BY created_at ASC LIMIT 1"
+    ).bind(org.id, user.id).first<{ user_id: string }>().catch(() => null);
+    if (successor) {
+      await env.DB.prepare(
+        "UPDATE organisations SET created_by = ? WHERE id = ?"
+      ).bind(successor.user_id, org.id).run().catch(() => {});
+    } else {
+      await env.DB.prepare(
+        "UPDATE projects SET organisation_id = NULL WHERE organisation_id = ?"
+      ).bind(org.id).run().catch(() => {});
+      await env.DB.prepare(
+        "UPDATE machine_keys SET revoked_at = datetime('now') WHERE organisation_id = ? AND revoked_at IS NULL"
+      ).bind(org.id).run().catch(() => {});
+      await env.DB.prepare(
+        "DELETE FROM organisation_invites WHERE organisation_id = ?"
+      ).bind(org.id).run().catch(() => {});
+      await env.DB.prepare(
+        "DELETE FROM organisation_members WHERE organisation_id = ?"
+      ).bind(org.id).run().catch(() => {});
+      await env.DB.prepare("DELETE FROM organisations WHERE id = ?")
+        .bind(org.id).run().catch(() => {});
+    }
+  }
   const statements: Array<[string, unknown[]]> = [
     ["DELETE FROM project_members WHERE user_id = ?", [user.id]],
     ["DELETE FROM editor_saved_queries WHERE user_id = ?", [user.id]],
     ["DELETE FROM project_keys WHERE user_id = ?", [user.id]],
     ["DELETE FROM agent_keys WHERE user_id = ?", [user.id]],
+    ["DELETE FROM machine_keys WHERE user_id = ?", [user.id]],
+    ["DELETE FROM organisation_invites WHERE invited_by = ? OR accepted_by = ?", [user.id, user.id]],
+    ["DELETE FROM organisation_members WHERE user_id = ?", [user.id]],
     ["DELETE FROM api_keys WHERE user_id = ?", [user.id]],
     ["DELETE FROM sessions WHERE user_id = ?", [user.id]],
     ["DELETE FROM auth_tokens WHERE user_id = ?", [user.id]],
@@ -5976,6 +6087,758 @@ async function billingProof(_request: Request, env: Env, _params: Record<string,
   return json({ proof, chargeMade: false, sealedBoundary: "Proof reads configuration and webhook history only. No checkout was created and no charge was made." });
 }
 
+// --- Organisations and machine keys --------------------------------------
+// Organisation role manages the organisation only. Project access still
+// comes from project membership, so attaching a project never silently
+// grants its records to every organisation member.
+
+interface OrganisationRow {
+  id: string;
+  name: string;
+  created_by: string;
+  role: OrganisationRole;
+  member_count: number;
+  project_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+function organisationJson(row: OrganisationRow): Record<string, unknown> {
+  return {
+    id: row.id,
+    name: row.name,
+    role: row.role,
+    memberCount: row.member_count,
+    projectCount: row.project_count,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+async function loadOrganisation(
+  env: Env,
+  userId: string,
+  organisationId: string
+): Promise<OrganisationRow | null> {
+  return env.DB.prepare(
+    `SELECT o.id, o.name, o.created_by, o.created_at, o.updated_at,
+      m.role AS role,
+      (SELECT COUNT(*) FROM organisation_members om WHERE om.organisation_id = o.id) AS member_count,
+      (SELECT COUNT(*) FROM projects p WHERE p.organisation_id = o.id) AS project_count
+     FROM organisations o
+     JOIN organisation_members m ON m.organisation_id = o.id AND m.user_id = ?
+     WHERE o.id = ?`
+  )
+    .bind(userId, organisationId)
+    .first<OrganisationRow>()
+    .catch(() => null);
+}
+
+function organisationNotFound(): Response {
+  return jsonError(404, "NOT_FOUND", "That organisation does not exist.");
+}
+
+async function createOrganisation(
+  request: Request,
+  env: Env,
+  _params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const body = await readJsonBody(request);
+  const name = body ? cleanName(body.name, 120) : null;
+  if (!name) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "Send an organisation name of 1 to 120 characters."
+    );
+  }
+  const id = crypto.randomUUID();
+  await env.DB.prepare(
+    "INSERT INTO organisations (id, name, created_by) VALUES (?, ?, ?)"
+  ).bind(id, name, auth!.userId).run();
+  await env.DB.prepare(
+    "INSERT INTO organisation_members (organisation_id, user_id, role, invited_by) VALUES (?, ?, 'owner', ?)"
+  ).bind(id, auth!.userId, auth!.userId).run();
+  await audit(env, null, auth!.userId, "organisation.create", null, id);
+  const row = await loadOrganisation(env, auth!.userId, id);
+  return json({ organisation: organisationJson(row!) }, 201);
+}
+
+async function listOrganisations(
+  _request: Request,
+  env: Env,
+  _params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const result = await env.DB.prepare(
+    `SELECT o.id, o.name, o.created_by, o.created_at, o.updated_at,
+      m.role AS role,
+      (SELECT COUNT(*) FROM organisation_members om WHERE om.organisation_id = o.id) AS member_count,
+      (SELECT COUNT(*) FROM projects p WHERE p.organisation_id = o.id) AS project_count
+     FROM organisations o
+     JOIN organisation_members m ON m.organisation_id = o.id AND m.user_id = ?
+     ORDER BY o.updated_at DESC LIMIT 100`
+  ).bind(auth!.userId).all<OrganisationRow>().catch(() => ({ results: [] as OrganisationRow[] }));
+  return json({ organisations: (result.results ?? []).map(organisationJson) });
+}
+
+async function getOrganisation(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const row = await loadOrganisation(env, auth!.userId, params.id);
+  if (!row) return organisationNotFound();
+  return json({ organisation: organisationJson(row) });
+}
+
+async function updateOrganisation(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const row = await loadOrganisation(env, auth!.userId, params.id);
+  if (!row) return organisationNotFound();
+  if (!organisationRoleAllows(row.role, "manage")) return forbidden();
+  const body = await readJsonBody(request);
+  const name = body ? cleanName(body.name, 120) : null;
+  if (!name) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "Send an organisation name of 1 to 120 characters."
+    );
+  }
+  await env.DB.prepare(
+    "UPDATE organisations SET name = ?, updated_at = datetime('now') WHERE id = ?"
+  ).bind(name, row.id).run();
+  await audit(env, null, auth!.userId, "organisation.update", null, row.id);
+  const updated = await loadOrganisation(env, auth!.userId, row.id);
+  return json({ organisation: organisationJson(updated!) });
+}
+
+async function deleteOrganisation(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const row = await loadOrganisation(env, auth!.userId, params.id);
+  if (!row) return organisationNotFound();
+  if (!organisationRoleAllows(row.role, "own")) return forbidden();
+  await env.DB.prepare(
+    "UPDATE projects SET organisation_id = NULL, updated_at = datetime('now') WHERE organisation_id = ?"
+  ).bind(row.id).run();
+  await env.DB.prepare(
+    "UPDATE machine_keys SET revoked_at = datetime('now') WHERE organisation_id = ? AND revoked_at IS NULL"
+  ).bind(row.id).run().catch(() => {});
+  await env.DB.prepare(
+    "DELETE FROM organisation_invites WHERE organisation_id = ?"
+  ).bind(row.id).run();
+  await env.DB.prepare(
+    "DELETE FROM organisation_members WHERE organisation_id = ?"
+  ).bind(row.id).run();
+  await env.DB.prepare("DELETE FROM organisations WHERE id = ?")
+    .bind(row.id).run();
+  await audit(env, null, auth!.userId, "organisation.delete", null, row.id);
+  return json({ organisation: { id: row.id, deleted: true } });
+}
+
+interface OrganisationMemberRow {
+  user_id: string;
+  email: string;
+  role: OrganisationRole;
+  created_at: string;
+}
+
+function organisationMemberJson(
+  row: OrganisationMemberRow
+): Record<string, unknown> {
+  return {
+    userId: row.user_id,
+    email: row.email,
+    role: row.role,
+    createdAt: row.created_at,
+  };
+}
+
+async function listOrganisationMembers(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const org = await loadOrganisation(env, auth!.userId, params.id);
+  if (!org) return organisationNotFound();
+  const result = await env.DB.prepare(
+    "SELECT m.user_id AS user_id, u.email AS email, m.role AS role, m.created_at AS created_at FROM organisation_members m JOIN users u ON u.id = m.user_id WHERE m.organisation_id = ? ORDER BY m.created_at ASC"
+  ).bind(org.id).all<OrganisationMemberRow>();
+  return json({
+    organisationId: org.id,
+    members: (result.results ?? []).map(organisationMemberJson),
+  });
+}
+
+async function organisationOwnerCount(
+  env: Env,
+  organisationId: string
+): Promise<number> {
+  const row = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM organisation_members WHERE organisation_id = ? AND role = 'owner'"
+  ).bind(organisationId).first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
+async function addOrganisationMember(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const org = await loadOrganisation(env, auth!.userId, params.id);
+  if (!org) return organisationNotFound();
+  if (!organisationRoleAllows(org.role, "manage")) return forbidden();
+  const body = await readJsonBody(request);
+  const email = body ? cleanEmail(body.email) : null;
+  const role = body ? cleanOrganisationRole(body.role) : null;
+  if (!email || !role) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "Send the member email and a role of owner, admin, member or viewer."
+    );
+  }
+  if (role === "owner" && org.role !== "owner") return forbidden();
+  const target = await env.DB.prepare(
+    "SELECT id, email FROM users WHERE email = ?"
+  ).bind(email).first<{ id: string; email: string }>();
+  if (!target) {
+    return jsonError(
+      404,
+      "NOT_FOUND",
+      "No account holds that email yet. Send an invite instead."
+    );
+  }
+  const existing = await env.DB.prepare(
+    "SELECT role FROM organisation_members WHERE organisation_id = ? AND user_id = ?"
+  ).bind(org.id, target.id).first<{ role: OrganisationRole }>();
+  if (existing?.role === "owner" && org.role !== "owner") return forbidden();
+  if (
+    existing?.role === "owner" &&
+    role !== "owner" &&
+    (await organisationOwnerCount(env, org.id)) <= 1
+  ) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "The last organisation owner cannot be demoted."
+    );
+  }
+  await env.DB.prepare(
+    "INSERT INTO organisation_members (organisation_id, user_id, role, invited_by) VALUES (?, ?, ?, ?) ON CONFLICT (organisation_id, user_id) DO UPDATE SET role = excluded.role, invited_by = excluded.invited_by, updated_at = datetime('now')"
+  ).bind(org.id, target.id, role, auth!.userId).run();
+  await audit(
+    env, null, auth!.userId, "organisation.member.add", target.id,
+    `${org.id}:${role}`
+  );
+  return json(
+    { member: { userId: target.id, email: target.email, role } },
+    existing ? 200 : 201
+  );
+}
+
+async function updateOrganisationMember(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const org = await loadOrganisation(env, auth!.userId, params.id);
+  if (!org) return organisationNotFound();
+  if (!organisationRoleAllows(org.role, "manage")) return forbidden();
+  const body = await readJsonBody(request);
+  const role = body ? cleanOrganisationRole(body.role) : null;
+  if (!role) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "Send a role of owner, admin, member or viewer."
+    );
+  }
+  if (role === "owner" && org.role !== "owner") return forbidden();
+  const existing = await env.DB.prepare(
+    "SELECT role FROM organisation_members WHERE organisation_id = ? AND user_id = ?"
+  ).bind(org.id, params.userId).first<{ role: OrganisationRole }>();
+  if (!existing) {
+    return jsonError(404, "NOT_FOUND", "That organisation member does not exist.");
+  }
+  if (existing.role === "owner" && org.role !== "owner") return forbidden();
+  if (
+    existing.role === "owner" &&
+    role !== "owner" &&
+    (await organisationOwnerCount(env, org.id)) <= 1
+  ) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "The last organisation owner cannot be demoted."
+    );
+  }
+  await env.DB.prepare(
+    "UPDATE organisation_members SET role = ?, updated_at = datetime('now') WHERE organisation_id = ? AND user_id = ?"
+  ).bind(role, org.id, params.userId).run();
+  await audit(
+    env, null, auth!.userId, "organisation.member.update", params.userId,
+    `${org.id}:${role}`
+  );
+  return json({ member: { userId: params.userId, role } });
+}
+
+async function removeOrganisationMember(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const org = await loadOrganisation(env, auth!.userId, params.id);
+  if (!org) return organisationNotFound();
+  const leavingSelf = params.userId === auth!.userId;
+  if (!leavingSelf && !organisationRoleAllows(org.role, "manage")) {
+    return forbidden();
+  }
+  const existing = await env.DB.prepare(
+    "SELECT role FROM organisation_members WHERE organisation_id = ? AND user_id = ?"
+  ).bind(org.id, params.userId).first<{ role: OrganisationRole }>();
+  if (!existing) {
+    return jsonError(404, "NOT_FOUND", "That organisation member does not exist.");
+  }
+  if (existing.role === "owner" && org.role !== "owner") return forbidden();
+  if (
+    existing.role === "owner" &&
+    (await organisationOwnerCount(env, org.id)) <= 1
+  ) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "The last organisation owner cannot be removed."
+    );
+  }
+  await env.DB.prepare(
+    "DELETE FROM organisation_members WHERE organisation_id = ? AND user_id = ?"
+  ).bind(org.id, params.userId).run();
+  await audit(
+    env, null, auth!.userId, "organisation.member.remove", params.userId, org.id
+  );
+  return json({ member: { userId: params.userId, removed: true } });
+}
+
+async function createOrganisationInvite(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const org = await loadOrganisation(env, auth!.userId, params.id);
+  if (!org) return organisationNotFound();
+  if (!organisationRoleAllows(org.role, "manage")) return forbidden();
+  const body = await readJsonBody(request);
+  const email = body ? cleanEmail(body.email) : null;
+  const role = body ? cleanOrganisationInviteRole(body.role) : null;
+  if (!email || !role) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "Send the invite email and a role of admin, member or viewer."
+    );
+  }
+  const rawBytes = new Uint8Array(32);
+  crypto.getRandomValues(rawBytes);
+  const token = `rzb_org_invite_${bytesToHex(rawBytes)}`;
+  const id = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  await env.DB.prepare(
+    "UPDATE organisation_invites SET revoked_at = datetime('now') WHERE organisation_id = ? AND email = ? AND accepted_at IS NULL AND revoked_at IS NULL"
+  ).bind(org.id, email).run();
+  await env.DB.prepare(
+    "INSERT INTO organisation_invites (id, organisation_id, email, role, token_hash, invited_by, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+  ).bind(
+    id, org.id, email, role, await hashApiKey(token), auth!.userId, expiresAt
+  ).run();
+  await audit(
+    env, null, auth!.userId, "organisation.invite.create", null,
+    `${org.id}:${role}`
+  );
+  return json(
+    {
+      invite: {
+        id,
+        organisationId: org.id,
+        email,
+        role,
+        expiresAt,
+        token,
+      },
+    },
+    201
+  );
+}
+
+async function acceptOrganisationInvite(
+  request: Request,
+  env: Env,
+  _params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const body = await readJsonBody(request);
+  const token = body && typeof body.token === "string" ? body.token.trim() : "";
+  if (!token.startsWith("rzb_org_invite_")) {
+    return jsonError(400, "VALIDATION_FAILED", "Send the invite token.");
+  }
+  const invite = await env.DB.prepare(
+    "SELECT id, organisation_id, email, role, invited_by FROM organisation_invites WHERE token_hash = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > datetime('now')"
+  ).bind(await hashApiKey(token)).first<{
+    id: string;
+    organisation_id: string;
+    email: string;
+    role: "admin" | "member" | "viewer";
+    invited_by: string;
+  }>().catch(() => null);
+  if (!invite) {
+    return jsonError(404, "NOT_FOUND", "That invite is not active.");
+  }
+  const user = await env.DB.prepare(
+    "SELECT email FROM users WHERE id = ?"
+  ).bind(auth!.userId).first<{ email: string }>();
+  if (!user || user.email.toLowerCase() !== invite.email.toLowerCase()) {
+    return jsonError(
+      403,
+      "FORBIDDEN",
+      "Sign in with the email this invite was sent to."
+    );
+  }
+  const existing = await env.DB.prepare(
+    "SELECT role FROM organisation_members WHERE organisation_id = ? AND user_id = ?"
+  ).bind(invite.organisation_id, auth!.userId)
+    .first<{ role: OrganisationRole }>();
+  if (!existing) {
+    await env.DB.prepare(
+      "INSERT INTO organisation_members (organisation_id, user_id, role, invited_by) VALUES (?, ?, ?, ?)"
+    ).bind(
+      invite.organisation_id, auth!.userId, invite.role, invite.invited_by
+    ).run();
+  }
+  await env.DB.prepare(
+    "UPDATE organisation_invites SET accepted_at = datetime('now'), accepted_by = ? WHERE id = ? AND accepted_at IS NULL"
+  ).bind(auth!.userId, invite.id).run();
+  await audit(
+    env, null, auth!.userId, "organisation.invite.accept", auth!.userId,
+    `${invite.organisation_id}:${existing?.role ?? invite.role}`
+  );
+  const org = await loadOrganisation(env, auth!.userId, invite.organisation_id);
+  return json({
+    organisation: org ? organisationJson(org) : { id: invite.organisation_id },
+    role: existing?.role ?? invite.role,
+  });
+}
+
+async function attachProjectOrganisation(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) {
+    return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  }
+  if (project.role !== "owner") return forbidden();
+  const body = await readJsonBody(request);
+  if (!body || !("organisationId" in body)) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "Send organisationId, or null to detach the project."
+    );
+  }
+  const organisationId = body.organisationId;
+  if (organisationId !== null && typeof organisationId !== "string") {
+    return jsonError(400, "VALIDATION_FAILED", "Send a plain organisation id or null.");
+  }
+  if (typeof organisationId === "string") {
+    const org = await loadOrganisation(env, auth!.userId, organisationId);
+    if (!org) return organisationNotFound();
+    if (!organisationRoleAllows(org.role, "manage")) return forbidden();
+  }
+  await env.DB.prepare(
+    "UPDATE projects SET organisation_id = ?, updated_at = datetime('now') WHERE id = ?"
+  ).bind(organisationId, project.id).run();
+  await audit(
+    env, project.id, auth!.userId,
+    organisationId ? "project.organisation.attach" : "project.organisation.detach",
+    null, organisationId
+  );
+  const updated = await loadProject(env, auth!.userId, project.id);
+  return json({ project: projectJson(updated!) });
+}
+
+interface MachineKeyRow {
+  id: string;
+  user_id: string;
+  organisation_id: string | null;
+  name: string;
+  key_prefix: string;
+  scopes: string;
+  project_ids: string;
+  expires_at: string | null;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+function machineKeyJson(row: MachineKeyRow): Record<string, unknown> {
+  return {
+    id: row.id,
+    name: row.name,
+    prefix: row.key_prefix,
+    scopes: parseMachineKeyScopes(row.scopes),
+    projectIds: parseProjectAllowlist(row.project_ids),
+    organisationId: row.organisation_id,
+    expiresAt: row.expires_at,
+    lastUsedAt: row.last_used_at,
+    revokedAt: row.revoked_at,
+    createdAt: row.created_at,
+    surface: "machine",
+  };
+}
+
+async function validateMachineProjects(
+  env: Env,
+  auth: AuthContext,
+  scopes: MachineKeyScope[],
+  projectIds: string[],
+  organisationId: string | null
+): Promise<Response | null> {
+  if (projectIds.length === 0) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "Choose at least one project for this machine key."
+    );
+  }
+  if (organisationId) {
+    const org = await loadOrganisation(env, auth.userId, organisationId);
+    if (!org) return organisationNotFound();
+    if (!organisationRoleAllows(org.role, "manage")) return forbidden();
+  }
+  const needsWrite =
+    scopes.includes("records:write") || scopes.includes("records:delete");
+  for (const projectId of projectIds) {
+    const project = await loadProject(env, auth.userId, projectId);
+    if (!project) {
+      return jsonError(
+        404,
+        "NOT_FOUND",
+        "One allowed project does not exist for this account."
+      );
+    }
+    if (needsWrite && !roleAllows(project.role ?? null, "write")) {
+      return forbidden();
+    }
+    if (organisationId && project.organisation_id !== organisationId) {
+      return jsonError(
+        400,
+        "VALIDATION_FAILED",
+        "Attach every allowed project to the organisation first."
+      );
+    }
+  }
+  return null;
+}
+
+async function issueMachineKey(
+  env: Env,
+  auth: AuthContext,
+  input: {
+    name: string;
+    scopes: MachineKeyScope[];
+    projectIds: string[];
+    organisationId: string | null;
+    expiresAt: string | null;
+  }
+): Promise<{ row: MachineKeyRow; plainKey: string }> {
+  const rawBytes = new Uint8Array(32);
+  crypto.getRandomValues(rawBytes);
+  const plainKey = `rzb_m2m_${bytesToHex(rawBytes)}`;
+  const id = crypto.randomUUID();
+  await env.DB.prepare(
+    "INSERT INTO machine_keys (id, user_id, organisation_id, name, key_hash, key_prefix, scopes, project_ids, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+  ).bind(
+    id,
+    auth.userId,
+    input.organisationId,
+    input.name,
+    await hashApiKey(plainKey),
+    `rzb_m2m_${plainKey.slice("rzb_m2m_".length, "rzb_m2m_".length + 8)}`,
+    JSON.stringify(input.scopes),
+    JSON.stringify(input.projectIds),
+    input.expiresAt
+  ).run();
+  const row = await env.DB.prepare(
+    "SELECT id, user_id, organisation_id, name, key_prefix, scopes, project_ids, expires_at, last_used_at, revoked_at, created_at FROM machine_keys WHERE id = ?"
+  ).bind(id).first<MachineKeyRow>();
+  return { row: row!, plainKey };
+}
+
+async function createMachineKey(
+  request: Request,
+  env: Env,
+  _params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const body = await readJsonBody(request);
+  const name = body ? cleanName(body.name, 80) : null;
+  const scopes = body ? cleanMachineKeyScopes(body.scopes) : null;
+  const projectIds = body ? cleanProjectAllowlist(body.projectIds) : null;
+  const expiresAt = body ? cleanKeyExpiry(body.expiresAt) : undefined;
+  const organisationId =
+    body?.organisationId === undefined || body?.organisationId === null
+      ? null
+      : typeof body.organisationId === "string" && body.organisationId.trim()
+        ? body.organisationId.trim()
+        : undefined;
+  if (
+    !body || !name || !scopes || !projectIds ||
+    expiresAt === undefined || organisationId === undefined
+  ) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "Send a name, machine scopes, allowed project ids, optional organisation id and optional expiry within one year."
+    );
+  }
+  const invalid = await validateMachineProjects(
+    env, auth!, scopes, projectIds, organisationId
+  );
+  if (invalid) return invalid;
+  const issued = await issueMachineKey(env, auth!, {
+    name, scopes, projectIds, organisationId, expiresAt,
+  });
+  await audit(
+    env, null, auth!.userId, "machine_key.create", null, scopes.join(",")
+  );
+  return json(
+    { key: { ...machineKeyJson(issued.row), apiKey: issued.plainKey } },
+    201
+  );
+}
+
+async function listMachineKeys(
+  _request: Request,
+  env: Env,
+  _params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const result = await env.DB.prepare(
+    "SELECT id, user_id, organisation_id, name, key_prefix, scopes, project_ids, expires_at, last_used_at, revoked_at, created_at FROM machine_keys WHERE user_id = ? ORDER BY created_at DESC LIMIT 100"
+  ).bind(auth!.userId).all<MachineKeyRow>()
+    .catch(() => ({ results: [] as MachineKeyRow[] }));
+  return json({ keys: (result.results ?? []).map(machineKeyJson) });
+}
+
+async function revokeMachineKey(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const result = await env.DB.prepare(
+    "UPDATE machine_keys SET revoked_at = datetime('now') WHERE id = ? AND user_id = ? AND revoked_at IS NULL"
+  ).bind(params.id, auth!.userId).run()
+    .catch(() => ({ meta: { changes: 0 } }));
+  if ((result.meta.changes ?? 0) === 0) {
+    const existing = await env.DB.prepare(
+      "SELECT id FROM machine_keys WHERE id = ? AND user_id = ?"
+    ).bind(params.id, auth!.userId).first<{ id: string }>()
+      .catch(() => null);
+    if (!existing) {
+      return jsonError(404, "NOT_FOUND", "That machine key does not exist.");
+    }
+  }
+  await audit(env, null, auth!.userId, "machine_key.revoke", null, params.id);
+  return json({ key: { id: params.id, revoked: true } });
+}
+
+async function rotateMachineKey(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const existing = await env.DB.prepare(
+    "SELECT id, user_id, organisation_id, name, key_prefix, scopes, project_ids, expires_at, last_used_at, revoked_at, created_at FROM machine_keys WHERE id = ? AND user_id = ? AND revoked_at IS NULL"
+  ).bind(params.id, auth!.userId).first<MachineKeyRow>().catch(() => null);
+  if (!existing) {
+    return jsonError(404, "NOT_FOUND", "That machine key is not active.");
+  }
+  const scopes = parseMachineKeyScopes(existing.scopes);
+  const projectIds = parseProjectAllowlist(existing.project_ids);
+  const invalid = await validateMachineProjects(
+    env, auth!, scopes, projectIds, existing.organisation_id
+  );
+  if (invalid) return invalid;
+  const issued = await issueMachineKey(env, auth!, {
+    name: existing.name,
+    scopes,
+    projectIds,
+    organisationId: existing.organisation_id,
+    expiresAt: existing.expires_at,
+  });
+  await env.DB.prepare(
+    "UPDATE machine_keys SET revoked_at = datetime('now') WHERE id = ? AND user_id = ?"
+  ).bind(existing.id, auth!.userId).run();
+  await audit(env, null, auth!.userId, "machine_key.rotate", null, existing.id);
+  return json(
+    { key: { ...machineKeyJson(issued.row), apiKey: issued.plainKey } },
+    201
+  );
+}
+
+
 const routes: Route[] = [
   { method: "GET", segments: ["health"], requiresAuth: false, handler: health },
   { method: "POST", segments: ["projects"], requiresAuth: true, handler: createProject },
@@ -6039,6 +6902,22 @@ const routes: Route[] = [
   { method: "POST", segments: ["keys"], requiresAuth: true, handler: createApiKey },
   { method: "GET", segments: ["keys"], requiresAuth: true, handler: listApiKeys },
   { method: "DELETE", segments: ["keys", ":id"], requiresAuth: true, handler: revokeApiKey },
+  { method: "POST", segments: ["organisations"], requiresAuth: true, handler: createOrganisation },
+  { method: "GET", segments: ["organisations"], requiresAuth: true, handler: listOrganisations },
+  { method: "POST", segments: ["organisations", "invites", "accept"], requiresAuth: true, handler: acceptOrganisationInvite },
+  { method: "GET", segments: ["organisations", ":id"], requiresAuth: true, handler: getOrganisation },
+  { method: "PUT", segments: ["organisations", ":id"], requiresAuth: true, handler: updateOrganisation },
+  { method: "DELETE", segments: ["organisations", ":id"], requiresAuth: true, handler: deleteOrganisation },
+  { method: "GET", segments: ["organisations", ":id", "members"], requiresAuth: true, handler: listOrganisationMembers },
+  { method: "POST", segments: ["organisations", ":id", "members"], requiresAuth: true, handler: addOrganisationMember },
+  { method: "PUT", segments: ["organisations", ":id", "members", ":userId"], requiresAuth: true, handler: updateOrganisationMember },
+  { method: "DELETE", segments: ["organisations", ":id", "members", ":userId"], requiresAuth: true, handler: removeOrganisationMember },
+  { method: "POST", segments: ["organisations", ":id", "invites"], requiresAuth: true, handler: createOrganisationInvite },
+  { method: "PUT", segments: ["projects", ":id", "organisation"], requiresAuth: true, handler: attachProjectOrganisation },
+  { method: "POST", segments: ["machine-keys"], requiresAuth: true, handler: createMachineKey },
+  { method: "GET", segments: ["machine-keys"], requiresAuth: true, handler: listMachineKeys },
+  { method: "DELETE", segments: ["machine-keys", ":id"], requiresAuth: true, handler: revokeMachineKey },
+  { method: "POST", segments: ["machine-keys", ":id", "rotate"], requiresAuth: true, handler: rotateMachineKey },
   { method: "POST", segments: ["agent-keys"], requiresAuth: true, handler: createAgentKey },
   { method: "GET", segments: ["agent-keys"], requiresAuth: true, handler: listAgentKeys },
   { method: "DELETE", segments: ["agent-keys", ":id"], requiresAuth: true, handler: revokeAgentKey },
@@ -6209,6 +7088,25 @@ async function handleFetch(
         if (key !== "mcp") {
           return withCors(
             jsonError(403, "READ_ONLY", "Agent keys can use read only MCP metadata tools only."),
+            cors
+          );
+        }
+      }
+      if (auth?.machineKeyId) {
+        const key = route.segments.join("/");
+        const needed = machineRouteScope(request.method, key);
+        if (!needed || !(auth.machineScopes ?? []).includes(needed)) {
+          return withCors(
+            jsonError(403, "FORBIDDEN", "That machine key cannot use this route."),
+            cors
+          );
+        }
+        if (
+          params.id &&
+          !(auth.machineProjectIds ?? []).includes(params.id)
+        ) {
+          return withCors(
+            jsonError(404, "NOT_FOUND", "That project does not exist."),
             cors
           );
         }

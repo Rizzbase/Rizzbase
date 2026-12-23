@@ -7,7 +7,9 @@ import {
   CloudApiError,
   createAgentKey,
   createKey,
+  createMachineKey,
   createWebhook,
+  deleteMachineKey,
   deleteWebhook,
   createProjectKey,
   deleteSealedRecord,
@@ -16,6 +18,8 @@ import {
   listAgentKeys,
   listChangeEvents,
   listKeys,
+  listMachineKeys,
+  listOrganisations,
   listProjectKeys,
   listProjects,
   listSealedRecords,
@@ -24,6 +28,7 @@ import {
   revokeAgentKey,
   revokeKey,
   revokeProjectKey,
+  rotateMachineKey,
   rotateProjectKey,
   setWebhookEnabled,
   testWebhook,
@@ -33,12 +38,16 @@ import type {
   CloudAgentKey,
   CloudChangeEvent,
   CloudKey,
+  CloudMachineKey,
+  CloudOrganisation,
   CloudProject,
   CloudProjectKey,
   CloudSealedRecord,
   IssuedCloudKey,
   IssuedAgentKey,
+  IssuedMachineKey,
   IssuedProjectKey,
+  MachineKeyScope,
   IssuedWebhook,
   CloudWebhook,
   ProjectKeyType,
@@ -48,6 +57,14 @@ import { formatApiDate } from "./Cloud"
 function errorText(err: unknown, fallback: string): string {
   return err instanceof CloudApiError ? err.message : fallback
 }
+
+const machineScopeOptions: { value: MachineKeyScope; label: string }[] = [
+  { value: "projects:read", label: "Read project metadata" },
+  { value: "records:read", label: "Read sealed records" },
+  { value: "records:write", label: "Write sealed records" },
+  { value: "records:delete", label: "Delete sealed records" },
+  { value: "usage:read", label: "Read usage" },
+]
 
 // Rizzbase Cloud API keys (/cloud/keys). Reached from inside the cloud
 // dashboard only; nothing on the public site links here.
@@ -80,13 +97,60 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
   const [webhookUrl, setWebhookUrl] = useState("")
   const [createdWebhook, setCreatedWebhook] = useState<IssuedWebhook | null>(null)
   const [changes, setChanges] = useState<CloudChangeEvent[]>([])
+  const [machineKeys, setMachineKeys] = useState<CloudMachineKey[]>([])
+  const [organisations, setOrganisations] = useState<CloudOrganisation[]>([])
+  const [machineName, setMachineName] = useState("")
+  const [machineScopes, setMachineScopes] = useState<MachineKeyScope[]>([
+    "projects:read",
+    "records:read",
+  ])
+  const [machineProjectIds, setMachineProjectIds] = useState<string[]>([])
+  const [machineOrganisationId, setMachineOrganisationId] = useState("")
+  const [machineExpiresAt, setMachineExpiresAt] = useState("")
+  const [createdMachineKey, setCreatedMachineKey] =
+    useState<IssuedMachineKey | null>(null)
+  const [machineCopied, setMachineCopied] = useState(false)
+  const [machineBusy, setMachineBusy] = useState(false)
+  const [machineError, setMachineError] = useState("")
+  const [confirmingMachineId, setConfirmingMachineId] = useState("")
 
   const load = useCallback(async () => {
     try {
-      const [accountKeys, projectList, scopedAgentKeys] = await Promise.all([listKeys(), listProjects(), listAgentKeys().catch(() => [])])
+      const [
+        accountKeys,
+        projectList,
+        scopedAgentKeys,
+        scopedMachineKeys,
+        organisationList,
+      ] = await Promise.all([
+        listKeys(),
+        listProjects(),
+        listAgentKeys().catch(() => []),
+        listMachineKeys()
+          .then((list) => {
+            setMachineError("")
+            return list
+          })
+          .catch((err: unknown) => {
+            setMachineError(
+              errorText(err, "Machine keys could not load. Try again."),
+            )
+            return [] as CloudMachineKey[]
+          }),
+        listOrganisations().catch(() => [] as CloudOrganisation[]),
+      ])
       setKeys(accountKeys)
       setAgentKeys(scopedAgentKeys)
+      setMachineKeys(scopedMachineKeys)
+      setOrganisations(organisationList)
       setProjects(projectList)
+      setMachineProjectIds((current) =>
+        current.length > 0
+          ? current.filter((id) => projectList.some((item) => item.id === id))
+          : projectList[0]
+            ? [projectList[0].id]
+            : [],
+      )
       setProjectId((current) => current || projectList[0]?.id || "")
       setError("")
     } catch (err) {
@@ -142,6 +206,103 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
   useEffect(() => {
     void loadDeveloperSurfaces()
   }, [loadDeveloperSurfaces])
+
+  const toggleMachineScope = (scope: MachineKeyScope, checked: boolean) => {
+    setMachineScopes((current) =>
+      checked
+        ? [...current, scope]
+        : current.filter((item) => item !== scope),
+    )
+  }
+
+  const toggleMachineProject = (id: string, checked: boolean) => {
+    setMachineProjectIds((current) =>
+      checked ? [...current, id] : current.filter((item) => item !== id),
+    )
+  }
+
+  const handleCreateMachineKey = async (event: FormEvent) => {
+    event.preventDefault()
+    if (machineBusy) return
+    if (machineScopes.length === 0 || machineProjectIds.length === 0) {
+      setMachineError("Choose at least one scope and one project.")
+      return
+    }
+    let expiresAt: string | undefined
+    if (machineExpiresAt) {
+      const expiry = new Date(machineExpiresAt)
+      if (Number.isNaN(expiry.getTime()) || expiry.getTime() <= Date.now()) {
+        setMachineError("Choose an expiry time in the future.")
+        return
+      }
+      expiresAt = expiry.toISOString()
+    }
+    setMachineError("")
+    setNotice("")
+    setMachineBusy(true)
+    try {
+      const issued = await createMachineKey({
+        name: machineName.trim() || "Machine key",
+        scopes: machineScopes,
+        projectIds: machineProjectIds,
+        ...(machineOrganisationId
+          ? { organisationId: machineOrganisationId }
+          : {}),
+        ...(expiresAt ? { expiresAt } : {}),
+      })
+      setCreatedMachineKey(issued)
+      setMachineCopied(false)
+      setMachineName("")
+      setMachineExpiresAt("")
+      setNotice(`Machine key “${issued.name}” created. Copy it now.`)
+      setMachineKeys(await listMachineKeys())
+    } catch (err) {
+      setMachineError(errorText(err, "The machine key could not be created."))
+    } finally {
+      setMachineBusy(false)
+    }
+  }
+
+  const handleCopyMachineKey = async () => {
+    if (!createdMachineKey) return
+    try {
+      await navigator.clipboard.writeText(createdMachineKey.apiKey)
+      setMachineCopied(true)
+    } catch {
+      setMachineCopied(false)
+    }
+  }
+
+  const handleMachineKeyAction = async (
+    key: CloudMachineKey,
+    action: "revoke" | "rotate",
+  ) => {
+    if (machineBusy) return
+    setMachineError("")
+    setNotice("")
+    setMachineBusy(true)
+    try {
+      if (action === "rotate") {
+        const issued = await rotateMachineKey(key.id)
+        setCreatedMachineKey(issued)
+        setMachineCopied(false)
+        setNotice(
+          `Machine key “${key.name}” rotated. The old key stops working at once. Copy the new key now.`,
+        )
+      } else {
+        await deleteMachineKey(key.id)
+        setNotice(
+          `Machine key “${key.name}” revoked. It stops working at once.`,
+        )
+      }
+      setConfirmingMachineId("")
+      setMachineKeys(await listMachineKeys())
+    } catch (err) {
+      setMachineError(errorText(err, "That machine key action failed."))
+    } finally {
+      setMachineBusy(false)
+    }
+  }
 
   const handleCreateAgentKey = async (event: FormEvent) => {
     event.preventDefault()
@@ -470,6 +631,257 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
                 {!key.revokedAt ? <button className="cloud-btn danger" type="button" onClick={() => void revokeAgentKey(key.id).then(async () => setAgentKeys(await listAgentKeys()))}>REVOKE</button> : null}
               </article>
             ))}
+          </div>
+        </section>
+
+        <section className="cloud-panel">
+          <div className="card-title">
+            <span>MACHINE KEYS</span>
+            <b>SCOPED SERVER ACCESS</b>
+          </div>
+          <div className="cloud-info" role="note">
+            <b>Trusted servers and jobs</b>
+            <p>
+              Each machine key reaches only the scopes and projects you
+              choose. Keep the plain key on the server. Rotate it at once if
+              it may have leaked.
+            </p>
+          </div>
+          {machineError ? (
+            <p className="cloud-error" role="alert">{machineError}</p>
+          ) : null}
+          <form onSubmit={handleCreateMachineKey}>
+            <div className="cloud-create">
+              <label>
+                <span>KEY NAME</span>
+                <input
+                  type="text"
+                  value={machineName}
+                  onChange={(event) => setMachineName(event.target.value)}
+                  placeholder="Billing worker"
+                  maxLength={80}
+                  aria-label="Machine key name"
+                />
+              </label>
+              <label>
+                <span>ORGANISATION</span>
+                <select
+                  value={machineOrganisationId}
+                  onChange={(event) =>
+                    setMachineOrganisationId(event.target.value)
+                  }
+                  aria-label="Machine key organisation"
+                >
+                  <option value="">No organisation</option>
+                  {organisations.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name} ({item.role})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                <span>EXPIRY</span>
+                <input
+                  type="datetime-local"
+                  value={machineExpiresAt}
+                  onChange={(event) => setMachineExpiresAt(event.target.value)}
+                  aria-label="Machine key expiry"
+                />
+              </label>
+            </div>
+            <div className="card-title">
+              <span>SCOPES</span>
+              <b>{machineScopes.length} CHOSEN</b>
+            </div>
+            <div className="cloud-projects">
+              {machineScopeOptions.map((option) => (
+                <article className="cloud-project" key={option.value}>
+                  <label className="cloud-check">
+                    <input
+                      type="checkbox"
+                      checked={machineScopes.includes(option.value)}
+                      onChange={(event) =>
+                        toggleMachineScope(option.value, event.target.checked)
+                      }
+                    />
+                    <span>{option.label}</span>
+                  </label>
+                  <span className="cloud-status">{option.value}</span>
+                </article>
+              ))}
+            </div>
+            <div className="card-title">
+              <span>PROJECTS</span>
+              <b>{machineProjectIds.length} CHOSEN</b>
+            </div>
+            {projects.length === 0 ? (
+              <p className="cloud-empty">
+                No projects yet. Create a project before issuing a machine key.
+              </p>
+            ) : (
+              <div className="cloud-projects">
+                {projects.map((item) => (
+                  <article className="cloud-project" key={item.id}>
+                    <label className="cloud-check">
+                      <input
+                        type="checkbox"
+                        checked={machineProjectIds.includes(item.id)}
+                        onChange={(event) =>
+                          toggleMachineProject(item.id, event.target.checked)
+                        }
+                      />
+                      <span>{item.name}</span>
+                    </label>
+                    {item.role ? (
+                      <span className="cloud-status">
+                        {item.role.toUpperCase()}
+                      </span>
+                    ) : null}
+                  </article>
+                ))}
+              </div>
+            )}
+            <div className="cloud-create">
+              <button
+                className="btn"
+                type="submit"
+                disabled={
+                  machineBusy ||
+                  machineScopes.length === 0 ||
+                  machineProjectIds.length === 0
+                }
+              >
+                <Icon name="plus" />{" "}
+                {machineBusy ? "WORKING…" : "CREATE MACHINE KEY"}
+              </button>
+            </div>
+          </form>
+          {createdMachineKey ? (
+            <div className="cloud-key-box">
+              <span>
+                YOUR MACHINE KEY. COPY IT NOW, IT IS NEVER SHOWN AGAIN
+              </span>
+              <code>{createdMachineKey.apiKey}</code>
+              <button
+                className="cloud-btn accent"
+                type="button"
+                onClick={() => void handleCopyMachineKey()}
+              >
+                {machineCopied ? "COPIED" : "COPY KEY"}
+              </button>
+            </div>
+          ) : null}
+          <div className="cloud-keys">
+            {machineKeys.length === 0 ? (
+              <p className="cloud-empty">No machine keys yet.</p>
+            ) : (
+              machineKeys.map((key) => {
+                const expired =
+                  !key.revokedAt &&
+                  key.expiresAt !== null &&
+                  new Date(key.expiresAt).getTime() <= Date.now()
+                const active = !key.revokedAt && !expired
+                const projectNames = key.projectIds.map(
+                  (id) =>
+                    projects.find((item) => item.id === id)?.name ?? id,
+                )
+                const organisationName = key.organisationId
+                  ? organisations.find(
+                      (item) => item.id === key.organisationId,
+                    )?.name ?? key.organisationId
+                  : "None"
+                return (
+                  <article className="cloud-key-row" key={key.id}>
+                    <div className="cloud-project-main">
+                      <b>{key.name}</b>
+                      <div className="cloud-meta-chips">
+                        <span className="cloud-chip">
+                          <b>Prefix</b>{key.prefix}…
+                        </span>
+                        <span className="cloud-chip">
+                          <b>Scopes</b>{key.scopes.join(", ")}
+                        </span>
+                        <span className="cloud-chip">
+                          <b>Projects</b>
+                          {projectNames.length
+                            ? projectNames.join(", ")
+                            : "None"}
+                        </span>
+                        <span className="cloud-chip">
+                          <b>Organisation</b>{organisationName}
+                        </span>
+                        <span className="cloud-chip">
+                          <b>Expires</b>{formatApiDate(key.expiresAt)}
+                        </span>
+                        <span className="cloud-chip">
+                          <b>Last used</b>{formatApiDate(key.lastUsedAt)}
+                        </span>
+                        <span className="cloud-chip">
+                          <b>Created</b>{formatApiDate(key.createdAt)}
+                        </span>
+                      </div>
+                    </div>
+                    <span
+                      className={`cloud-status${active ? "" : " revoked"}`}
+                    >
+                      {key.revokedAt
+                        ? "REVOKED"
+                        : expired
+                          ? "EXPIRED"
+                          : "ACTIVE"}
+                    </span>
+                    {active ? (
+                      confirmingMachineId === key.id ? (
+                        <div className="cloud-project-actions">
+                          <span className="cloud-confirm-text">
+                            Revoke this key?
+                          </span>
+                          <button
+                            className="cloud-btn danger"
+                            type="button"
+                            disabled={machineBusy}
+                            onClick={() =>
+                              void handleMachineKeyAction(key, "revoke")
+                            }
+                          >
+                            CONFIRM REVOKE
+                          </button>
+                          <button
+                            className="cloud-btn"
+                            type="button"
+                            onClick={() => setConfirmingMachineId("")}
+                          >
+                            CANCEL
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="cloud-project-actions">
+                          <button
+                            className="cloud-btn"
+                            type="button"
+                            disabled={machineBusy}
+                            onClick={() =>
+                              void handleMachineKeyAction(key, "rotate")
+                            }
+                          >
+                            ROTATE
+                          </button>
+                          <button
+                            className="cloud-btn danger"
+                            type="button"
+                            disabled={machineBusy}
+                            onClick={() => setConfirmingMachineId(key.id)}
+                          >
+                            REVOKE
+                          </button>
+                        </div>
+                      )
+                    ) : null}
+                  </article>
+                )
+              })
+            )}
           </div>
         </section>
 
