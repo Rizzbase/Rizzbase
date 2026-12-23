@@ -1063,3 +1063,68 @@ html[data-theme="dark"] .christmas-note{background:linear-gradient(135deg,rgba(4
 .graph-card .cap{margin-top:9px}
 @media (max-width:420px){.graph-readout{align-items:flex-start;flex-direction:column;gap:2px}.graph-readout span{text-align:left}.graph-toggle button{font-size:12px;padding:8px 6px}}
 .graph-card .cap span{white-space:nowrap}
+
+/* Cloud console redesign 2026-12-23: dark grouped sidebar, slim
+   topbar, wider content, grouped mobile drawer. Presentation only.
+   Routes, actions and the early access gate are untouched. */
+.cloud-nav-icon{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.cloud-page{background:radial-gradient(1000px 520px at 90% -10%,rgba(255,233,190,.7),transparent 55%),radial-gradient(820px 560px at -10% 30%,rgba(127,231,210,.42),transparent 60%),linear-gradient(180deg,var(--cream),#FFF6E3 46%,var(--cream))}
+html[data-theme="dark"] .cloud-page{background:radial-gradient(1000px 520px at 90% -10%,rgba(255,209,120,.1),transparent 55%),radial-gradient(820px 560px at -10% 30%,rgba(42,209,190,.14),transparent 60%),linear-gradient(180deg,#090D0B,#0C1410 46%,#090D0B)}
+.cloud-wrap{max-width:1080px}
+.cloud-topbar{border-radius:22px;padding:12px 14px 12px 20px}
+.cloud-email{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}
+.cloud-menu{width:min(360px,calc(100vw - 24px));max-height:min(82dvh,720px);overflow-y:auto;padding:14px;border-radius:26px;background:#fffdf7}
+html[data-theme="dark"] .cloud-menu{background:#131c17}
+.cloud-menu-email{display:block;padding:4px 10px 12px;border-bottom:1px solid var(--line);margin-bottom:10px}
+.cloud-menu-group{display:grid;gap:3px;margin-bottom:10px}
+.cloud-menu-group-title{padding:6px 10px 4px;color:var(--text-faint);font-size:10.5px;font-weight:900;letter-spacing:.14em;text-transform:uppercase}
+.cloud-menu-item{display:flex;align-items:center;gap:12px;min-height:52px;padding:8px 12px;border-radius:15px;animation:none}
+.cloud-menu-item .cloud-nav-icon{width:20px;height:20px;color:var(--accent)}
+.cloud-menu-item-text{display:grid;gap:1px;min-width:0}
+.cloud-menu-item-text>span{font-size:14.5px;font-weight:800}
+.cloud-menu-item.active{background:var(--ink);color:#fff;border-color:transparent}
+.cloud-menu-item.active .cloud-nav-icon{color:#2fd8c4}
+.cloud-menu-item.active small{color:rgba(255,255,255,.7)}
+.cloud-menu-logout{width:100%;border-top:1px solid var(--line);border-radius:0 0 15px 15px;margin-top:2px;padding-top:14px}
+@media (min-width:1180px){
+  .cloud-page{padding-left:272px}
+  .cloud-page.admin-page{padding-left:0}
+  .cloud-rail{left:16px;top:16px;bottom:16px;width:240px;padding:0;gap:0;border-radius:26px;background:linear-gradient(180deg,#101713,#0b100d);border:1px solid rgba(255,255,255,.09);box-shadow:0 30px 70px rgba(9,14,11,.35);color:#eef4f0;overflow:hidden}
+  .cloud-rail-brand{display:flex;align-items:center;gap:12px;padding:20px 20px 16px;border-bottom:1px solid rgba(255,255,255,.08)}
+  .cloud-rail-mark{display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,#2fd8c4,#00a99d);color:#06231f;font-size:19px;font-weight:900}
+  .cloud-rail-brand-text{display:grid;gap:1px;line-height:1.15}
+  .cloud-rail-brand-text b{font-size:16.5px;font-weight:900;letter-spacing:.01em}
+  .cloud-rail-brand-text small{color:rgba(238,244,240,.55);font-size:11.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+  .cloud-rail-scroll{flex:1;overflow-y:auto;padding:14px 12px 8px;scrollbar-width:none}
+  .cloud-rail-scroll::-webkit-scrollbar{display:none}
+  .cloud-rail-group{display:grid;gap:2px;margin-bottom:16px}
+  .cloud-rail-group-title{padding:4px 12px 6px;color:rgba(238,244,240,.42);font-size:10.5px;font-weight:900;letter-spacing:.15em;text-transform:uppercase}
+  .cloud-rail-item{display:flex;align-items:center;gap:11px;min-height:42px;padding:0 12px;border-radius:12px;color:rgba(238,244,240,.78);border:1px solid transparent}
+  .cloud-rail-item span{font-size:14px;font-weight:750;letter-spacing:.01em}
+  .cloud-rail-item .cloud-nav-icon{color:rgba(238,244,240,.5)}
+  .cloud-rail-item:hover,.cloud-rail-item:focus-visible{background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.08);color:#fff}
+  .cloud-rail-item:hover .cloud-nav-icon{color:#2fd8c4}
+  .cloud-rail-item.active{background:linear-gradient(135deg,rgba(47,216,196,.22),rgba(0,169,157,.14));border-color:rgba(47,216,196,.35);color:#fff;box-shadow:inset 3px 0 0 #2fd8c4}
+  .cloud-rail-item.active .cloud-nav-icon{color:#2fd8c4}
+  .cloud-rail-foot{padding:12px;border-top:1px solid rgba(255,255,255,.08);display:grid;gap:6px}
+  .cloud-rail-email{padding:2px 12px;color:rgba(238,244,240,.5);font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .cloud-rail-item.rail-logout{margin-top:0;color:rgba(238,244,240,.65)}
+  .cloud-topbar{max-width:1080px;margin:16px auto 0}
+  .cloud-wrap{padding-top:26px}
+}
+@media (max-width:1179px){
+  .cloud-page{padding-left:0}
+  .cloud-rail{display:none}
+}
+@media (max-width:640px){
+  .cloud-topbar{margin:10px 12px 0;border-radius:20px;padding:10px 10px 10px 16px}
+  .cloud-wrap{padding:18px 14px calc(36px + env(safe-area-inset-bottom))}
+  .cloud-panel,.cloud-meter{padding:20px;border-radius:24px}
+  .cloud-heading h1{font-size:36px}
+  .cloud-menu{width:calc(100vw - 24px)}
+}
+.cloud-menu{animation:none;opacity:1;box-shadow:0 30px 80px rgba(17,22,19,.28)}
+@media (min-width:1180px){
+  .cloud-topbar{justify-content:flex-end}
+  .cloud-topbar .logo{display:none}
+}

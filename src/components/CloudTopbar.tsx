@@ -30,6 +30,58 @@ export function cloudNavItems(active: string): CloudNavItem[] {
   ]
 }
 
+
+// Small stroke icons, one per destination, so the rail scans by shape
+// instead of reading every label.
+const NAV_ICONS: Record<string, string> = {
+  Overview: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+  Data: "M12 3c4.4 0 8 1.3 8 3s-3.6 3-8 3-8-1.3-8-3 3.6-3 8-3ZM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
+  Editor: "m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14",
+  Migrate: "M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2",
+  Storage: "M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4 12h16M8 9h.01M8 15.5h.01",
+  Realtime: "M13 2 4.5 13.5H11L9.5 22 19 10h-6.5z",
+  Rules: "M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6zM9 12l2 2 4-4",
+  Auth: "M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM5 21c.8-3.4 3.6-5 7-5s6.2 1.6 7 5",
+  Members: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM3 20c.6-3 3-4.5 6-4.5s5.4 1.5 6 4.5M16 5.2a3.5 3.5 0 0 1 0 6.3M17.5 15.8c2 .6 3.2 2 3.6 4.2",
+  "API Keys": "m14 10 7-7M11 13a5 5 0 1 1-7 7 5 5 0 0 1 7-7ZM15 6l3 3M18 3l3 3",
+  Usage: "M4 20V10M10 20V4M16 20v-7M22 20H2",
+  Billing: "M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18M7 15h4",
+  "Log out": "M9 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3M16 17l5-5-5-5M21 12H9",
+}
+
+function NavIcon({ label }: { label: string }) {
+  const d = NAV_ICONS[label]
+  if (!d) return null
+  return (
+    <svg className="cloud-nav-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  )
+}
+
+// Grouped map of the dashboard. Every existing destination stays, in
+// the same order inside its group, with the same route and action.
+const NAV_GROUPS: { title: string; labels: string[] }[] = [
+  { title: "Workspace", labels: ["Overview", "Data", "Editor", "Migrate"] },
+  { title: "Platform", labels: ["Storage", "Realtime", "Rules"] },
+  { title: "Access", labels: ["Auth", "Members", "API Keys"] },
+  { title: "Account", labels: ["Usage", "Billing"] },
+]
+
+function groupedItems(items: CloudNavItem[]) {
+  const byLabel = new Map(items.map((item) => [item.label, item]))
+  const grouped = NAV_GROUPS.map((group) => ({
+    title: group.title,
+    items: group.labels
+      .map((label) => byLabel.get(label))
+      .filter((item): item is CloudNavItem => Boolean(item)),
+  })).filter((group) => group.items.length > 0)
+  const known = new Set(NAV_GROUPS.flatMap((group) => group.labels))
+  const rest = items.filter((item) => !known.has(item.label) && item.label !== "Log out")
+  if (rest.length > 0) grouped.push({ title: "More", items: rest })
+  return grouped
+}
+
 // Shared cloud top bar. Desktop shows the actions inline. On mobile the
 // actions move into a hamburger dropdown so the logo, theme toggle and
 // menu button always fit on one line.
@@ -75,19 +127,48 @@ export function CloudTopbar({
     <>
       {items.length > 2 ? (
         <nav className="cloud-rail" aria-label="Cloud">
-          <span className="cloud-rail-title">RIZZBASE CLOUD</span>
-          {items.map((item) => (
-            <button
-              key={item.label}
-              className={`cloud-rail-item${item.active ? " active" : ""}${item.label === "Log out" ? " rail-logout" : ""}`}
-              type="button"
-              aria-current={item.active ? "page" : undefined}
-              onClick={item.onClick}
-            >
-              <span>{item.label}</span>
-              {item.hint ? <small>{item.hint}</small> : null}
-            </button>
-          ))}
+          <div className="cloud-rail-brand">
+            <span className="cloud-rail-mark" aria-hidden="true">R</span>
+            <span className="cloud-rail-brand-text">
+              <b>Rizzbase</b>
+              <small>Cloud console</small>
+            </span>
+          </div>
+          <div className="cloud-rail-scroll">
+            {groupedItems(items).map((group) => (
+              <div className="cloud-rail-group" key={group.title}>
+                <span className="cloud-rail-group-title">{group.title}</span>
+                {group.items.map((item) => (
+                  <button
+                    key={item.label}
+                    className={`cloud-rail-item${item.active ? " active" : ""}`}
+                    type="button"
+                    aria-current={item.active ? "page" : undefined}
+                    title={item.hint}
+                    onClick={item.onClick}
+                  >
+                    <NavIcon label={item.label} />
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </div>
+            ))}
+          </div>
+          <div className="cloud-rail-foot">
+            {email ? <span className="cloud-rail-email" title={email}>{email}</span> : null}
+            {items.filter((item) => item.label === "Log out").map((item) => (
+              <button
+                key={item.label}
+                className="cloud-rail-item rail-logout"
+                type="button"
+                title={item.hint}
+                onClick={item.onClick}
+              >
+                <NavIcon label={item.label} />
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </div>
         </nav>
       ) : null}
       <header className={`cloud-topbar${open ? " menu-open" : ""}`}>
@@ -126,20 +207,46 @@ export function CloudTopbar({
           {open ? (
             <div className="cloud-menu" role="menu">
               {email ? <span className="cloud-menu-email">{email}</span> : null}
-              {items.map((item) => (
+              {groupedItems(items).map((group) => (
+                <div className="cloud-menu-group" key={group.title}>
+                  <span className="cloud-menu-group-title">{group.title}</span>
+                  {group.items.map((item) => (
+                    <button
+                      key={item.label}
+                      className={`cloud-menu-item${item.active ? " active" : ""}`}
+                      type="button"
+                      role="menuitem"
+                      aria-current={item.active ? "page" : undefined}
+                      onClick={() => {
+                        setOpen(false)
+                        item.onClick()
+                      }}
+                    >
+                      <NavIcon label={item.label} />
+                      <span className="cloud-menu-item-text">
+                        <span>{item.label}</span>
+                        {item.hint ? <small>{item.hint}</small> : null}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ))}
+              {items.filter((item) => item.label === "Log out").map((item) => (
                 <button
                   key={item.label}
-                  className={`cloud-menu-item${item.active ? " active" : ""}`}
+                  className="cloud-menu-item cloud-menu-logout"
                   type="button"
                   role="menuitem"
-                  aria-current={item.active ? "page" : undefined}
                   onClick={() => {
                     setOpen(false)
                     item.onClick()
                   }}
                 >
-                  <span>{item.label}</span>
-                  {item.hint ? <small>{item.hint}</small> : null}
+                  <NavIcon label={item.label} />
+                  <span className="cloud-menu-item-text">
+                    <span>{item.label}</span>
+                    {item.hint ? <small>{item.hint}</small> : null}
+                  </span>
                 </button>
               ))}
             </div>
