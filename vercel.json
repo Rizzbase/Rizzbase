@@ -1,7 +1,7 @@
 {
   "rewrites": [
     {
-      "source": "/og-card-20261223.png",
+      "source": "/og-share-20261223-v2.png",
       "destination": "/og-image.png"
     },
     {
@@ -60,7 +60,7 @@
   ],
   "headers": [
     {
-      "source": "/og-card-20261223.png",
+      "source": "/og-share-20261223-v2.png",
       "headers": [
         {
           "key": "Cache-Control",
