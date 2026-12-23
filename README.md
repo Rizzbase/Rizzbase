@@ -2,7 +2,7 @@
   <a href="https://rizzbase.tech"><img src="public/brand/rizzbase-wordmark-on-dark.svg" alt="Rizzbase" width="270" /></a>
 </p>
 
-<h1 align="center">Build without limits. Own what you build.</h1>
+<h1 align="center">Build your backend. Own your database.</h1>
 
 <p align="center"><strong>The database that never phones home.</strong><br/>
 Your database. Your device. Your keys. One file. Total encryption. Zero servers.<br/>
