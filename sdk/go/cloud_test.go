@@ -635,3 +635,28 @@ func TestCloudPackPushListPullAndStaleConflict(t *testing.T) {
 	_, err = client.PullPack(ctx, project.ID, "")
 	expectCloudCode(t, err, CodeInvalidArgument)
 }
+
+func TestCloudIDsAreOneEncodedPathSegment(t *testing.T) {
+	var seen []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.URL.EscapedPath())
+		writeError(w, 404, "NOT_FOUND", "no")
+	}))
+	defer server.Close()
+	client, err := NewCloud(cloudSeedKey, WithCloudBaseURL(server.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Pull(context.Background(), "../keys?x=1", filepath.Join(t.TempDir(), "x.rizz"))
+	expectCloudCode(t, err, CodeNotFound)
+	// PathEscape leaves "=" alone; it is inert inside a segment once
+	// "/" and "?" are encoded, so the id cannot leave its segment.
+	if len(seen) != 1 || seen[0] != "/projects/..%2Fkeys%3Fx=1/file" {
+		t.Fatalf("seen = %v", seen)
+	}
+	err = client.RevokeKey(context.Background(), "")
+	expectCloudCode(t, err, CodeInvalidArgument)
+	if len(seen) != 1 {
+		t.Fatalf("empty id reached the server: %v", seen)
+	}
+}

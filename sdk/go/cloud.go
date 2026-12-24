@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -186,6 +187,13 @@ func NewCloud(apiKey string, options ...CloudOption) (*CloudClient, error) {
 	}, nil
 }
 
+// segment encodes one id as a single path segment. An id such as
+// ../../keys, if it ever arrives from untrusted input, must never
+// retarget the call to another API route under the caller's key.
+func segment(id string) string {
+	return url.PathEscape(id)
+}
+
 func (c *CloudClient) request(ctx context.Context, method, path string, body io.Reader, headers map[string]string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
 	if err != nil {
@@ -282,7 +290,10 @@ func (c *CloudClient) CreateProject(ctx context.Context, name string) (CloudProj
 // version pulled. The write lands through a temp file in the same folder,
 // so a failed pull never truncates a good local copy.
 func (c *CloudClient) Pull(ctx context.Context, projectID, destination string) (int, error) {
-	resp, err := c.request(ctx, http.MethodGet, "/projects/"+projectID+"/file", nil, nil)
+	if strings.TrimSpace(projectID) == "" {
+		return 0, invalid("projectID must be a non empty string.")
+	}
+	resp, err := c.request(ctx, http.MethodGet, "/projects/"+segment(projectID)+"/file", nil, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -333,6 +344,9 @@ func (c *CloudClient) Pull(ctx context.Context, projectID, destination string) (
 // returns the new version. A stale start fails with CodeVersionConflict and
 // nothing is written on the server.
 func (c *CloudClient) Push(ctx context.Context, projectID, source string, expectedVersion int) (int, error) {
+	if strings.TrimSpace(projectID) == "" {
+		return 0, invalid("projectID must be a non empty string.")
+	}
 	if expectedVersion < 1 {
 		return 0, invalid("expectedVersion must be the integer version the work started from.")
 	}
@@ -343,7 +357,7 @@ func (c *CloudClient) Push(ctx context.Context, projectID, source string, expect
 		}
 		return 0, err
 	}
-	resp, err := c.request(ctx, http.MethodPut, "/projects/"+projectID+"/file", bytes.NewReader(data), map[string]string{
+	resp, err := c.request(ctx, http.MethodPut, "/projects/"+segment(projectID)+"/file", bytes.NewReader(data), map[string]string{
 		"X-Expected-Version": strconv.Itoa(expectedVersion),
 	})
 	if err != nil {
@@ -471,7 +485,7 @@ func (c *CloudClient) PushPack(ctx context.Context, projectID string, pack []byt
 	if !validDeviceID(deviceID) {
 		return CloudPack{}, invalid("deviceID must be a plain label of letters, digits, dots, underscores or dashes.")
 	}
-	resp, err := c.request(ctx, http.MethodPost, "/projects/"+projectID+"/packs", bytes.NewReader(pack), map[string]string{
+	resp, err := c.request(ctx, http.MethodPost, "/projects/"+segment(projectID)+"/packs", bytes.NewReader(pack), map[string]string{
 		"X-Expected-Version": strconv.Itoa(expectedVersion),
 		"X-Device-Id":        deviceID,
 	})
@@ -498,7 +512,7 @@ func (c *CloudClient) ListPacks(ctx context.Context, projectID string, sinceVers
 		return CloudPackList{}, invalid("sinceVersion must be a non negative integer.")
 	}
 	var payload CloudPackList
-	err := c.json(ctx, http.MethodGet, "/projects/"+projectID+"/packs?since="+strconv.Itoa(sinceVersion), nil, nil, &payload)
+	err := c.json(ctx, http.MethodGet, "/projects/"+segment(projectID)+"/packs?since="+strconv.Itoa(sinceVersion), nil, nil, &payload)
 	return payload, err
 }
 
@@ -511,7 +525,7 @@ func (c *CloudClient) PullPack(ctx context.Context, projectID, packID string) ([
 	if strings.TrimSpace(packID) == "" {
 		return nil, invalid("packID must be a non empty string.")
 	}
-	resp, err := c.request(ctx, http.MethodGet, "/projects/"+projectID+"/packs/"+packID, nil, nil)
+	resp, err := c.request(ctx, http.MethodGet, "/projects/"+segment(projectID)+"/packs/"+segment(packID), nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -552,7 +566,7 @@ func (c *CloudClient) PutObject(ctx context.Context, projectID, objectID string,
 	if len(data) == 0 {
 		return CloudObject{}, invalid("data must be non empty ciphertext bytes.")
 	}
-	resp, err := c.request(ctx, http.MethodPut, "/projects/"+projectID+"/objects/"+objectID, bytes.NewReader(data), nil)
+	resp, err := c.request(ctx, http.MethodPut, "/projects/"+segment(projectID)+"/objects/"+segment(objectID), bytes.NewReader(data), nil)
 	if err != nil {
 		return CloudObject{}, err
 	}
@@ -574,7 +588,7 @@ func (c *CloudClient) ListObjects(ctx context.Context, projectID string) ([]Clou
 	var payload struct {
 		Objects []CloudObject `json:"objects"`
 	}
-	err := c.json(ctx, http.MethodGet, "/projects/"+projectID+"/objects", nil, nil, &payload)
+	err := c.json(ctx, http.MethodGet, "/projects/"+segment(projectID)+"/objects", nil, nil, &payload)
 	return payload.Objects, err
 }
 
@@ -586,7 +600,7 @@ func (c *CloudClient) GetObject(ctx context.Context, projectID, objectID string)
 	if strings.TrimSpace(objectID) == "" {
 		return nil, invalid("objectID must be a non empty string.")
 	}
-	resp, err := c.request(ctx, http.MethodGet, "/projects/"+projectID+"/objects/"+objectID, nil, nil)
+	resp, err := c.request(ctx, http.MethodGet, "/projects/"+segment(projectID)+"/objects/"+segment(objectID), nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -606,7 +620,7 @@ func (c *CloudClient) DeleteObject(ctx context.Context, projectID, objectID stri
 	if strings.TrimSpace(objectID) == "" {
 		return invalid("objectID must be a non empty string.")
 	}
-	return c.json(ctx, http.MethodDelete, "/projects/"+projectID+"/objects/"+objectID, nil, nil, nil)
+	return c.json(ctx, http.MethodDelete, "/projects/"+segment(projectID)+"/objects/"+segment(objectID), nil, nil, nil)
 }
 
 func isErrorCode(err error, code ErrorCode) bool {
@@ -632,7 +646,7 @@ func (c *CloudClient) ListMembers(ctx context.Context, projectID string) ([]Clou
 	var payload struct {
 		Members []CloudMember `json:"members"`
 	}
-	err := c.json(ctx, http.MethodGet, "/projects/"+projectID+"/members", nil, nil, &payload)
+	err := c.json(ctx, http.MethodGet, "/projects/"+segment(projectID)+"/members", nil, nil, &payload)
 	return payload.Members, err
 }
 
@@ -652,7 +666,7 @@ func (c *CloudClient) AddMember(ctx context.Context, projectID, email, role stri
 	var payload struct {
 		Member CloudMember `json:"member"`
 	}
-	err = c.json(ctx, http.MethodPost, "/projects/"+projectID+"/members", bytes.NewReader(body), map[string]string{"content-type": "application/json"}, &payload)
+	err = c.json(ctx, http.MethodPost, "/projects/"+segment(projectID)+"/members", bytes.NewReader(body), map[string]string{"content-type": "application/json"}, &payload)
 	return payload.Member, err
 }
 
@@ -664,7 +678,7 @@ func (c *CloudClient) RemoveMember(ctx context.Context, projectID, userID string
 	if strings.TrimSpace(userID) == "" {
 		return invalid("userID must be a non empty string.")
 	}
-	return c.json(ctx, http.MethodDelete, "/projects/"+projectID+"/members/"+userID, nil, nil, nil)
+	return c.json(ctx, http.MethodDelete, "/projects/"+segment(projectID)+"/members/"+segment(userID), nil, nil, nil)
 }
 
 // ListKeys returns account key records. Plain keys are never returned.
@@ -701,5 +715,8 @@ func (c *CloudClient) CreateKey(ctx context.Context, name string) (CloudKey, err
 
 // RevokeKey revokes one of the account keys. Revoking takes effect at once.
 func (c *CloudClient) RevokeKey(ctx context.Context, keyID string) error {
-	return c.json(ctx, http.MethodDelete, "/keys/"+keyID, nil, nil, nil)
+	if strings.TrimSpace(keyID) == "" {
+		return invalid("keyID must be a non empty string.")
+	}
+	return c.json(ctx, http.MethodDelete, "/keys/"+segment(keyID), nil, nil, nil)
 }

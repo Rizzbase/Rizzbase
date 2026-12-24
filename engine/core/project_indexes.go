@@ -8,12 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/big"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -980,46 +978,6 @@ func equalIndexScalar(a, b any) bool {
 		return ok && order == 0
 	}
 	return a == b
-}
-
-// compareJSONNumbers compares exactly. Plain integers take a fast path;
-// anything else goes through big.Rat, with a guard on the decimal exponent
-// so a value such as 1e999999999 cannot force a huge allocation during
-// candidate selection. Guarded values abandon narrowing and scan instead.
-func compareJSONNumbers(a, b json.Number) (int, bool) {
-	if left, err := strconv.ParseInt(string(a), 10, 64); err == nil {
-		if right, err := strconv.ParseInt(string(b), 10, 64); err == nil {
-			switch {
-			case left < right:
-				return -1, true
-			case left > right:
-				return 1, true
-			default:
-				return 0, true
-			}
-		}
-	}
-	left, ok := parseIndexNumber(a)
-	if !ok {
-		return 0, false
-	}
-	right, ok := parseIndexNumber(b)
-	if !ok {
-		return 0, false
-	}
-	return left.Cmp(right), true
-}
-
-func parseIndexNumber(number json.Number) (*big.Rat, bool) {
-	text := string(number)
-	if index := strings.IndexAny(text, "eE"); index >= 0 {
-		exponent, err := strconv.Atoi(text[index+1:])
-		if err != nil || exponent > 10_000 || exponent < -10_000 {
-			return nil, false
-		}
-	}
-	value, ok := new(big.Rat).SetString(text)
-	return value, ok
 }
 
 // decodeIndexScalar decodes a stored entry value. Catalog validation has

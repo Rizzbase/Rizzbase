@@ -27,7 +27,7 @@ function fakeEnv() {
       if (sql.includes("JOIN sessions")) {
         const u = users.find(x => x.id === args[0]);
         const sess = sessions.find(x => x.id === args[1] && x.user_id === args[0] && !x.revoked_at);
-        return u && sess ? { email: u.email, must_change_password: u.must_change_password, member_role: null } : null;
+        return u && sess ? { email: u.email, email_verified_at: "2026-12-12", must_change_password: u.must_change_password, member_role: null } : null;
       }
       if (sql.includes("FROM admin_members")) return null;
       if (sql.includes("FROM users WHERE email")) return users.find(u => u.email === args[0]) ?? null;

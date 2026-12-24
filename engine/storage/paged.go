@@ -252,6 +252,9 @@ func OpenPagedReader(path, passphrase string) (*PagedReader, error) {
 	if !info.IsDir() {
 		return nil, errors.New("paged project must be a directory")
 	}
+	if err := validatePagedLayout(path); err != nil {
+		return nil, err
+	}
 	guard, err := lockRecoveryGuard(path + ".lock")
 	if err != nil {
 		return nil, fmt.Errorf("coordinate paged project read: %w", err)
@@ -264,12 +267,72 @@ func OpenPagedReader(path, passphrase string) (*PagedReader, error) {
 	return &PagedReader{path: path, manifest: manifest, guard: guard}, nil
 }
 
+// pagedInitialCapacity bounds the first allocation for a paged read.
+// The manifest size is a claim until its pages authenticate, so a
+// crafted manifest must not force a multi gigabyte allocation before
+// the first missing or bad page is found. The buffer grows only as
+// authenticated pages arrive.
+func pagedInitialCapacity(size int64) int {
+	const limit = 1 << 20
+	if size < 0 {
+		return 0
+	}
+	if size > limit {
+		return limit
+	}
+	return int(size)
+}
+
+// validatePagedLayout rejects a symlinked paged project, manifest or
+// pages directory. The read path already refuses a symlinked project
+// directory; write and cleanup paths must refuse the same shapes, or a
+// planted symlink in a shared folder redirects a write, and the page
+// cleanup after it, into a different project. Callers that only need
+// the project shape use validatePagedProjectPath.
+func validatePagedProjectPath(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, statErr := os.Stat(path)
+		if statErr == nil && target.IsDir() {
+			return errors.New("paged project must be a real directory, not a symlink")
+		}
+		// A symlink to a regular file keeps the V1 behaviour, which
+		// reads through the link and replaces the link on write.
+		return nil
+	}
+	if !info.IsDir() {
+		return nil
+	}
+	return validatePagedLayout(path)
+}
+
+func validatePagedLayout(path string) error {
+	manifestInfo, err := os.Lstat(filepath.Join(path, pagedManifestName))
+	if err != nil {
+		return err
+	}
+	if !manifestInfo.Mode().IsRegular() {
+		return errors.New("paged project manifest must be a regular file, not a symlink")
+	}
+	pagesInfo, err := os.Lstat(filepath.Join(path, pagedPagesDirectory))
+	if err != nil {
+		return err
+	}
+	if !pagesInfo.IsDir() {
+		return errors.New("paged project pages must be a real directory, not a symlink")
+	}
+	return nil
+}
+
 func readPaged(path, passphrase string) ([]byte, error) {
 	reader, err := OpenPagedReader(path, passphrase)
 	if err != nil {
 		return nil, err
 	}
-	data := make([]byte, 0, reader.manifest.Size)
+	data := make([]byte, 0, pagedInitialCapacity(reader.manifest.Size))
 	buffer := bytes.NewBuffer(data)
 	_, err = io.Copy(buffer, reader)
 	closeErr := reader.Close()
@@ -285,7 +348,7 @@ func readPaged(path, passphrase string) ([]byte, error) {
 // pay its KDF twice in one write. The caller keeps ownership of the
 // manifest key.
 func readPagedWithManifest(path string, manifest pagedManifest) ([]byte, error) {
-	plaintext := make([]byte, 0, manifest.Size)
+	plaintext := make([]byte, 0, pagedInitialCapacity(manifest.Size))
 	for index, pageID := range manifest.Pages {
 		page, err := readPagedPage(path, manifest, index, pageID)
 		if err != nil {
@@ -723,6 +786,9 @@ func removePagedPages(path string, pageIDs []string) error {
 }
 
 func cleanupPagedPages(path string, keepIDs []string) error {
+	if err := validatePagedLayout(path); err != nil {
+		return err
+	}
 	keep := make(map[string]struct{}, len(keepIDs))
 	for _, pageID := range keepIDs {
 		keep[pageID+".page"] = struct{}{}

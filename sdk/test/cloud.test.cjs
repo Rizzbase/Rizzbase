@@ -281,3 +281,29 @@ test("sync conflict saves local copy and pulls fresh", async (t) => {
   );
   assert.equal(fs.readFileSync(local, "utf8"), "fresh-change");
 });
+
+test("cloud ids are one encoded path segment, never traversal", async (t) => {
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    seen.push(req.url);
+    res.writeHead(404, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: { code: "NOT_FOUND", message: "no" } }));
+  });
+  await new Promise((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+  t.after(() => server.close());
+  const cloud = new RizzbaseCloud({
+    apiKey: SEED_KEY,
+    baseUrl: `http://127.0.0.1:${server.address().port}`,
+  });
+  const dir = tempDir(t);
+  await assert.rejects(
+    cloud.pull("../keys?x=1", path.join(dir, "x.rizz")),
+    (error) => error.code === "NOT_FOUND",
+  );
+  assert.deepEqual(seen, ["/projects/..%2Fkeys%3Fx%3D1/file"]);
+  await assert.rejects(
+    cloud.revokeKey(""),
+    (error) => error.code === "INVALID_ARGUMENT",
+  );
+  assert.equal(seen.length, 1);
+});

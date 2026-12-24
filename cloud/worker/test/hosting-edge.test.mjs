@@ -20,6 +20,7 @@ function fakeEnv() {
           if (sql.includes("FROM users WHERE id")) return { id: "u1", email: "paul@example.com", must_change_password: 0 };
           if (sql.includes("FROM projects WHERE id")) return args[0] === "p1" ? project : null;
           if (sql.includes("FROM site_deploys WHERE id")) return state.deploys.find((d) => d.id === args[0] && (args.length < 2 || d.project_id === args[1])) ?? null;
+          if (sql.includes("JOIN projects p ON p.id = d.project_id")) return state.deploys.find((d) => d.project_id === args[0] && d.status === "live") ?? null;
           if (sql.includes("FROM site_deploys WHERE project_id")) return state.deploys.find((d) => d.project_id === args[0] && d.status === "live") ?? null;
           if (sql.includes("FROM site_files")) return state.files.find((f) => f.deploy_id === args[0] && f.path === args[1]) ?? null;
           if (sql.includes("FROM live_tickets")) return state.tickets.find((t) => t.token_hash === args[0] && t.project_id === args[1] && !t.used_at) ?? null;

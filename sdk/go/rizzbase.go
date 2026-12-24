@@ -329,7 +329,6 @@ type LockMetadata struct {
 	Hostname      string    `json:"hostname"`
 	StartedAt     time.Time `json:"startedAt"`
 	EngineVersion string    `json:"engineVersion"`
-	Token         string    `json:"token"`
 }
 
 type LockDiagnostics struct {

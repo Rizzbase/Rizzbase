@@ -6,6 +6,7 @@
 import {
   cleanDeviceId,
   decidePack,
+  MAX_PACK_BYTES,
   packNotice,
   packR2Key,
   parseSince,
@@ -759,13 +760,8 @@ async function uploadProjectFile(
     );
   }
 
-  const totalRow = await env.DB.prepare(
-    "SELECT COALESCE(SUM(size_bytes), 0) AS total FROM projects WHERE user_id = ?"
-  )
-    .bind(row.user_id)
-    .first<{ total: number }>();
   const projectedTotal =
-    (totalRow?.total ?? 0) - row.size_bytes + bytes.byteLength;
+    (await storageUsedBytes(env, row.user_id)) - row.size_bytes + bytes.byteLength;
   const ownerLimits = limitsFor(await loadEntitlement(env, row.user_id));
   if (projectedTotal > ownerLimits.storageLimitBytes) {
     return jsonError(
@@ -885,6 +881,10 @@ async function uploadPack(
   const expected =
     expectedHeader === null ? NaN : Number.parseInt(expectedHeader, 10);
 
+  const declaredLength = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_PACK_BYTES) {
+    return jsonError(400, "VALIDATION_FAILED", "A change pack may be at most 5 MB. Push a snapshot instead.");
+  }
   const bytes = await request.arrayBuffer();
   const decision = decidePack(row.version, expected, bytes.byteLength);
   if (!decision.ok) {
@@ -902,6 +902,19 @@ async function uploadPack(
       );
     }
     return jsonError(400, decision.code, decision.message);
+  }
+
+  // Packs are retained ciphertext, so they charge the project owner
+  // storage allowance like every other stored byte. Checked before any
+  // bytes land in R2, so a refused pack costs nothing to store.
+  const ownerLimits = limitsFor(await loadEntitlement(env, row.user_id));
+  if ((await storageUsedBytes(env, row.user_id)) + bytes.byteLength >
+      ownerLimits.storageLimitBytes) {
+    return jsonError(
+      403,
+      "STORAGE_LIMIT_REACHED",
+      "This pack would take the account past its storage allowance."
+    );
   }
 
   const packId = crypto.randomUUID();
@@ -1085,24 +1098,27 @@ async function loadObject(
   return row ?? null;
 }
 
+// One cumulative allowance for every retained byte the account owner is
+// charged for: project files, storage objects, sealed records, change
+// packs and every retained site deploy. Packs and deploys charge the
+// project owner, not the editor who uploaded them. A table that is not
+// migrated yet reads as zero, the same fail soft the records sum used.
 async function storageUsedBytes(env: Env, userId: string): Promise<number> {
-  const files = await env.DB.prepare(
-    "SELECT COALESCE(SUM(size_bytes), 0) AS total FROM projects WHERE user_id = ?"
-  )
-    .bind(userId)
-    .first<{ total: number }>();
-  const objects = await env.DB.prepare(
-    "SELECT COALESCE(SUM(size_bytes), 0) AS total FROM storage_objects WHERE user_id = ?"
-  )
-    .bind(userId)
-    .first<{ total: number }>();
-  const records = await env.DB.prepare(
-    "SELECT COALESCE(SUM(r.size_bytes), 0) AS total FROM project_records r JOIN projects p ON p.id = r.project_id WHERE p.user_id = ?"
-  )
-    .bind(userId)
-    .first<{ total: number }>()
-    .catch(() => null);
-  return (files?.total ?? 0) + (objects?.total ?? 0) + (records?.total ?? 0);
+  const sum = async (sql: string): Promise<number> => {
+    const row = await env.DB.prepare(sql)
+      .bind(userId)
+      .first<{ total: number }>()
+      .catch(() => null);
+    return row?.total ?? 0;
+  };
+  const [files, objects, records, packs, sites] = await Promise.all([
+    sum("SELECT COALESCE(SUM(size_bytes), 0) AS total FROM projects WHERE user_id = ?"),
+    sum("SELECT COALESCE(SUM(size_bytes), 0) AS total FROM storage_objects WHERE user_id = ?"),
+    sum("SELECT COALESCE(SUM(r.size_bytes), 0) AS total FROM project_records r JOIN projects p ON p.id = r.project_id WHERE p.user_id = ?"),
+    sum("SELECT COALESCE(SUM(c.size_bytes), 0) AS total FROM change_packs c JOIN projects p ON p.id = c.project_id WHERE p.user_id = ?"),
+    sum("SELECT COALESCE(SUM(d.total_bytes), 0) AS total FROM site_deploys d JOIN projects p ON p.id = d.project_id WHERE p.user_id = ?"),
+  ]);
+  return files + objects + records + packs + sites;
 }
 
 async function putObject(
@@ -1355,15 +1371,25 @@ async function addMember(
     );
   }
   const target = await env.DB.prepare(
-    "SELECT id, email FROM users WHERE email = ?"
+    "SELECT id, email, email_verified_at FROM users WHERE email = ?"
   )
     .bind(email)
-    .first<{ id: string; email: string }>();
+    .first<{ id: string; email: string; email_verified_at: string | null }>();
   if (!target) {
     return jsonError(
       404,
       "NOT_FOUND",
       "No account holds that email yet. Ask them to sign up first."
+    );
+  }
+  // An email address is an identity only once its owner proved it.
+  // Granting by email to an unverified account would hand the role to
+  // whoever registered the address first.
+  if (!target.email_verified_at) {
+    return jsonError(
+      403,
+      "EMAIL_NOT_VERIFIED",
+      "That account has not verified its email yet. Ask them to verify it, then add them again."
     );
   }
   if (target.id === project.user_id) {
@@ -3225,17 +3251,30 @@ function cloudGateError(): Response {
 async function hasCloudAccess(
   env: Env, email: string, userId?: string
 ): Promise<boolean> {
-  if (superAdminEmails(env).includes(email.toLowerCase())) return true;
+  // Admin membership is bound to a user id, so it stands on its own.
+  // Every email based path below first needs a verified email: an
+  // unverified account is only a claim on an address, and registering
+  // an approved or admin address first must gain nothing.
   if (userId) {
     const member = await env.DB.prepare(
       "SELECT user_id FROM admin_members WHERE user_id = ?"
     ).bind(userId).first<{ user_id: string }>();
     if (member) return true;
   }
+  if (!userId || !(await emailIsVerified(env, userId))) return false;
+  if (superAdminEmails(env).includes(email.toLowerCase())) return true;
   const approved = await env.DB.prepare(
     "SELECT id FROM early_access_applications WHERE email = ? AND status = 'approved'"
   ).bind(email.toLowerCase()).first<{ id: string }>();
   return Boolean(approved);
+}
+
+async function emailIsVerified(env: Env, userId: string): Promise<boolean> {
+  const row = await env.DB.prepare(
+    "SELECT email_verified_at FROM users WHERE id = ?"
+  ).bind(userId).first<{ email_verified_at: string | null }>()
+    .catch(() => null);
+  return Boolean(row?.email_verified_at);
 }
 
 async function signup(
@@ -3426,7 +3465,7 @@ async function me(
     "SELECT id, email, created_at, email_verified_at, must_change_password FROM users WHERE id = ?"
   ).bind(auth!.userId).first<UserRow>();
   if (!row) return jsonError(404, "NOT_FOUND", "That account no longer exists.");
-  const adminRole = await adminRoleForUser(env, row.id, row.email);
+  const adminRole = await adminRoleForUser(env, row.id, row.email, row.email_verified_at);
   return json({ user: { ...userJson(row), adminRole } });
 }
 
@@ -3519,8 +3558,12 @@ async function resetPassword(
   if (!userId) {
     return jsonError(400, "INVALID_TOKEN", "That reset link is invalid, used, or expired. Ask for a fresh one.");
   }
-  await env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ?")
-    .bind(await hashPassword(password), userId).run();
+  // The reset link was mailed to the account address, so using it also
+  // proves the mailbox and verifies the email. That keeps a verified
+  // email gate from ever stranding the real owner.
+  await env.DB.prepare(
+    "UPDATE users SET password_hash = ?, email_verified_at = COALESCE(email_verified_at, datetime('now')) WHERE id = ?"
+  ).bind(await hashPassword(password), userId).run();
   // A reset retires every dashboard session. API keys stay, since they
   // are separate credentials the user created on purpose and can revoke
   // from the keys page.
@@ -3600,9 +3643,13 @@ function superAdminEmails(env: Env): string[] {
 }
 
 async function adminRoleForUser(
-  env: Env, userId: string, email: string
+  env: Env, userId: string, email: string, emailVerifiedAt?: string | null
 ): Promise<AdminRole | null> {
-  if (superAdminEmails(env).includes(email.toLowerCase())) return "super_admin";
+  // Super admin by email only for a verified address. Registering an
+  // admin address before its owner must never mint a super admin.
+  if (emailVerifiedAt && superAdminEmails(env).includes(email.toLowerCase())) {
+    return "super_admin";
+  }
   const row = await env.DB.prepare(
     "SELECT role FROM admin_members WHERE user_id = ?"
   ).bind(userId).first<{ role: AdminRole }>();
@@ -3619,7 +3666,7 @@ async function resolveAdmin(env: Env, auth: AuthContext | null): Promise<AdminCa
   // though dashboard sessions live 30 days.
   if (!auth || !auth.sessionId) return null;
   const row = await env.DB.prepare(
-    `SELECT u.email, u.must_change_password, m.role AS member_role
+    `SELECT u.email, u.email_verified_at, u.must_change_password, m.role AS member_role
      FROM users u
      JOIN sessions s ON s.user_id = u.id
      LEFT JOIN admin_members m ON m.user_id = u.id
@@ -3627,8 +3674,12 @@ async function resolveAdmin(env: Env, auth: AuthContext | null): Promise<AdminCa
        AND s.expires_at > datetime('now')
        AND s.created_at > datetime('now', '-12 hours')`
   ).bind(auth.userId, auth.sessionId)
-    .first<{ email: string; must_change_password: number; member_role: AdminRole | null }>();
+    .first<{ email: string; email_verified_at: string | null; must_change_password: number; member_role: AdminRole | null }>();
   if (!row) return null;
+  // No admin role, invited or super, answers for an unverified email.
+  // Invited accounts are created verified, and a reset link verifies
+  // an older account, so the real owner always has a way in.
+  if (!row.email_verified_at) return null;
   const role = superAdminEmails(env).includes(row.email.toLowerCase())
     ? "super_admin" : row.member_role;
   if (!role) return null;
@@ -5021,6 +5072,8 @@ async function usagePayload(env: Env, userId: string) {
     projectFileBytes,
     objectBytes,
     recordBytes,
+    packBytes,
+    siteBytes,
     sealedRecordCount,
     collectionCount,
     activeAccountKeys,
@@ -5037,6 +5090,8 @@ async function usagePayload(env: Env, userId: string) {
     scalarCount(env, "SELECT COALESCE(SUM(size_bytes), 0) AS n FROM projects WHERE user_id = ?", [userId]),
     scalarCount(env, "SELECT COALESCE(SUM(size_bytes), 0) AS n FROM storage_objects WHERE user_id = ?", [userId]),
     scalarCount(env, "SELECT COALESCE(SUM(r.size_bytes), 0) AS n FROM project_records r JOIN projects p ON p.id = r.project_id WHERE p.user_id = ?", [userId]),
+    scalarCount(env, "SELECT COALESCE(SUM(c.size_bytes), 0) AS n FROM change_packs c JOIN projects p ON p.id = c.project_id WHERE p.user_id = ?", [userId]),
+    scalarCount(env, "SELECT COALESCE(SUM(d.total_bytes), 0) AS n FROM site_deploys d JOIN projects p ON p.id = d.project_id WHERE p.user_id = ?", [userId]),
     scalarCount(env, "SELECT COUNT(*) AS n FROM project_records r JOIN projects p ON p.id = r.project_id WHERE p.user_id = ?", [userId]),
     scalarCount(env, "SELECT COUNT(DISTINCT r.project_id || ':' || r.collection) AS n FROM project_records r JOIN projects p ON p.id = r.project_id WHERE p.user_id = ?", [userId]),
     scalarCount(env, "SELECT COUNT(*) AS n FROM api_keys WHERE user_id = ? AND revoked_at IS NULL", [userId]),
@@ -5048,7 +5103,7 @@ async function usagePayload(env: Env, userId: string) {
     scalarCount(env, "SELECT COUNT(*) AS n FROM app_users a JOIN projects p ON p.id = a.project_id WHERE p.user_id = ?", [userId]),
     scalarText(env, "SELECT MAX(updated_at) AS value FROM projects WHERE user_id = ?", [userId]),
   ]);
-  const storageBytes = projectFileBytes + objectBytes + recordBytes;
+  const storageBytes = projectFileBytes + objectBytes + recordBytes + packBytes + siteBytes;
   return {
     plan: pro ? "pro" : "free",
     projectCount,
@@ -5060,6 +5115,8 @@ async function usagePayload(env: Env, userId: string) {
       projectFileBytes,
       sealedObjectBytes: objectBytes,
       sealedRecordBytes: recordBytes,
+      changePackBytes: packBytes,
+      siteDeployBytes: siteBytes,
     },
     sealedRecordCount,
     collectionCount,
@@ -5415,6 +5472,9 @@ async function deleteProjectData(env: Env, project: ProjectRow) {
   const packRows = await env.DB.prepare(
     "SELECT r2_key FROM change_packs WHERE project_id = ?"
   ).bind(project.id).all<{ r2_key: string }>().catch(() => ({ results: [] as { r2_key: string }[] }));
+  const siteFileRows = await env.DB.prepare(
+    "SELECT r2_key FROM site_files WHERE project_id = ?"
+  ).bind(project.id).all<{ r2_key: string }>().catch(() => ({ results: [] as { r2_key: string }[] }));
   const counts = {
     sealedRecords: await scalarCount(env, "SELECT COUNT(*) AS n FROM project_records WHERE project_id = ?", [project.id]),
     sealedObjects: objectRows.results.length,
@@ -5422,8 +5482,20 @@ async function deleteProjectData(env: Env, project: ProjectRow) {
     projectKeys: await scalarCount(env, "SELECT COUNT(*) AS n FROM project_keys WHERE project_id = ?", [project.id]),
     appUsers: await scalarCount(env, "SELECT COUNT(*) AS n FROM app_users WHERE project_id = ?", [project.id]),
     members: await scalarCount(env, "SELECT COUNT(*) AS n FROM project_members WHERE project_id = ?", [project.id]),
+    siteDeploys: await scalarCount(env, "SELECT COUNT(*) AS n FROM site_deploys WHERE project_id = ?", [project.id]),
+    siteFiles: siteFileRows.results.length,
   };
+  // Every project owned table goes, site and edge rows included, so a
+  // deleted project leaves no live site, provider config or hook
+  // behind. Site files go before their deploys, invocations before
+  // their functions.
   const statements = [
+    "DELETE FROM site_files WHERE project_id = ?",
+    "DELETE FROM site_deploys WHERE project_id = ?",
+    "DELETE FROM function_invocations WHERE project_id = ?",
+    "DELETE FROM edge_functions WHERE project_id = ?",
+    "DELETE FROM app_auth_providers WHERE project_id = ?",
+    "DELETE FROM live_tickets WHERE project_id = ?",
     "DELETE FROM app_sessions WHERE project_id = ?",
     "DELETE FROM app_auth_tokens WHERE project_id = ?",
     "DELETE FROM project_records WHERE project_id = ?",
@@ -5443,7 +5515,25 @@ async function deleteProjectData(env: Env, project: ProjectRow) {
   for (const sql of statements) {
     await env.DB.prepare(sql).bind(project.id).run().catch(() => ({ meta: { changes: 0 } }));
   }
-  const r2Keys = [project.r2_key, ...objectRows.results.map((row) => row.r2_key), ...packRows.results.map((row) => row.r2_key)];
+  // Machine and agent keys name projects in a JSON allowlist. Scrub the
+  // deleted id out of every list that holds it, so no key keeps a
+  // reference to a project that no longer exists. The LIKE only narrows
+  // candidates; the parsed list decides.
+  for (const table of ["machine_keys", "agent_keys"]) {
+    const keyRows = await env.DB.prepare(
+      `SELECT id, project_ids FROM ${table} WHERE project_ids LIKE ?`
+    ).bind(`%${project.id}%`).all<{ id: string; project_ids: string }>()
+      .catch(() => ({ results: [] as { id: string; project_ids: string }[] }));
+    for (const keyRow of keyRows.results ?? []) {
+      const ids = parseProjectAllowlist(keyRow.project_ids);
+      if (!ids.includes(project.id)) continue;
+      await env.DB.prepare(
+        `UPDATE ${table} SET project_ids = ? WHERE id = ?`
+      ).bind(JSON.stringify(ids.filter((id) => id !== project.id)), keyRow.id)
+        .run().catch(() => {});
+    }
+  }
+  const r2Keys = [project.r2_key, ...objectRows.results.map((row) => row.r2_key), ...packRows.results.map((row) => row.r2_key), ...siteFileRows.results.map((row) => row.r2_key)];
   let r2Deleted = 0;
   let r2Failed = 0;
   for (const key of [...new Set(r2Keys)]) {
@@ -5805,8 +5895,13 @@ async function createSiteDeploy(request: Request, env: Env, params: Record<strin
     prepared.push({ path, bytes, sha256: await hashApiKeyBytes(bytes), contentType: siteContentType(path) });
   }
   if (!seen.has("index.html")) return jsonError(400, "VALIDATION_FAILED", "A site deploy needs index.html at its root.");
+  // Every retained deploy charges the owner allowance, so a new deploy
+  // must fit beside the bytes already stored, not merely under the
+  // whole allowance on its own.
   const limits = limitsFor(await loadEntitlement(env, project.user_id));
-  if (total > limits.storageLimitBytes) return jsonError(403, "STORAGE_LIMIT_REACHED", "That site deploy is larger than the account storage allowance.");
+  if ((await storageUsedBytes(env, project.user_id)) + total > limits.storageLimitBytes) {
+    return jsonError(403, "STORAGE_LIMIT_REACHED", "This site deploy would take the account past its storage allowance.");
+  }
   const deployId = crypto.randomUUID();
   const hash = await manifestHash(prepared.map((f) => ({ path: f.path, sha256: f.sha256, sizeBytes: f.bytes.byteLength })));
   for (const file of prepared) {
@@ -5856,7 +5951,9 @@ async function publishSiteDeploy(_request: Request, env: Env, params: Record<str
 }
 
 async function serveSite(request: Request, env: Env, projectId: string, rawPath: string): Promise<Response> {
-  const deploy = await env.DB.prepare("SELECT id FROM site_deploys WHERE project_id = ? AND status = 'live' ORDER BY published_at DESC LIMIT 1")
+  // The project row must still exist. An orphaned deploy left by an
+  // older delete can never keep serving a deleted project site.
+  const deploy = await env.DB.prepare("SELECT d.id FROM site_deploys d JOIN projects p ON p.id = d.project_id WHERE d.project_id = ? AND d.status = 'live' ORDER BY d.published_at DESC LIMIT 1")
     .bind(projectId).first<{ id: string }>().catch(() => null);
   if (!deploy) return jsonError(404, "NOT_FOUND", "No live site deploy exists for that project.");
   let path = rawPath === "" ? "index.html" : cleanSitePath(rawPath);
@@ -6327,13 +6424,20 @@ async function addOrganisationMember(
   }
   if (role === "owner" && org.role !== "owner") return forbidden();
   const target = await env.DB.prepare(
-    "SELECT id, email FROM users WHERE email = ?"
-  ).bind(email).first<{ id: string; email: string }>();
+    "SELECT id, email, email_verified_at FROM users WHERE email = ?"
+  ).bind(email).first<{ id: string; email: string; email_verified_at: string | null }>();
   if (!target) {
     return jsonError(
       404,
       "NOT_FOUND",
       "No account holds that email yet. Send an invite instead."
+    );
+  }
+  if (!target.email_verified_at) {
+    return jsonError(
+      403,
+      "EMAIL_NOT_VERIFIED",
+      "That account has not verified its email yet. Ask them to verify it, then add them again."
     );
   }
   const existing = await env.DB.prepare(
@@ -6532,13 +6636,22 @@ async function acceptOrganisationInvite(
     return jsonError(404, "NOT_FOUND", "That invite is not active.");
   }
   const user = await env.DB.prepare(
-    "SELECT email FROM users WHERE id = ?"
-  ).bind(auth!.userId).first<{ email: string }>();
+    "SELECT email, email_verified_at FROM users WHERE id = ?"
+  ).bind(auth!.userId).first<{ email: string; email_verified_at: string | null }>();
   if (!user || user.email.toLowerCase() !== invite.email.toLowerCase()) {
     return jsonError(
       403,
       "FORBIDDEN",
       "Sign in with the email this invite was sent to."
+    );
+  }
+  // The invite names an email address. Only a verified account proves
+  // it owns that address, so a squatted registration cannot accept.
+  if (!user.email_verified_at) {
+    return jsonError(
+      403,
+      "EMAIL_NOT_VERIFIED",
+      "Verify your email first, then accept this invite again."
     );
   }
   const existing = await env.DB.prepare(

@@ -434,14 +434,22 @@ func TestModifyWritesOwnerMetadataAndReportsActiveWriter(t *testing.T) {
 	}
 	metadata := report.Lock.Metadata
 	if metadata.PID != os.Getpid() || metadata.Hostname == "" || metadata.StartedAt.IsZero() ||
-		metadata.EngineVersion == "" || metadata.Token == "" {
+		metadata.EngineVersion == "" {
 		t.Fatalf("incomplete lock metadata: %#v", metadata)
+	}
+	// The ownership token never leaves the storage package: doctor
+	// output is pasted into support reports and logs.
+	if metadata.Token != "" {
+		t.Fatalf("doctor disclosed the lock token: %#v", metadata)
 	}
 	err := Modify(path, "passphrase", func(data []byte) ([]byte, error) { return data, nil })
 	var busy *BusyError
 	if !errors.Is(err, ErrBusy) || !errors.As(err, &busy) || busy.Lock.State != "active" ||
 		!strings.Contains(err.Error(), "PID") || !strings.Contains(err.Error(), "doctor") {
 		t.Fatalf("expected actionable busy error, got %v", err)
+	}
+	if busy.Lock.Metadata == nil || busy.Lock.Metadata.Token != "" {
+		t.Fatalf("busy error disclosed the lock token: %#v", busy.Lock.Metadata)
 	}
 	close(release)
 	if err := <-finished; err != nil {
