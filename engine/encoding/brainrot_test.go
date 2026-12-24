@@ -50,3 +50,23 @@ func FuzzDecode(f *testing.F) {
 		_, _ = Decode(text)
 	})
 }
+
+func TestLargeParallelRoundTripWithTrailingNewline(t *testing.T) {
+	data := make([]byte, 300<<10)
+	for i := range data {
+		data[i] = byte((i*37 + i>>3) & 0xff)
+	}
+	encoded := EncodeBytes(data)
+	if string(encoded) != Encode(data) {
+		t.Fatal("EncodeBytes differs from Encode")
+	}
+	got, err := Decode(string(encoded) + "\n")
+	if err != nil || !bytes.Equal(data, got) {
+		t.Fatalf("large roundtrip with newline failed: %v", err)
+	}
+	invalid := append([]byte(nil), encoded...)
+	copy(invalid[len(invalid)/2:], []byte("nope"))
+	if _, err := Decode(string(invalid)); err == nil {
+		t.Fatal("accepted invalid large encoding")
+	}
+}

@@ -82,6 +82,153 @@ func (e *BusyError) Is(target error) bool {
 	return target == ErrBusy
 }
 
+// readSizedFile reads a regular file whose size is already known into one
+// exact allocation. io.ReadAll on a multi-megabyte Brainrot file grows by
+// doubling and copies the text repeatedly, which dominated allocations.
+func readSizedFile(file *os.File, size int64) ([]byte, error) {
+	if size < 0 || size > MaxFileSize {
+		return nil, errors.New("project exceeds the V1 file-size limit")
+	}
+	data := make([]byte, size)
+	if _, err := io.ReadFull(file, data); err != nil {
+		clear(data)
+		return nil, err
+	}
+	var extra [1]byte
+	n, err := file.Read(extra[:])
+	if n > 0 {
+		clear(data)
+		return nil, errors.New("project exceeds the V1 file-size limit")
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		clear(data)
+		return nil, err
+	}
+	return data, nil
+}
+
+// envelopeSaltFromText decodes only the 72 header tokens so the KDF can
+// start before the whole Brainrot text is decoded.
+func envelopeSaltFromText(text []byte) ([]byte, bool) {
+	spaces := 0
+	for i, c := range text {
+		if c != ' ' {
+			continue
+		}
+		spaces++
+		if spaces == 72 {
+			envelope, err := encoding.DecodeBytes(text[:i])
+			if err != nil {
+				return nil, false
+			}
+			defer clear(envelope)
+			salt, err := rizzcrypto.EnvelopeSalt(envelope)
+			return salt, err == nil
+		}
+	}
+	return nil, false
+}
+
+// openEnvelopeText Brainrot-decodes and opens an envelope, running the
+// 600,000-iteration KDF beside the decode instead of after it. The salt
+// comes from the authenticated header prefix; a wrong prefix still fails
+// authentication on the full envelope exactly as before. Caller clears
+// the returned key and salt.
+func openEnvelopeText(text []byte, passphrase string) (plaintext, key, salt []byte, err error) {
+	salt, ok := envelopeSaltFromText(text)
+	if !ok {
+		envelope, decodeErr := encoding.DecodeBytes(text)
+		if decodeErr != nil {
+			return nil, nil, nil, decodeErr
+		}
+		defer clear(envelope)
+		plaintext, err = rizzcrypto.Open(envelope, passphrase)
+		return plaintext, nil, nil, err
+	}
+	type derived struct {
+		key []byte
+		err error
+	}
+	done := make(chan derived, 1)
+	go func() {
+		derivedKey, deriveErr := rizzcrypto.DeriveKey(passphrase, salt)
+		done <- derived{derivedKey, deriveErr}
+	}()
+	envelope, decodeErr := encoding.DecodeBytes(text)
+	result := <-done
+	if decodeErr != nil {
+		clear(result.key)
+		clear(salt)
+		return nil, nil, nil, decodeErr
+	}
+	defer clear(envelope)
+	if result.err != nil {
+		clear(salt)
+		return nil, nil, nil, result.err
+	}
+	plaintext, err = rizzcrypto.OpenWithKey(envelope, result.key)
+	if err != nil {
+		clear(result.key)
+		clear(salt)
+		return nil, nil, nil, err
+	}
+	return plaintext, result.key, salt, nil
+}
+
+// prederivedWriteKey derives the write envelope key from a fresh random
+// salt beside the read and mutation, so a Modify pays one serial KDF
+// instead of two. Salt and nonce stay fresh per write; nothing about
+// the format or KDF cost changes.
+type prederivedWriteKey struct {
+	salt []byte
+	done chan prederivedResult
+	key  []byte
+	err  error
+	used bool
+}
+
+type prederivedResult struct {
+	key []byte
+	err error
+}
+
+func startPrederivedWriteKey(passphrase string) *prederivedWriteKey {
+	write := &prederivedWriteKey{salt: make([]byte, 16), done: make(chan prederivedResult, 1)}
+	if _, err := rand.Read(write.salt); err != nil {
+		write.err = fmt.Errorf("generate encryption randomness: %w", err)
+		write.done <- prederivedResult{nil, write.err}
+		return write
+	}
+	go func() {
+		key, err := rizzcrypto.DeriveKey(passphrase, write.salt)
+		write.done <- prederivedResult{key, err}
+	}()
+	return write
+}
+
+func (w *prederivedWriteKey) seal(plaintext []byte) ([]byte, error) {
+	result := <-w.done
+	w.used = true
+	defer clear(result.key)
+	defer clear(w.salt)
+	if result.err != nil {
+		return nil, result.err
+	}
+	return rizzcrypto.SealWithKeyAndSalt(plaintext, result.key, w.salt)
+}
+
+// discard joins the derivation and clears the key when a write fails
+// before sealing, so no derived key lingers in a goroutine.
+func (w *prederivedWriteKey) discard() {
+	if w == nil || w.used {
+		return
+	}
+	result := <-w.done
+	w.used = true
+	clear(result.key)
+	clear(w.salt)
+}
+
 func Read(path, passphrase string) ([]byte, error) {
 	if err := validatePath(path); err != nil {
 		return nil, err
@@ -108,18 +255,15 @@ func Read(path, passphrase string) ([]byte, error) {
 	if info.Size() > MaxFileSize {
 		return nil, errors.New("project exceeds the V1 file-size limit")
 	}
-	text, err := io.ReadAll(io.LimitReader(f, MaxFileSize+1))
+	text, err := readSizedFile(f, info.Size())
 	if err != nil {
 		return nil, err
 	}
-	if len(text) > MaxFileSize {
-		return nil, errors.New("project exceeds the V1 file-size limit")
-	}
-	envelope, err := encoding.DecodeBytes(text)
-	if err != nil {
-		return nil, err
-	}
-	return rizzcrypto.Open(envelope, passphrase)
+	defer clear(text)
+	plaintext, key, salt, err := openEnvelopeText(text, passphrase)
+	clear(key)
+	clear(salt)
+	return plaintext, err
 }
 
 // Snapshot is one exact V1 project read: plaintext plus, when requested,
@@ -157,14 +301,11 @@ func ReadSnapshot(path, passphrase string, fingerprint bool) (*Snapshot, error) 
 	if info.Size() > MaxFileSize {
 		return nil, errors.New("project exceeds the V1 file-size limit")
 	}
-	text, err := io.ReadAll(io.LimitReader(f, MaxFileSize+1))
+	text, err := readSizedFile(f, info.Size())
 	if err != nil {
 		return nil, err
 	}
 	defer clear(text)
-	if len(text) > MaxFileSize {
-		return nil, errors.New("project exceeds the V1 file-size limit")
-	}
 	snapshot := &Snapshot{}
 	// Hash the encoded bytes on another core while this goroutine decodes
 	// the envelope and runs the KDF below.
@@ -181,24 +322,8 @@ func ReadSnapshot(path, passphrase string, fingerprint bool) (*Snapshot, error) 
 			fingerprintDone <- hex.EncodeToString(sum[:])
 		}()
 	}
-	envelope, err := encoding.DecodeBytes(text)
+	plaintext, key, salt, err := openEnvelopeText(text, passphrase)
 	if err != nil {
-		return nil, err
-	}
-	defer clear(envelope)
-	salt, err := rizzcrypto.EnvelopeSalt(envelope)
-	if err != nil {
-		return nil, err
-	}
-	key, err := rizzcrypto.DeriveKey(passphrase, salt)
-	if err != nil {
-		clear(salt)
-		return nil, err
-	}
-	plaintext, err := rizzcrypto.OpenWithKey(envelope, key)
-	if err != nil {
-		clear(salt)
-		clear(key)
 		return nil, err
 	}
 	if fingerprint {
@@ -261,11 +386,14 @@ func Create(path, passphrase string, plaintext []byte) error {
 	if err != nil {
 		return err
 	}
-	text := encoding.Encode(envelope) + "\n"
+	text := append(encoding.EncodeBytes(envelope), '\n')
+	clear(envelope)
 	if len(text) > MaxFileSize {
+		clear(text)
 		return errors.New("project exceeds the V1 file-size limit")
 	}
-	return writeAtomically(path, []byte(text), false)
+	defer clear(text)
+	return writeAtomically(path, text, false)
 }
 
 // Modify locks one project, decrypts its current contents, runs the caller's
@@ -318,15 +446,23 @@ func ModifyWithCommitHook(
 	if err := cleanupProjectTempFiles(path, info.IsDir()); err != nil {
 		return err
 	}
+	// Derive the fresh write key beside the read and mutation below.
+	writeKey := startPrederivedWriteKey(passphrase)
+	defer writeKey.discard()
 	var manifest pagedManifest
+	var plaintext []byte
 	if info.IsDir() {
 		manifest, err = readPagedManifest(path, passphrase)
 		if err != nil {
 			return err
 		}
 		defer clear(manifest.Key)
+		// Read pages through the manifest already authenticated above
+		// instead of re-reading it and paying its KDF a second time.
+		plaintext, err = readPagedWithManifest(path, manifest)
+	} else {
+		plaintext, err = Read(path, passphrase)
 	}
-	plaintext, err := Read(path, passphrase)
 	if err != nil {
 		return err
 	}
@@ -337,16 +473,19 @@ func ModifyWithCommitHook(
 	}
 	defer clear(next)
 	if info.IsDir() {
-		return replacePagedWithCommitHook(path, manifest, passphrase, next, afterCommit)
+		return replacePagedWithCommitHookAndReuse(path, manifest, passphrase, plaintext, next, writeKey, afterCommit)
 	}
-	envelope, err := rizzcrypto.Seal(next, passphrase)
+	envelope, err := writeKey.seal(next)
 	if err != nil {
 		return err
 	}
-	text := []byte(encoding.Encode(envelope) + "\n")
+	text := append(encoding.EncodeBytes(envelope), '\n')
+	clear(envelope)
 	if len(text) > MaxFileSize {
+		clear(text)
 		return errors.New("project exceeds the V1 file-size limit")
 	}
+	defer clear(text)
 	return writeAtomicallyWithCallbacks(path, text, true, nil, afterCommit)
 }
 
