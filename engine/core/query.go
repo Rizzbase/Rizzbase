@@ -685,9 +685,6 @@ func compareOrder(a, b any) int {
 }
 
 func decodeValue(data []byte) (any, error) {
-	if !json.Valid(data) {
-		return nil, errors.New("invalid JSON value")
-	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	var value any
@@ -723,12 +720,17 @@ func compare(a any, operator string, b any) bool {
 		if !ok {
 			return false
 		}
-		l, lok := new(big.Rat).SetString(string(left))
-		r, rok := new(big.Rat).SetString(string(right))
-		if !lok || !rok {
-			return false
+		fast, ok := compareJSONNumbers(left, right)
+		if ok {
+			order = fast
+		} else {
+			l, lok := new(big.Rat).SetString(string(left))
+			r, rok := new(big.Rat).SetString(string(right))
+			if !lok || !rok {
+				return false
+			}
+			order = l.Cmp(r)
 		}
-		order = l.Cmp(r)
 	case string:
 		right, ok := b.(string)
 		if !ok {
@@ -754,6 +756,14 @@ func compare(a any, operator string, b any) bool {
 func equalJSON(a, b any) bool {
 	switch left := a.(type) {
 	case json.Number:
+		right, ok := b.(json.Number)
+		if !ok {
+			return false
+		}
+		order, ok := compareJSONNumbers(left, right)
+		if ok {
+			return order == 0
+		}
 		return compare(a, ">=", b) && compare(a, "<=", b)
 	case map[string]any:
 		right, ok := b.(map[string]any)

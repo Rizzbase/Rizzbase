@@ -12,8 +12,10 @@ import (
 	"io"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"rizzbase/engine/storage"
 	rizzsync "rizzbase/engine/sync"
@@ -38,25 +40,159 @@ type Event struct {
 	Data      json.RawMessage `json:"data"`
 }
 
+// marshalProject writes the same project document as encoding/json did,
+// but copies stored Yap documents verbatim instead of compacting and
+// rescanning every record on every write. Yap data enters the project only
+// through JSON decoding or marshaling, so it is already valid JSON. Keys
+// stay sorted, matching map marshaling, and the on-disk format is unchanged.
 func marshalProject(project *Project) ([]byte, error) {
-	document := projectDocument{
-		Version:   project.Version,
-		ProjectID: project.ProjectID,
-		Name:      project.Name,
-		CreatedAt: project.CreatedAt,
-		Lobbies:   project.Lobbies,
-		Events:    project.Events,
+	size := 256 + len(project.Name) + len(project.ProjectID)
+	for id, lobby := range project.Lobbies {
+		size += len(id) + len(lobby.Name) + 128
+		for yapID, data := range lobby.Yaps {
+			size += len(yapID) + len(data) + 8
+		}
+	}
+	var buf bytes.Buffer
+	buf.Grow(size)
+	buf.WriteString(`{"version":`)
+	buf.WriteString(strconv.Itoa(project.Version))
+	if project.ProjectID != "" {
+		buf.WriteString(`,"projectId":`)
+		appendJSONString(&buf, project.ProjectID)
+	}
+	buf.WriteString(`,"name":`)
+	appendJSONString(&buf, project.Name)
+	buf.WriteString(`,"createdAt":`)
+	created, err := project.CreatedAt.MarshalJSON()
+	if err != nil {
+		return nil, err
+	}
+	buf.Write(created)
+	buf.WriteString(`,"lobbies":`)
+	if project.Lobbies == nil {
+		buf.WriteString("null")
+	} else {
+		lobbyIDs := make([]string, 0, len(project.Lobbies))
+		for id := range project.Lobbies {
+			lobbyIDs = append(lobbyIDs, id)
+		}
+		sort.Strings(lobbyIDs)
+		buf.WriteByte('{')
+		for i, id := range lobbyIDs {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			lobby := project.Lobbies[id]
+			appendJSONString(&buf, id)
+			buf.WriteString(`:{"id":`)
+			appendJSONString(&buf, lobby.ID)
+			buf.WriteString(`,"name":`)
+			appendJSONString(&buf, lobby.Name)
+			buf.WriteString(`,"createdAt":`)
+			created, err := lobby.CreatedAt.MarshalJSON()
+			if err != nil {
+				return nil, err
+			}
+			buf.Write(created)
+			buf.WriteString(`,"yaps":`)
+			if lobby.Yaps == nil {
+				buf.WriteString("null")
+			} else {
+				yapIDs := make([]string, 0, len(lobby.Yaps))
+				for yapID := range lobby.Yaps {
+					yapIDs = append(yapIDs, yapID)
+				}
+				sort.Strings(yapIDs)
+				buf.WriteByte('{')
+				for j, yapID := range yapIDs {
+					if j > 0 {
+						buf.WriteByte(',')
+					}
+					appendJSONString(&buf, yapID)
+					buf.WriteByte(':')
+					data := lobby.Yaps[yapID]
+					if len(data) == 0 {
+						return nil, errors.New("invalid yap data")
+					}
+					buf.Write(data)
+				}
+				buf.WriteByte('}')
+			}
+			buf.WriteByte('}')
+		}
+		buf.WriteByte('}')
+	}
+	if len(project.Events) > 0 {
+		events, err := json.Marshal(project.Events)
+		if err != nil {
+			return nil, err
+		}
+		buf.WriteString(`,"events":`)
+		buf.Write(events)
 	}
 	if project.Sync != nil {
-		document.Sync = &projectSyncDocument{
+		syncData, err := json.Marshal(&projectSyncDocument{
 			OwnerPublicKey:    project.Sync.OwnerPublicKey,
 			MembershipHistory: project.Sync.MembershipHistory,
 			Operations:        project.Sync.Operations,
 			Conflicts:         project.Sync.Conflicts,
 			IdentityEnvelope:  project.Sync.identityEnvelope,
+		})
+		if err != nil {
+			return nil, err
 		}
+		buf.WriteString(`,"sync":`)
+		buf.Write(syncData)
 	}
-	return json.Marshal(document)
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
+}
+
+func appendJSONString(buf *bytes.Buffer, value string) {
+	buf.WriteByte('"')
+	start := 0
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if c >= 0x20 && c != '"' && c != '\\' && c < 0x80 {
+			continue
+		}
+		if start < i {
+			buf.WriteString(value[start:i])
+		}
+		switch c {
+		case '"', '\\':
+			buf.WriteByte('\\')
+			buf.WriteByte(c)
+		case '\n':
+			buf.WriteString(`\n`)
+		case '\r':
+			buf.WriteString(`\r`)
+		case '\t':
+			buf.WriteString(`\t`)
+		default:
+			if c < 0x20 {
+				buf.WriteString(`\u00`)
+				buf.WriteByte("0123456789abcdef"[c>>4])
+				buf.WriteByte("0123456789abcdef"[c&0xf])
+			} else {
+				// Copy the full UTF-8 sequence. Invalid bytes become the
+				// replacement character, matching encoding/json.
+				_, width := utf8.DecodeRuneInString(value[i:])
+				if width == 1 && c >= 0x80 {
+					buf.WriteString("\ufffd")
+				} else {
+					buf.WriteString(value[i : i+width])
+					i += width - 1
+				}
+			}
+		}
+		start = i + 1
+	}
+	if start < len(value) {
+		buf.WriteString(value[start:])
+	}
+	buf.WriteByte('"')
 }
 
 func loadProjectSyncIdentity(project *Project, passphrase string) error {
@@ -861,7 +997,7 @@ func decodeProject(data []byte) (*Project, error) {
 	eventIDs := make(map[string]struct{}, len(project.Events))
 	for _, event := range project.Events {
 		if !validID(event.ID) || strings.TrimSpace(event.Kind) == "" ||
-			len(event.Kind) > 256 || event.CreatedAt.IsZero() || !json.Valid(event.Data) {
+			len(event.Kind) > 256 || event.CreatedAt.IsZero() || len(event.Data) == 0 {
 			return nil, errors.New("invalid event data")
 		}
 		if _, exists := eventIDs[event.ID]; exists {
@@ -882,7 +1018,7 @@ func decodeProject(data []byte) (*Project, error) {
 			project.Lobbies[id] = lobby
 		}
 		for yapID, yapData := range lobby.Yaps {
-			if !validID(yapID) || !json.Valid(yapData) {
+			if !validID(yapID) || len(yapData) == 0 {
 				return nil, errors.New("invalid yap data")
 			}
 		}
