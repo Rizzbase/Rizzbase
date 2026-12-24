@@ -152,3 +152,57 @@ func BenchmarkUpdateYap(b *testing.B) {
 		}
 	})
 }
+
+// BenchmarkMarshalProject10000 and BenchmarkDecodeProject10000 isolate the
+// project document codec from the KDF, encryption, and Brainrot layers so
+// codec regressions stay visible in numbers users cannot see end to end.
+func benchmarkCodecProject() *Project {
+	project := &Project{
+		Version:   1,
+		Name:      "Benchmark",
+		CreatedAt: time.Unix(0, 0).UTC(),
+		Lobbies: map[string]Lobby{
+			"lobby": {
+				ID:        "lobby",
+				Name:      "Benchmark lobby",
+				CreatedAt: time.Unix(0, 0).UTC(),
+				Yaps:      make(map[string]json.RawMessage, 10000),
+			},
+		},
+	}
+	for i := 0; i < 10000; i++ {
+		project.Lobbies["lobby"].Yaps[fmt.Sprintf("yap-%08d", i)] = json.RawMessage(fmt.Sprintf(
+			`{"group":"group-%02d","score":%d,"payload":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}`,
+			i%20, i,
+		))
+	}
+	return project
+}
+
+func BenchmarkMarshalProject10000(b *testing.B) {
+	project := benchmarkCodecProject()
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		data, err := marshalProject(project)
+		if err != nil {
+			b.Fatal(err)
+		}
+		_ = data
+	}
+}
+
+func BenchmarkDecodeProject10000(b *testing.B) {
+	data, err := marshalProject(benchmarkCodecProject())
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.SetBytes(int64(len(data)))
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		project, err := decodeProject(data)
+		if err != nil {
+			b.Fatal(err)
+		}
+		_ = project
+	}
+}

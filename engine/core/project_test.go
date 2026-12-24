@@ -487,3 +487,50 @@ func TestListLobbiesForUncreatedProject(t *testing.T) {
 		t.Fatalf("open must still report a missing project: %v", err)
 	}
 }
+
+func TestMarshalProjectRoundTripSpecialStrings(t *testing.T) {
+	created := time.Unix(123, 456).UTC()
+	project := &Project{
+		Version:   1,
+		ProjectID: "project-1",
+		Name:      "Quote \" slash \\ newline \n tab \t angle <tag> amp & emoji 🔐 invalid \xff",
+		CreatedAt: created,
+		Lobbies: map[string]Lobby{
+			"lobby-b": {
+				ID: "lobby-b", Name: "Second", CreatedAt: created,
+				Yaps: map[string]json.RawMessage{
+					"yap-2": json.RawMessage(`{"b":2}`),
+					"yap-1": json.RawMessage(`{"a":"<kept verbatim>"}`),
+				},
+			},
+			"lobby-a": {ID: "lobby-a", Name: "First", CreatedAt: created, Yaps: map[string]json.RawMessage{}},
+		},
+		Events: []Event{{
+			ID: "event-1", Kind: "created", CreatedAt: created,
+			Data: json.RawMessage(`{"ok":true}`),
+		}},
+	}
+	data, err := marshalProject(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !json.Valid(data) {
+		t.Fatalf("marshalProject produced invalid JSON: %s", data)
+	}
+	decoded, err := decodeProject(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Lobbies["lobby-b"].Yaps["yap-1"] == nil ||
+		string(decoded.Lobbies["lobby-b"].Yaps["yap-1"]) != `{"a":"<kept verbatim>"}` {
+		t.Fatalf("yap data changed: %s", decoded.Lobbies["lobby-b"].Yaps["yap-1"])
+	}
+	if len(decoded.Events) != 1 || decoded.Name == "" {
+		t.Fatalf("decoded project lost data: %+v", decoded)
+	}
+	// Keys stay in canonical sorted order.
+	if bytes.Index(data, []byte(`"lobby-a"`)) > bytes.Index(data, []byte(`"lobby-b"`)) ||
+		bytes.Index(data, []byte(`"yap-1"`)) > bytes.Index(data, []byte(`"yap-2"`)) {
+		t.Fatalf("keys are not sorted: %s", data)
+	}
+}
