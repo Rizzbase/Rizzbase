@@ -57,7 +57,7 @@ Unknown fields are rejected.
 | `create` | `name` | `{ ok:true, project }` — never overwrites an existing file |
 | `create.paged` | `name` | `{ ok:true, project }` — creates a V2 paged-project directory |
 | `open` | — | `{ ok:true, project }` — decrypt + metadata |
-| `project.import` | `backupPath` | `{ ok:true, project }` — validate a `.json` backup and encrypt it into a new file; never overwrites |
+| `project.import` | `backupPath` | `{ ok:true, project }` — validate a `.json` backup and encrypt it into a new project; backups of 1 MiB or more restore into V2 paged storage, smaller backups into a single V1 file; never overwrites |
 | `project.migrate` | `destinationPath` | `{ ok:true, project }` — verify a V2 copy at a new destination; leaves the V1 source unchanged |
 | `lobby.create` | `name` | `{ ok:true, lobby }` with generated `id` |
 | `lobby.list` | — | `{ ok:true, lobbies }` sorted by ID |

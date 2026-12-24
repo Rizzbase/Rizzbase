@@ -301,9 +301,27 @@ func InspectProjectBackup(backupPath string) (ProjectBackupSummary, error) {
 	return summary, nil
 }
 
+// PagedImportThresholdBytes is the plaintext size at which a restored
+// project defaults to V2 paged storage. V1 Brainrot encoding expands the
+// document roughly twelvefold, so a V1 restore starts failing its 64 MiB
+// encoded limit near 5 MiB of plaintext and pays whole-file decode and
+// rewrite on every operation well before that. Paged storage reuses
+// unchanged pages and streams queries, so large restores belong there.
+// Small restores keep the single portable V1 file.
+const PagedImportThresholdBytes = 1 << 20
+
 // ImportProject validates a decrypted JSON backup and creates a new encrypted
-// project. Existing project files are never overwritten.
+// project. Existing project files are never overwritten. Backups at or
+// above PagedImportThresholdBytes restore into V2 paged storage by
+// default; smaller backups restore into a single V1 file. Use
+// ImportProjectV1 or ImportProjectPaged to force either format.
 func ImportProject(path, passphrase, backupPath string) (*Project, error) {
+	return importProjectWithStorage(path, passphrase, backupPath, nil)
+}
+
+// ImportProjectV1 restores a backup into a single V1 file regardless of
+// size. Large backups can exceed the V1 encoded limit and fail.
+func ImportProjectV1(path, passphrase, backupPath string) (*Project, error) {
 	return importProjectWithStorage(path, passphrase, backupPath, storage.Create)
 }
 
@@ -324,6 +342,12 @@ func importProjectWithStorage(
 		return nil, fmt.Errorf("encode imported project: %w", err)
 	}
 	defer clear(plaintext)
+	if create == nil {
+		create = storage.Create
+		if len(plaintext) >= PagedImportThresholdBytes {
+			create = storage.CreatePaged
+		}
+	}
 	if err := create(path, passphrase, plaintext); err != nil {
 		return nil, err
 	}

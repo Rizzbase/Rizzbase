@@ -239,3 +239,23 @@ func BenchmarkDecodeProject10000(b *testing.B) {
 		_ = project
 	}
 }
+
+// BenchmarkSessionGetYap reads through an unlocked session: the KDF and
+// full decode are paid once at open, each read is a fingerprint check plus
+// a map lookup and copy.
+func BenchmarkSessionGetYap(b *testing.B) {
+	benchmarkBySize(b, func(b *testing.B, _ int, path, lobbyID, yapID string) {
+		b.StopTimer()
+		session, err := OpenProjectSession(path, benchmarkPassphrase)
+		if err != nil {
+			b.Fatal(err)
+		}
+		defer session.Close()
+		b.StartTimer()
+		for i := 0; i < b.N; i++ {
+			if _, err := session.GetYap(lobbyID, yapID); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}
