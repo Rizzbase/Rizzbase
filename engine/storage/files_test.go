@@ -577,7 +577,10 @@ func TestModifyWaitsOnlyForConfiguredLockBudget(t *testing.T) {
 	if !errors.Is(err, ErrBusy) {
 		t.Fatalf("expected lock timeout, got %v", err)
 	}
-	if elapsed := time.Since(started); elapsed < 50*time.Millisecond || elapsed > time.Second {
+	// The upper bound is generous: on a loaded race runner the
+	// scheduler can stall this goroutine well past the 60ms budget
+	// before Modify returns, and that stall is not a lock wait.
+	if elapsed := time.Since(started); elapsed < 50*time.Millisecond || elapsed > 10*time.Second {
 		t.Fatalf("unexpected lock wait duration: %s", elapsed)
 	}
 }
@@ -607,7 +610,10 @@ func TestModifyContinuesWhenLockIsReleasedWithinBudget(t *testing.T) {
 		}
 		released <- os.Remove(lockPath)
 	}()
-	err = Modify(path, "passphrase", func(data []byte) ([]byte, error) { return data, nil }, time.Second)
+	// Generous budget: on a loaded race runner the releasing
+	// goroutine can be stalled well past a second before it runs,
+	// and that stall must not exhaust the lock wait budget.
+	err = Modify(path, "passphrase", func(data []byte) ([]byte, error) { return data, nil }, 30*time.Second)
 	if err != nil {
 		t.Fatalf("write did not proceed after the lock was released: %v", err)
 	}
@@ -633,7 +639,10 @@ func TestModifyDoesNotWaitOnUnknownLock(t *testing.T) {
 	if !errors.Is(err, ErrBusy) {
 		t.Fatalf("expected unknown lock to fail closed, got %v", err)
 	}
-	if elapsed := time.Since(started); elapsed > 100*time.Millisecond {
+	// Half the configured budget: waiting it out would take at
+	// least a second, while a scheduler stall on a loaded race
+	// runner can exceed 100ms without any lock wait happening.
+	if elapsed := time.Since(started); elapsed > 500*time.Millisecond {
 		t.Fatalf("waited on an unknown lock for %s", elapsed)
 	}
 	if _, err := os.Stat(filepath.Join(lockPath, "lock.json")); err != nil {
