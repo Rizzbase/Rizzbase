@@ -46,11 +46,15 @@ type LockInfo struct {
 }
 
 type Diagnostics struct {
-	Exists             bool     `json:"exists"`
-	Regular            bool     `json:"regular"`
-	Paged              bool     `json:"paged"`
-	Readable           bool     `json:"readable"`
-	EncodedSize        int64    `json:"encodedSize"`
+	Exists      bool  `json:"exists"`
+	Regular     bool  `json:"regular"`
+	Paged       bool  `json:"paged"`
+	Readable    bool  `json:"readable"`
+	EncodedSize int64 `json:"encodedSize"`
+	// PagedRecommended steers large V1 projects toward explicit migration
+	// to paged storage. It is advice only: migration stays explicit and
+	// never replaces the V1 source.
+	PagedRecommended   bool     `json:"pagedRecommended,omitempty"`
 	FormatVersion      int      `json:"formatVersion"`
 	FormatValid        bool     `json:"formatValid"`
 	Permissions        string   `json:"permissions,omitempty"`
@@ -577,6 +581,21 @@ func SnapshotFingerprint(path string) (string, error) {
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
+// SnapshotInfo stats the published snapshot file: the V1 project file, or
+// the paged manifest. Every engine write publishes by atomic rename, so
+// identity, size, and modification time together detect a new snapshot
+// without hashing the whole encoded project.
+func SnapshotInfo(path string) (os.FileInfo, error) {
+	if err := validatePath(path); err != nil {
+		return nil, err
+	}
+	target := path
+	if info, err := os.Stat(path); err == nil && info.IsDir() {
+		target = filepath.Join(path, pagedManifestName)
+	}
+	return os.Stat(target)
+}
+
 // WriteAuxiliaryAtomic atomically replaces an owner-only file used for
 // encrypted, rebuildable Project metadata.
 func WriteAuxiliaryAtomic(path string, data []byte) error {
@@ -609,6 +628,9 @@ func Diagnose(path string) Diagnostics {
 		} else {
 			report.Regular = info.Mode().IsRegular()
 			report.EncodedSize = info.Size()
+			// Roughly 1 MiB of plaintext at V1 Brainrot expansion, the
+			// same size where restores default to paged storage.
+			report.PagedRecommended = report.Regular && info.Size() >= 8<<20
 			if !report.Regular {
 				report.Problems = append(report.Problems, "project path is not a regular file or paged directory")
 			} else if info.Size() > MaxFileSize {

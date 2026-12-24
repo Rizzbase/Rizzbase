@@ -346,6 +346,7 @@ type DoctorReport struct {
 	Paged              bool            `json:"paged"`
 	Readable           bool            `json:"readable"`
 	EncodedSize        int64           `json:"encodedSize"`
+	PagedRecommended   bool            `json:"pagedRecommended,omitempty"`
 	FormatVersion      int             `json:"formatVersion"`
 	FormatValid        bool            `json:"formatValid"`
 	Permissions        string          `json:"permissions,omitempty"`

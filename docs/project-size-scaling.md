@@ -33,6 +33,14 @@ remains unchanged at 64 MiB.
 - `OpenProject`, V2 mutations, and plaintext backup export still materialize
   the complete Project. V2 mutations write new pages before an atomic manifest
   swap, then remove obsolete/orphan pages while readers are excluded.
+- Restoring a JSON backup of 1 MiB or more defaults to V2 paged storage;
+  smaller restores keep the single V1 file. Doctor reports
+  `pagedRecommended` for large V1 files. Neither changes an existing
+  project: migration of a live V1 file stays explicit.
+- Go embedders can hold an explicitly unlocked `ProjectSession` read cache:
+  the KDF and decode are paid once at open, reads check the published
+  snapshot stamp and reopen only after an external write. Nothing caches
+  plaintext implicitly; `Close` clears the cached project and passphrase.
 - Existing V1 files remain readable and writable. Migration is explicit and
   writes to a new destination; it must verify the destination before the user
   switches applications. Never replace or delete the V1 source during
