@@ -5,14 +5,14 @@
 <h1 align="center">Build your backend. Own your database.</h1>
 
 <p align="center"><strong>The database that never phones home.</strong><br/>
-Your database. Your device. Your keys. One file. Total encryption. Zero servers.<br/>
-Local encrypted document database for Node, Python and Go. No account and no server for local use.</p>
+Your database. Your device. Your keys.<br/>
+Local encrypted document database. V1 is one encrypted file, local use needs no account and no server, and optional cloud features are separate and gated.</p>
 
 <p align="center">
   <a href="https://rizzbase.tech"><strong>Try the live playground</strong></a> ·
   <a href="#60-second-quick-start"><strong>Quick start</strong></a> ·
   <a href="https://apps.microsoft.com/detail/9NQ8QR91VZ52"><strong>Studio on Microsoft Store</strong></a> ·
-  <a href="docs/node-sdk.md"><strong>Docs</strong></a> ·   <a href="https://www.rizzbase.tech/sdks/"><strong>All SDKs</strong></a> ·   <a href="https://www.rizzbase.tech/tools/"><strong>Tools</strong></a> ·   <a href="https://www.rizzbase.tech/electron-store/"><strong>Electron store guide</strong></a>
+  <a href="docs/sdks.md"><strong>Docs</strong></a> ·   <a href="https://www.rizzbase.tech/sdks/"><strong>All SDKs</strong></a> ·   <a href="https://www.rizzbase.tech/tools/"><strong>Tools</strong></a> ·   <a href="https://www.rizzbase.tech/electron-store/"><strong>Electron store guide</strong></a>
 </p>
 
 <p align="center"><img src="docs/assets/demo.svg" alt="Terminal showing npm install rizzbase, running the quick start, and the local journal.rizz file." width="760" /></p>
@@ -24,13 +24,17 @@ npm install rizzbase
 
 AES 256 GCM with PBKDF2 HMAC SHA256 at 600,000 rounds. Wrong passphrase fails closed. There is no recovery back door.
 
+> Version honesty: published Node and Python packages are 1.3.0. Newer main branch features, including relational constraints and encrypted time series, land in the next SDK release and are not promised in 1.3.0 installs.
+
 > Cloud sync, storage, roles and auth are built and in gated early access. Apply at [rizzbase.tech/apply](https://rizzbase.tech/apply). Local use needs none of it.
 
 If this shape fits your app, a star helps other developers find it.
 
 ## Why Rizzbase?
 
-- **Your data stays local.** No hosted database, account, or network service.
+Vocabulary in plain words: a Project is your encrypted database, a Collection is a group of records, and a Document is one JSON record. Lobby means Collection and Yap means Document in older API names. New code should prefer Collection and Document.
+
+- **Your data stays local in local use.** No hosted database, account, or network service is needed. Optional cloud, engine download helpers, playground and website are separate network features.
 - **Encrypted Projects.** V1 stores one encrypted `.rizz` file; V2 preview
   stores authenticated encrypted pages in a `.rizz` directory.
 - **Ordinary TypeScript.** Store JSON documents and query them with a small,
@@ -43,8 +47,7 @@ If this shape fits your app, a star helps other developers find it.
 - **Small, transparent scope.** Rizzbase is a local file library, not a
   realtime cloud platform. Optional persistent indexes live in an encrypted
   sidecar next to the Project (see [Indexes](docs/cli.md#indexes)); general
-  multi-request transactions are not available. A bounded atomic Lobby/Yap
-  batch API is available.
+  multi-request transactions are not available. A bounded atomic Collection and Document batch API is available, with Lobby and Yap kept as aliases.
 
 **Positioning:** if you need SQL, joins, or relational constraints, use
 SQLite. If you need SQL with transparent encryption, use SQLCipher. Choose
@@ -124,10 +127,7 @@ using the instructions in [Engine installation](docs/installation.md), or
 
 For Go, use the official engine-native API:
 
-```sh
-go get rizzbase/engine/core
-```
-See the [Go SDK guide](docs/go-sdk.md).
+See the [Go SDK guide](docs/go-sdk.md) for the current module path and setup. Do not use old personal repository paths.
 
 For Node.js:
 
@@ -152,17 +152,16 @@ each SDK: Node.js uses `binaryPath`, Python uses `binary_path`, and Go uses
 
 ### Supported languages
 
-- **Go** — official engine-native API; import `rizzbase/engine/core`.
+- **Go** — official engine native API in this repository; see the [Go SDK guide](docs/go-sdk.md). The separate Go module path is being modernised, so do not use old personal repository paths.
 - **Node.js / TypeScript** — Node.js 20+, install with `npm install rizzbase`.
 - **Python** — Python 3.10+, install with `python -m pip install rizzbase`.
-- **Go** — Go 1.24+, install with `go get github.com/pazti/Rizz-Base/sdk/go`.
 
 [SDKs](docs/sdks.md) never download the engine automatically. An explicit
 `installEngine` / `install_engine` / `InstallEngine` helper is available when
 you choose it; otherwise provide the engine using the constructor option,
 `RIZZBASE_BINARY`, or `PATH`. Neutral Collection and Document aliases sit
 beside Lobby and Yap in every SDK. See the [Node.js guide](docs/node-sdk.md),
-[Python SDK guide](python/README.md), [Go SDK guide](sdk/go/README.md), [installers and conformance details](docs/installation.md),
+[Python SDK guide](python/README.md), [Go SDK guide](docs/go-sdk.md), [installers and conformance details](docs/installation.md),
 [conformance fixtures](conformance/README.md), [V1 file-format specification](docs/format-v1.md),
 and [runnable examples](examples/README.md).
 
