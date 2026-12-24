@@ -552,3 +552,103 @@ func TestPagedModifyReusesUnchangedPages(t *testing.T) {
 		t.Fatal("Read() with wrong passphrase succeeded after reuse")
 	}
 }
+
+func TestPagedReadBoundsPreallocationForCraftedManifest(t *testing.T) {
+	if got := pagedInitialCapacity(int64(maxPagedPages) * int64(PagedPageSize)); got > 1<<20 {
+		t.Fatalf("initial capacity for a 4 GiB claim = %d, want at most 1 MiB", got)
+	}
+	// A valid manifest claiming the maximum size with no page files
+	// must fail on the first missing page, not allocate the claim.
+	path := filepath.Join(t.TempDir(), "crafted.rizz")
+	if err := os.MkdirAll(filepath.Join(path, pagedPagesDirectory), 0700); err != nil {
+		t.Fatal(err)
+	}
+	pages := make([]string, maxPagedPages)
+	for index := range pages {
+		pages[index] = fmt.Sprintf("%032x", index+1)
+	}
+	manifest := pagedManifest{
+		Version:  pagedFormatVersion,
+		PageSize: PagedPageSize,
+		StoreID:  fmt.Sprintf("%032x", 0),
+		Key:      make([]byte, 32),
+		Size:     int64(maxPagedPages) * int64(PagedPageSize),
+		Pages:    pages,
+	}
+	if err := publishPagedManifest(path, manifest, "correct horse", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(path, "correct horse"); err == nil {
+		t.Fatal("crafted manifest with missing pages read successfully")
+	}
+}
+
+func TestPagedModifyRejectsSymlinkedProjectAndLayout(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.rizz")
+	original := []byte("target project contents")
+	if err := CreatePaged(target, "correct horse", original); err != nil {
+		t.Fatal(err)
+	}
+	assertTargetUntouched := func(t *testing.T) {
+		t.Helper()
+		got, err := Read(target, "correct horse")
+		if err != nil || !bytes.Equal(got, original) {
+			t.Fatalf("target changed through a symlink: %q, %v", got, err)
+		}
+	}
+	mutate := func([]byte) ([]byte, error) { return []byte("overwritten"), nil }
+
+	// Symlinked project directory: read already refused it, write must
+	// refuse it too instead of modifying and cleaning the target.
+	link := filepath.Join(dir, "link.rizz")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink creation is unavailable: %v", err)
+	}
+	if err := Modify(link, "correct horse", mutate); err == nil {
+		t.Fatal("Modify through a symlinked paged project succeeded")
+	}
+	assertTargetUntouched(t)
+	if _, err := AcquireProjectLock(link, 0); err == nil {
+		t.Fatal("AcquireProjectLock through a symlinked paged project succeeded")
+	}
+	assertTargetUntouched(t)
+
+	// Symlinked pages directory inside a real project directory.
+	pagesProject := filepath.Join(dir, "pages-link.rizz")
+	if err := os.Mkdir(pagesProject, 0700); err != nil {
+		t.Fatal(err)
+	}
+	manifestBytes, err := os.ReadFile(filepath.Join(target, pagedManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pagesProject, pagedManifestName), manifestBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(target, pagedPagesDirectory),
+		filepath.Join(pagesProject, pagedPagesDirectory)); err != nil {
+		t.Skipf("symlink creation is unavailable: %v", err)
+	}
+	if err := Modify(pagesProject, "correct horse", mutate); err == nil {
+		t.Fatal("Modify with a symlinked pages directory succeeded")
+	}
+	assertTargetUntouched(t)
+
+	// Symlinked manifest inside a real project directory.
+	manifestProject := filepath.Join(dir, "manifest-link.rizz")
+	if err := os.MkdirAll(filepath.Join(manifestProject, pagedPagesDirectory), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(target, pagedManifestName),
+		filepath.Join(manifestProject, pagedManifestName)); err != nil {
+		t.Skipf("symlink creation is unavailable: %v", err)
+	}
+	if err := Modify(manifestProject, "correct horse", mutate); err == nil {
+		t.Fatal("Modify with a symlinked manifest succeeded")
+	}
+	if _, err := Read(manifestProject, "correct horse"); err == nil {
+		t.Fatal("Read with a symlinked manifest succeeded")
+	}
+	assertTargetUntouched(t)
+}

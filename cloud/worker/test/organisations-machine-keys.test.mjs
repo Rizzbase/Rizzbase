@@ -44,7 +44,7 @@ async function fakeEnv() {
   );
   for (const [name, [id, email]] of Object.entries(USERS)) {
     sqlite
-      .prepare("INSERT INTO users (id, email, password_hash) VALUES (?, ?, 'x')")
+      .prepare("INSERT INTO users (id, email, password_hash, email_verified_at) VALUES (?, ?, 'x', datetime('now'))")
       .run(id, email);
     sqlite
       .prepare(

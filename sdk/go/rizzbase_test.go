@@ -408,9 +408,11 @@ func TestWriteWaitsForActiveLockAndRejectsStaleLock(t *testing.T) {
 		if err := os.Mkdir(lockPath, 0700); err != nil {
 			t.Fatal(err)
 		}
-		metadata := LockMetadata{
-			PID: pid, Hostname: hostname, StartedAt: time.Now().UTC(),
-			EngineVersion: "1.1.0", Token: "0123456789abcdef0123456789abcdef",
+		// lock.json on disk still carries the ownership token; the SDK
+		// type no longer exposes it, so the fixture writes it raw.
+		metadata := map[string]any{
+			"pid": pid, "hostname": hostname, "startedAt": time.Now().UTC(),
+			"engineVersion": "1.1.0", "token": "0123456789abcdef0123456789abcdef",
 		}
 		data, err := json.Marshal(metadata)
 		if err != nil {

@@ -34,7 +34,11 @@ type LockMetadata struct {
 	Hostname      string    `json:"hostname"`
 	StartedAt     time.Time `json:"startedAt"`
 	EngineVersion string    `json:"engineVersion"`
-	Token         string    `json:"token"`
+	// Token is the lock ownership proof. It rests in lock.json and is
+	// checked before removal, but every LockInfo that leaves this
+	// package carries it redacted, so doctor output and busy errors
+	// pasted into support reports never disclose it.
+	Token string `json:"token,omitempty"`
 }
 
 type LockInfo struct {
@@ -443,6 +447,9 @@ func ModifyWithCommitHook(
 		}
 	}()
 
+	if err := validatePagedProjectPath(path); err != nil {
+		return err
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return err
@@ -512,6 +519,12 @@ func AcquireProjectLock(path string, wait time.Duration) (func() error, error) {
 	}
 	release := func() error {
 		return removeOwnedLock(path+".lock", metadata.Token)
+	}
+	if err := validatePagedProjectPath(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return release, nil
+		}
+		return nil, errors.Join(err, release())
 	}
 	info, err := os.Stat(path)
 	if err == nil {
@@ -808,7 +821,9 @@ func acquireLock(lockPath string, metadata LockMetadata, wait time.Duration) (Lo
 				cleanupErr := removeOwnedLock(lockPath, metadata.Token)
 				return LockInfo{}, errors.Join(fmt.Errorf("release project lock coordination: %w", err), cleanupErr)
 			}
-			return LockInfo{Present: true, State: "active", Metadata: &metadata}, nil
+			redacted := metadata
+			redacted.Token = ""
+			return LockInfo{Present: true, State: "active", Metadata: &redacted}, nil
 		}
 		if !errors.Is(err, os.ErrExist) {
 			guardErr := guard.Close()
@@ -968,6 +983,7 @@ func inspectLock(lockPath string) LockInfo {
 		info.Problem = "lock metadata is malformed"
 		return info
 	}
+	metadata.Token = ""
 	info.Metadata = &metadata
 	if age := time.Since(metadata.StartedAt); age > 0 {
 		info.AgeMs = age.Milliseconds()

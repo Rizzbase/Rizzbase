@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/big"
 	"sort"
 	"strings"
 	"time"
@@ -18,7 +17,7 @@ import (
 type queryCandidate struct {
 	yap          Yap
 	order        orderedValue
-	numericOrder *big.Rat
+	numericOrder *decimalNumber
 }
 
 type queryFieldValue struct {
@@ -258,7 +257,9 @@ func makeQueryCandidate(
 		class, comparable := orderValue(value.value, value.present)
 		candidate.order = orderedValue{class: class, value: comparable}
 		if number, ok := comparable.(json.Number); ok {
-			candidate.numericOrder, _ = new(big.Rat).SetString(string(number))
+			if parsed, valid := parseDecimalNumber(number); valid {
+				candidate.numericOrder = &parsed
+			}
 		}
 	}
 	return candidate, true, nil
@@ -459,7 +460,7 @@ func candidateComesBefore(left, right queryCandidate, orderBy *OrderBy) bool {
 	}
 	var comparison int
 	if left.numericOrder != nil && right.numericOrder != nil {
-		comparison = left.numericOrder.Cmp(right.numericOrder)
+		comparison = compareDecimalNumbers(*left.numericOrder, *right.numericOrder)
 	} else {
 		comparison = compareOrder(left.order.value, right.order.value)
 	}

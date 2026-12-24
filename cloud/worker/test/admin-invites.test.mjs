@@ -28,7 +28,7 @@ function fakeEnv() {
         const sess = sessions.find(x => x.id === args[1] && x.user_id === args[0] && !x.revoked_at);
         if (!u || !sess) return null;
         const m = members.find(x => x.user_id === u.id);
-        return { email: u.email, must_change_password: u.must_change_password, member_role: m?.role ?? null };
+        return { email: u.email, email_verified_at: u.email_verified_at, must_change_password: u.must_change_password, member_role: m?.role ?? null };
       }
       if (sql.includes("FROM admin_members WHERE user_id")) return members.find(m => m.user_id === args[0]) ?? null;
       if (sql.includes("FROM admin_invites")) return invites.find(i => i.token_hash === args[0] && !i.used_at && !i.revoked_at) ?? null;

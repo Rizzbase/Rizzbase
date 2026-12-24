@@ -22,6 +22,7 @@ import shutil
 import time
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from .errors import ErrorCode, RizzbaseError
@@ -32,6 +33,17 @@ _CLOUD_URL_ENV = "RIZZBASE_CLOUD_URL"
 # Cloudflare refuses the default urllib signature at the edge, so the SDK
 # always introduces itself properly.
 _USER_AGENT = "rizzbase-python/1.3.0"
+
+
+def _segment(value, name):
+    """One encoded path segment. An id such as ../../keys, if it ever
+    arrives from untrusted input, must never retarget the call to
+    another API route under the caller's key."""
+    if not isinstance(value, str) or not value.strip():
+        raise RizzbaseError(
+            f"{name} must be a non empty string.", ErrorCode.INVALID_ARGUMENT
+        )
+    return urllib.parse.quote(value, safe="")
 
 
 class CloudProject:
@@ -298,7 +310,7 @@ class RizzbaseCloud:
         version pulled. The write lands through a temp file in the same
         folder, so a failed pull never truncates a good local copy."""
         payload, headers = self._request(
-            "GET", f"/projects/{project_id}/file", raw=True
+            "GET", f"/projects/{_segment(project_id, 'project_id')}/file", raw=True
         )
         version_header = headers.get("X-Project-Version")
         if version_header is None:
@@ -341,7 +353,7 @@ class RizzbaseCloud:
             )
         payload, _ = self._request(
             "PUT",
-            f"/projects/{project_id}/file",
+            f"/projects/{_segment(project_id, 'project_id')}/file",
             body=path.read_bytes(),
             headers={"X-Expected-Version": str(expected_version)},
         )
@@ -421,7 +433,7 @@ class RizzbaseCloud:
             )
         payload, _ = self._request(
             "POST",
-            f"/projects/{project_id}/packs",
+            f"/projects/{_segment(project_id, 'project_id')}/packs",
             body=bytes(pack),
             headers={"X-Expected-Version": str(expected_version), "X-Device-Id": device_id},
         )
@@ -434,7 +446,7 @@ class RizzbaseCloud:
             raise RizzbaseError("project_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
         if not isinstance(since_version, int) or isinstance(since_version, bool) or since_version < 0:
             raise RizzbaseError("since_version must be a non negative integer.", ErrorCode.INVALID_ARGUMENT)
-        payload, _ = self._request("GET", f"/projects/{project_id}/packs?since={since_version}")
+        payload, _ = self._request("GET", f"/projects/{_segment(project_id, 'project_id')}/packs?since={since_version}")
         return CloudPackList(
             current_version=payload["currentVersion"],
             packs=[CloudPack.from_api(item) for item in payload["packs"]],
@@ -447,7 +459,7 @@ class RizzbaseCloud:
             raise RizzbaseError("project_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
         if not isinstance(pack_id, str) or not pack_id.strip():
             raise RizzbaseError("pack_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
-        payload, _ = self._request("GET", f"/projects/{project_id}/packs/{pack_id}", raw=True)
+        payload, _ = self._request("GET", f"/projects/{_segment(project_id, 'project_id')}/packs/{_segment(pack_id, 'pack_id')}", raw=True)
         return payload
 
     def put_object(self, project_id, object_id, data):
@@ -464,7 +476,7 @@ class RizzbaseCloud:
         if not isinstance(data, (bytes, bytearray, memoryview)) or len(data) == 0:
             raise RizzbaseError("data must be non empty ciphertext bytes.", ErrorCode.INVALID_ARGUMENT)
         payload, _ = self._request(
-            "PUT", f"/projects/{project_id}/objects/{object_id}", body=bytes(data)
+            "PUT", f"/projects/{_segment(project_id, 'project_id')}/objects/{_segment(object_id, 'object_id')}", body=bytes(data)
         )
         return CloudObject.from_api(payload["object"])
 
@@ -472,7 +484,7 @@ class RizzbaseCloud:
         """List storage object records for a project. Metadata only."""
         if not isinstance(project_id, str) or not project_id.strip():
             raise RizzbaseError("project_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
-        payload, _ = self._request("GET", f"/projects/{project_id}/objects")
+        payload, _ = self._request("GET", f"/projects/{_segment(project_id, 'project_id')}/objects")
         return [CloudObject.from_api(item) for item in payload["objects"]]
 
     def get_object(self, project_id, object_id):
@@ -482,7 +494,7 @@ class RizzbaseCloud:
         if not isinstance(object_id, str) or not object_id.strip():
             raise RizzbaseError("object_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
         payload, _ = self._request(
-            "GET", f"/projects/{project_id}/objects/{object_id}", raw=True
+            "GET", f"/projects/{_segment(project_id, 'project_id')}/objects/{_segment(object_id, 'object_id')}", raw=True
         )
         return payload
 
@@ -492,14 +504,14 @@ class RizzbaseCloud:
             raise RizzbaseError("project_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
         if not isinstance(object_id, str) or not object_id.strip():
             raise RizzbaseError("object_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
-        self._request("DELETE", f"/projects/{project_id}/objects/{object_id}")
+        self._request("DELETE", f"/projects/{_segment(project_id, 'project_id')}/objects/{_segment(object_id, 'object_id')}")
         return True
 
     def list_members(self, project_id):
         """List project members. Any member may read the list."""
         if not isinstance(project_id, str) or not project_id.strip():
             raise RizzbaseError("project_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
-        payload, _ = self._request("GET", f"/projects/{project_id}/members")
+        payload, _ = self._request("GET", f"/projects/{_segment(project_id, 'project_id')}/members")
         return [CloudMember.from_api(item) for item in payload["members"]]
 
     def add_member(self, project_id, email, role):
@@ -509,7 +521,7 @@ class RizzbaseCloud:
         if role not in ("editor", "viewer"):
             raise RizzbaseError("role must be editor or viewer.", ErrorCode.INVALID_ARGUMENT)
         payload, _ = self._request(
-            "POST", f"/projects/{project_id}/members", body={"email": email, "role": role}
+            "POST", f"/projects/{_segment(project_id, 'project_id')}/members", body={"email": email, "role": role}
         )
         return CloudMember.from_api(payload["member"])
 
@@ -519,7 +531,7 @@ class RizzbaseCloud:
             raise RizzbaseError("project_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
         if not isinstance(user_id, str) or not user_id.strip():
             raise RizzbaseError("user_id must be a non empty string.", ErrorCode.INVALID_ARGUMENT)
-        self._request("DELETE", f"/projects/{project_id}/members/{user_id}")
+        self._request("DELETE", f"/projects/{_segment(project_id, 'project_id')}/members/{_segment(user_id, 'user_id')}")
         return True
 
     def list_keys(self):
@@ -553,5 +565,5 @@ class RizzbaseCloud:
         )
 
     def revoke_key(self, key_id):
-        self._request("DELETE", f"/keys/{key_id}")
+        self._request("DELETE", f"/keys/{_segment(key_id, 'key_id')}")
         return True

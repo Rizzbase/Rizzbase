@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"os"
 	"path/filepath"
 	"rizzbase/engine/storage"
@@ -720,17 +719,11 @@ func compare(a any, operator string, b any) bool {
 		if !ok {
 			return false
 		}
-		fast, ok := compareJSONNumbers(left, right)
-		if ok {
-			order = fast
-		} else {
-			l, lok := new(big.Rat).SetString(string(left))
-			r, rok := new(big.Rat).SetString(string(right))
-			if !lok || !rok {
-				return false
-			}
-			order = l.Cmp(r)
+		compared, ok := compareJSONNumbers(left, right)
+		if !ok {
+			return false
 		}
+		order = compared
 	case string:
 		right, ok := b.(string)
 		if !ok {
@@ -761,10 +754,7 @@ func equalJSON(a, b any) bool {
 			return false
 		}
 		order, ok := compareJSONNumbers(left, right)
-		if ok {
-			return order == 0
-		}
-		return compare(a, ">=", b) && compare(a, "<=", b)
+		return ok && order == 0
 	case map[string]any:
 		right, ok := b.(map[string]any)
 		if !ok || len(left) != len(right) {

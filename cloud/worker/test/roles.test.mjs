@@ -22,10 +22,10 @@ const KEYS = {
 const HASHES = {};
 for (const [name, key] of Object.entries(KEYS)) HASHES[await hash(key)] = name;
 const USERS = {
-  owner: { id: "u1", email: "owner@example.com" },
-  editor: { id: "u2", email: "editor@example.com" },
-  viewer: { id: "u3", email: "viewer@example.com" },
-  outsider: { id: "u4", email: "outsider@example.com" },
+  owner: { id: "u1", email: "owner@example.com", email_verified_at: "2026-12-12" },
+  editor: { id: "u2", email: "editor@example.com", email_verified_at: "2026-12-12" },
+  viewer: { id: "u3", email: "viewer@example.com", email_verified_at: "2026-12-12" },
+  outsider: { id: "u4", email: "outsider@example.com", email_verified_at: "2026-12-12" },
 };
 
 function fakeEnv() {

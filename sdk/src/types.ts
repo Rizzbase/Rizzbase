@@ -148,7 +148,6 @@ export interface LockMetadata {
   hostname: string;
   startedAt: string;
   engineVersion: string;
-  token: string;
 }
 export interface LockDiagnostics {
   present: boolean;

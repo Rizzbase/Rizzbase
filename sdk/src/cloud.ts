@@ -23,6 +23,15 @@ function invalid(message: string): never {
   throw new RizzbaseError(message, "INVALID_ARGUMENT");
 }
 
+// Every id that enters a request path is one encoded segment. An id
+// such as ../../keys or ../other-project/file, if it ever arrives from
+// untrusted input, must stay a single segment and never retarget the
+// call to another API route under the caller's key.
+function segment(id: string, name: string): string {
+  if (typeof id !== "string" || !id.trim()) invalid(`${name} must be a non empty string.`);
+  return encodeURIComponent(id);
+}
+
 interface RawCloudProject {
   id: string;
   name: string;
@@ -137,7 +146,7 @@ export class RizzbaseCloud {
    * so a failed pull never truncates a good local copy.
    */
   async pull(projectId: string, destination: string): Promise<number> {
-    const response = await this.#request("GET", `/projects/${projectId}/file`);
+    const response = await this.#request("GET", `/projects/${segment(projectId, "projectId")}/file`);
     const versionHeader = response.headers.get("X-Project-Version");
     if (versionHeader === null) {
       throw new RizzbaseError("The cloud answered without a project version.", "CLOUD_HTTP_ERROR");
@@ -175,7 +184,7 @@ export class RizzbaseCloud {
       }
       throw error;
     }
-    const payload = await this.#json<{ project: { version: number } }>("PUT", `/projects/${projectId}/file`, {
+    const payload = await this.#json<{ project: { version: number } }>("PUT", `/projects/${segment(projectId, "projectId")}/file`, {
       body: new Uint8Array(bytes),
       headers: { "X-Expected-Version": String(expectedVersion) },
     });
@@ -254,7 +263,7 @@ export class RizzbaseCloud {
     if (typeof deviceId !== "string" || !/^[A-Za-z0-9._-]{1,64}$/.test(deviceId)) {
       invalid("deviceId must be a plain label of letters, digits, dots, underscores or dashes.");
     }
-    const payload = await this.#json<{ pack: CloudPack }>("POST", `/projects/${projectId}/packs`, {
+    const payload = await this.#json<{ pack: CloudPack }>("POST", `/projects/${segment(projectId, "projectId")}/packs`, {
       body: new Uint8Array(pack),
       headers: { "X-Expected-Version": String(expectedVersion), "X-Device-Id": deviceId },
     });
@@ -271,7 +280,7 @@ export class RizzbaseCloud {
     if (!Number.isSafeInteger(sinceVersion) || sinceVersion < 0) invalid("sinceVersion must be a non negative integer.");
     return this.#json<{ currentVersion: number; packs: CloudPack[] }>(
       "GET",
-      `/projects/${projectId}/packs?since=${sinceVersion}`,
+      `/projects/${segment(projectId, "projectId")}/packs?since=${sinceVersion}`,
     );
   }
 
@@ -280,7 +289,7 @@ export class RizzbaseCloud {
   async pullPack(projectId: string, packId: string): Promise<Uint8Array> {
     if (typeof projectId !== "string" || !projectId.trim()) invalid("projectId must be a non empty string.");
     if (typeof packId !== "string" || !packId.trim()) invalid("packId must be a non empty string.");
-    const response = await this.#request("GET", `/projects/${projectId}/packs/${packId}`);
+    const response = await this.#request("GET", `/projects/${segment(projectId, "projectId")}/packs/${segment(packId, "packId")}`);
     return new Uint8Array(await response.arrayBuffer());
   }
 
@@ -299,7 +308,7 @@ export class RizzbaseCloud {
     if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) invalid("bytes must be non empty ciphertext bytes.");
     const payload = await this.#json<{ object: CloudObject }>(
       "PUT",
-      `/projects/${projectId}/objects/${objectId}`,
+      `/projects/${segment(projectId, "projectId")}/objects/${segment(objectId, "objectId")}`,
       { body: new Uint8Array(bytes) },
     );
     return payload.object;
@@ -310,7 +319,7 @@ export class RizzbaseCloud {
     if (typeof projectId !== "string" || !projectId.trim()) invalid("projectId must be a non empty string.");
     const payload = await this.#json<{ objects: CloudObject[] }>(
       "GET",
-      `/projects/${projectId}/objects`,
+      `/projects/${segment(projectId, "projectId")}/objects`,
     );
     return payload.objects;
   }
@@ -321,7 +330,7 @@ export class RizzbaseCloud {
     if (typeof objectId !== "string" || !objectId.trim()) invalid("objectId must be a non empty string.");
     const response = await this.#request(
       "GET",
-      `/projects/${projectId}/objects/${objectId}`,
+      `/projects/${segment(projectId, "projectId")}/objects/${segment(objectId, "objectId")}`,
     );
     return new Uint8Array(await response.arrayBuffer());
   }
@@ -330,14 +339,14 @@ export class RizzbaseCloud {
   async deleteObject(projectId: string, objectId: string): Promise<true> {
     if (typeof projectId !== "string" || !projectId.trim()) invalid("projectId must be a non empty string.");
     if (typeof objectId !== "string" || !objectId.trim()) invalid("objectId must be a non empty string.");
-    await this.#json("DELETE", `/projects/${projectId}/objects/${objectId}`);
+    await this.#json("DELETE", `/projects/${segment(projectId, "projectId")}/objects/${segment(objectId, "objectId")}`);
     return true;
   }
 
   /** List project members. Any member may read the list. */
   async listMembers(projectId: string): Promise<CloudMember[]> {
     if (typeof projectId !== "string" || !projectId.trim()) invalid("projectId must be a non empty string.");
-    const payload = await this.#json<{ members: CloudMember[] }>("GET", `/projects/${projectId}/members`);
+    const payload = await this.#json<{ members: CloudMember[] }>("GET", `/projects/${segment(projectId, "projectId")}/members`);
     return payload.members;
   }
 
@@ -345,7 +354,7 @@ export class RizzbaseCloud {
   async addMember(projectId: string, email: string, role: Exclude<CloudRole, "owner">): Promise<CloudMember> {
     if (typeof projectId !== "string" || !projectId.trim()) invalid("projectId must be a non empty string.");
     if (role !== "editor" && role !== "viewer") invalid("role must be editor or viewer.");
-    const payload = await this.#json<{ member: CloudMember }>("POST", `/projects/${projectId}/members`, {
+    const payload = await this.#json<{ member: CloudMember }>("POST", `/projects/${segment(projectId, "projectId")}/members`, {
       body: JSON.stringify({ email, role }),
       headers: { "content-type": "application/json" },
     });
@@ -356,7 +365,7 @@ export class RizzbaseCloud {
   async removeMember(projectId: string, userId: string): Promise<true> {
     if (typeof projectId !== "string" || !projectId.trim()) invalid("projectId must be a non empty string.");
     if (typeof userId !== "string" || !userId.trim()) invalid("userId must be a non empty string.");
-    await this.#json("DELETE", `/projects/${projectId}/members/${userId}`);
+    await this.#json("DELETE", `/projects/${segment(projectId, "projectId")}/members/${segment(userId, "userId")}`);
     return true;
   }
 
@@ -393,7 +402,7 @@ export class RizzbaseCloud {
   }
 
   async revokeKey(keyId: string): Promise<true> {
-    await this.#json("DELETE", `/keys/${keyId}`);
+    await this.#json("DELETE", `/keys/${segment(keyId, "keyId")}`);
     return true;
   }
 }

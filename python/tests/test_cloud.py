@@ -426,5 +426,46 @@ class CloudClientTests(unittest.TestCase):
             self.assertEqual(caught.exception.code, ErrorCode.INVALID_ARGUMENT)
 
 
+
+class CloudPathEncodingTest(unittest.TestCase):
+    def test_ids_are_one_encoded_path_segment(self):
+        seen = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                seen.append(self.path)
+                body = json.dumps(
+                    {"error": {"code": "NOT_FOUND", "message": "no"}}
+                ).encode()
+                self.send_response(404)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            cloud = RizzbaseCloud(
+                api_key=SEED_KEY,
+                base_url=f"http://127.0.0.1:{server.server_address[1]}",
+            )
+            with tempfile.TemporaryDirectory() as directory:
+                with self.assertRaises(RizzbaseError) as caught:
+                    cloud.pull("../keys?x=1", pathlib.Path(directory) / "x.rizz")
+            self.assertEqual(caught.exception.code, ErrorCode.NOT_FOUND)
+            self.assertEqual(seen, ["/projects/..%2Fkeys%3Fx%3D1/file"])
+            with self.assertRaises(RizzbaseError) as caught:
+                cloud.revoke_key("")
+            self.assertEqual(caught.exception.code, ErrorCode.INVALID_ARGUMENT)
+            self.assertEqual(len(seen), 1)
+        finally:
+            server.shutdown()
+            server.server_close()
+
 if __name__ == "__main__":
     unittest.main()
