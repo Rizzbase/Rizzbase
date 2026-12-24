@@ -506,3 +506,49 @@ func TestPagedPageConformanceVector(t *testing.T) {
 		t.Fatalf("open conformance page: %q, %v", opened, err)
 	}
 }
+
+func TestPagedModifyReusesUnchangedPages(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "paged.rizz")
+	original := make([]byte, PagedPageSize*3)
+	for i := range original {
+		original[i] = byte(i % 251)
+	}
+	if err := CreatePaged(path, "correct horse", original); err != nil {
+		t.Fatal(err)
+	}
+	before, err := readPagedManifest(path, "correct horse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(before.Key)
+	if err := Modify(path, "correct horse", func(current []byte) ([]byte, error) {
+		next := append([]byte(nil), current...)
+		next[len(next)-1] ^= 0xff
+		return next, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := readPagedManifest(path, "correct horse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(after.Key)
+	if after.Pages[0] != before.Pages[0] || after.Pages[1] != before.Pages[1] {
+		t.Fatalf("unchanged pages were rewritten: before %v after %v", before.Pages, after.Pages)
+	}
+	if after.Pages[2] == before.Pages[2] {
+		t.Fatal("changed page kept its old ID")
+	}
+	got, err := Read(path, "correct horse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := append([]byte(nil), original...)
+	want[len(want)-1] ^= 0xff
+	if !bytes.Equal(got, want) {
+		t.Fatal("modified paged project mismatch")
+	}
+	if _, err := Read(path, "wrong passphrase"); err == nil {
+		t.Fatal("Read() with wrong passphrase succeeded after reuse")
+	}
+}

@@ -16,9 +16,17 @@ const benchmarkPassphrase = "rizzbase-benchmark-only"
 var benchmarkYapCounts = []int{100, 1000, 5000, 10000, 20000}
 
 func benchmarkProject(b *testing.B, yapCount int) (string, string, string) {
+	return benchmarkProjectStorage(b, yapCount, false)
+}
+
+func benchmarkProjectStorage(b *testing.B, yapCount int, paged bool) (string, string, string) {
 	b.Helper()
 	path := filepath.Join(b.TempDir(), "benchmark.rizz")
-	_, err := CreateProject(path, "Benchmark", benchmarkPassphrase)
+	create := CreateProject
+	if paged {
+		create = CreateProjectPaged
+	}
+	_, err := create(path, "Benchmark", benchmarkPassphrase)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -151,6 +159,31 @@ func BenchmarkUpdateYap(b *testing.B) {
 			}
 		}
 	})
+}
+
+// BenchmarkUpdateYapPaged updates the last Yap in a paged project, so
+// unchanged leading pages can be reused instead of rewritten.
+func BenchmarkUpdateYapPaged(b *testing.B) {
+	for _, yapCount := range benchmarkYapCounts {
+		b.Run(fmt.Sprintf("Yaps=%d", yapCount), func(b *testing.B) {
+			rizzcrypto.Iterations = rizzcrypto.DefaultIterations
+			b.Cleanup(func() { rizzcrypto.Iterations = testIterations })
+			b.StopTimer()
+			path, lobbyID, _ := benchmarkProjectStorage(b, yapCount, true)
+			lastID := fmt.Sprintf("yap-%08d", yapCount-1)
+			b.ReportAllocs()
+			b.StartTimer()
+			for i := 0; i < b.N; i++ {
+				if err := UpdateYap(path, benchmarkPassphrase, lobbyID, lastID, map[string]any{
+					"group":   "group-00",
+					"score":   i,
+					"payload": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+				}, time.Second); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }
 
 // BenchmarkMarshalProject10000 and BenchmarkDecodeProject10000 isolate the

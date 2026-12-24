@@ -717,7 +717,7 @@ func writeIndexCatalog(path, passphrase string, catalog *indexCatalog) error {
 	if err != nil {
 		return err
 	}
-	text := []byte(encoding.Encode(envelope) + "\n")
+	text := append(encoding.EncodeBytes(envelope), '\n')
 	clear(envelope)
 	defer clear(text)
 	if len(text) > storage.MaxFileSize {

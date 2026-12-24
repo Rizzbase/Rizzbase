@@ -269,13 +269,73 @@ func readPaged(path, passphrase string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := io.ReadAll(reader)
+	data := make([]byte, 0, reader.manifest.Size)
+	buffer := bytes.NewBuffer(data)
+	_, err = io.Copy(buffer, reader)
 	closeErr := reader.Close()
 	if err = errors.Join(err, closeErr); err != nil {
-		clear(data)
+		clear(buffer.Bytes())
 		return nil, err
 	}
-	return data, nil
+	return buffer.Bytes(), nil
+}
+
+// readPagedWithManifest reads every page through an already
+// authenticated manifest, so Modify does not re-read the manifest or
+// pay its KDF twice in one write. The caller keeps ownership of the
+// manifest key.
+func readPagedWithManifest(path string, manifest pagedManifest) ([]byte, error) {
+	plaintext := make([]byte, 0, manifest.Size)
+	for index, pageID := range manifest.Pages {
+		page, err := readPagedPage(path, manifest, index, pageID)
+		if err != nil {
+			clear(plaintext)
+			return nil, err
+		}
+		plaintext = append(plaintext, page...)
+		clear(page)
+	}
+	if int64(len(plaintext)) != manifest.Size {
+		clear(plaintext)
+		return nil, errors.New("paged project size does not match its manifest")
+	}
+	return plaintext, nil
+}
+
+func readPagedPage(path string, manifest pagedManifest, index int, pageID string) ([]byte, error) {
+	pagePath := filepath.Join(path, pagedPagesDirectory, pageID+".page")
+	file, err := os.Open(pagePath)
+	if err != nil {
+		return nil, fmt.Errorf("open page %d: %w", index, err)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	expectedSize := int64(manifest.PageSize + pagedNonceSize + pagedTagSize)
+	if index == len(manifest.Pages)-1 {
+		remaining := manifest.Size - int64(index*manifest.PageSize)
+		expectedSize = remaining + pagedNonceSize + pagedTagSize
+	}
+	if !info.Mode().IsRegular() || info.Size() != expectedSize {
+		_ = file.Close()
+		return nil, fmt.Errorf("page %d has an invalid size or type", index)
+	}
+	sealed, readErr := readSizedFile(file, expectedSize)
+	closeErr := file.Close()
+	if err := errors.Join(readErr, closeErr); err != nil {
+		clear(sealed)
+		return nil, fmt.Errorf("read page %d: %w", index, err)
+	}
+	aad := pagedPageAAD(manifest.StoreID, pageID, uint64(index))
+	plaintext, err := openPagedPage(manifest.Key, sealed, aad)
+	clear(aad)
+	clear(sealed)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt page %d: %w", index, err)
+	}
+	return plaintext, nil
 }
 
 func readPagedManifest(path, passphrase string) (pagedManifest, error) {
@@ -291,23 +351,16 @@ func readPagedManifest(path, passphrase string) (pagedManifest, error) {
 	if !info.Mode().IsRegular() || info.Size() > MaxFileSize {
 		return pagedManifest{}, errors.Join(errors.New("paged project manifest is invalid or too large"), file.Close())
 	}
-	text, err := io.ReadAll(io.LimitReader(file, MaxFileSize+1))
+	text, err := readSizedFile(file, info.Size())
 	closeErr := file.Close()
 	if err = errors.Join(err, closeErr); err != nil {
 		clear(text)
 		return pagedManifest{}, err
 	}
-	if len(text) > MaxFileSize {
-		clear(text)
-		return pagedManifest{}, errors.New("paged project manifest is too large")
-	}
-	envelope, err := encoding.DecodeBytes(text)
+	plaintext, key, salt, err := openEnvelopeText(text, passphrase)
 	clear(text)
-	if err != nil {
-		return pagedManifest{}, err
-	}
-	plaintext, err := rizzcrypto.Open(envelope, passphrase)
-	clear(envelope)
+	clear(key)
+	clear(salt)
 	if err != nil {
 		return pagedManifest{}, err
 	}
@@ -405,26 +458,52 @@ func newPagedPageIDs(count int) ([]string, error) {
 }
 
 func writePagedPages(path string, manifest *pagedManifest, plaintext []byte) error {
+	_, err := writePagedPagesReusing(path, manifest, nil, nil, plaintext)
+	return err
+}
+
+// writePagedPagesReusing writes only pages whose plaintext changed at
+// their index. An unchanged page keeps its ID, and because page AAD
+// binds store ID, page ID and index, its existing sealed file stays
+// valid under the new manifest without re-encryption, rewrite or sync.
+// Reuse is only offered when the caller just authenticated every old
+// page in this same locked operation. Returns the newly written page
+// IDs so failure cleanup never deletes a reused page.
+func writePagedPagesReusing(path string, manifest *pagedManifest, previous *pagedManifest, previousPlaintext, plaintext []byte) ([]string, error) {
+	var written []string
 	for index, pageID := range manifest.Pages {
 		start := index * manifest.PageSize
 		end := min(start+manifest.PageSize, len(plaintext))
+		if previous != nil && index < len(previous.Pages) && pageID == previous.Pages[index] {
+			previousStart := index * previous.PageSize
+			previousEnd := min(previousStart+previous.PageSize, len(previousPlaintext))
+			if previousStart <= len(previousPlaintext) && bytes.Equal(previousPlaintext[previousStart:previousEnd], plaintext[start:end]) {
+				continue
+			}
+			// Caller marked reuse but bytes differ: never publish the
+			// old sealed page under new plaintext.
+			return written, errors.New("paged page reuse does not match previous plaintext")
+		}
 		aad := pagedPageAAD(manifest.StoreID, pageID, uint64(index))
 		sealed, err := sealPagedPage(manifest.Key, plaintext[start:end], aad)
 		clear(aad)
 		if err != nil {
-			return fmt.Errorf("encrypt page %d: %w", index, err)
+			return written, fmt.Errorf("encrypt page %d: %w", index, err)
 		}
 		pagePath := filepath.Join(path, pagedPagesDirectory, pageID+".page")
 		err = writePagedPage(pagePath, sealed)
 		clear(sealed)
 		if err != nil {
-			return fmt.Errorf("write page %d: %w", index, err)
+			return written, fmt.Errorf("write page %d: %w", index, err)
+		}
+		written = append(written, pageID)
+	}
+	if len(written) > 0 {
+		if err := syncDirectory(filepath.Join(path, pagedPagesDirectory)); err != nil {
+			return written, fmt.Errorf("sync pages directory: %w", err)
 		}
 	}
-	if err := syncDirectory(filepath.Join(path, pagedPagesDirectory)); err != nil {
-		return fmt.Errorf("sync pages directory: %w", err)
-	}
-	return nil
+	return written, nil
 }
 
 func writePagedPage(path string, data []byte) error {
@@ -474,16 +553,32 @@ func publishPagedManifestWithCommit(
 	replace bool,
 	onCommit func() error,
 ) error {
+	return publishPagedManifestWithKey(path, manifest, passphrase, nil, replace, onCommit)
+}
+
+func publishPagedManifestWithKey(
+	path string,
+	manifest pagedManifest,
+	passphrase string,
+	writeKey *prederivedWriteKey,
+	replace bool,
+	onCommit func() error,
+) error {
 	plaintext, err := json.Marshal(manifest)
 	if err != nil {
 		return err
 	}
 	defer clear(plaintext)
-	envelope, err := rizzcrypto.Seal(plaintext, passphrase)
+	var envelope []byte
+	if writeKey != nil {
+		envelope, err = writeKey.seal(plaintext)
+	} else {
+		envelope, err = rizzcrypto.Seal(plaintext, passphrase)
+	}
 	if err != nil {
 		return err
 	}
-	text := []byte(encoding.Encode(envelope) + "\n")
+	text := append(encoding.EncodeBytes(envelope), '\n')
 	clear(envelope)
 	if len(text) > MaxFileSize {
 		clear(text)
@@ -534,6 +629,29 @@ func replacePagedWithCommitHookAndHooks(
 	afterPages func(),
 	afterCommit func() error,
 ) (result error) {
+	return replacePagedCore(path, previous, passphrase, nil, plaintext, nil, afterPages, afterCommit)
+}
+
+func replacePagedWithCommitHookAndReuse(
+	path string,
+	previous pagedManifest,
+	passphrase string,
+	previousPlaintext, plaintext []byte,
+	writeKey *prederivedWriteKey,
+	afterCommit func() error,
+) error {
+	return replacePagedCore(path, previous, passphrase, previousPlaintext, plaintext, writeKey, nil, afterCommit)
+}
+
+func replacePagedCore(
+	path string,
+	previous pagedManifest,
+	passphrase string,
+	previousPlaintext, plaintext []byte,
+	writeKey *prederivedWriteKey,
+	afterPages func(),
+	afterCommit func() error,
+) (result error) {
 	next := previous
 	next.Size = int64(len(plaintext))
 	pageCount := 0
@@ -543,14 +661,37 @@ func replacePagedWithCommitHookAndHooks(
 	if pageCount > maxPagedPages {
 		return errors.New("paged project exceeds the supported page count")
 	}
-	next.Pages, result = newPagedPageIDs(pageCount)
+	next.Pages = make([]string, pageCount)
+	reused := 0
+	for index := range next.Pages {
+		if previousPlaintext == nil || index >= len(previous.Pages) {
+			continue
+		}
+		start := index * next.PageSize
+		end := min(start+next.PageSize, len(plaintext))
+		previousStart := index * previous.PageSize
+		previousEnd := min(previousStart+previous.PageSize, len(previousPlaintext))
+		if previousStart <= len(previousPlaintext) && bytes.Equal(previousPlaintext[previousStart:previousEnd], plaintext[start:end]) {
+			next.Pages[index] = previous.Pages[index]
+			reused++
+		}
+	}
+	freshIDs, result := newPagedPageIDs(pageCount - reused)
 	if result != nil {
 		return result
 	}
+	fresh := 0
+	for index := range next.Pages {
+		if next.Pages[index] == "" {
+			next.Pages[index] = freshIDs[fresh]
+			fresh++
+		}
+	}
 	defer clear(next.Key)
 
-	if result = writePagedPages(path, &next, plaintext); result != nil {
-		return errors.Join(result, removePagedPages(path, next.Pages))
+	written, writeErr := writePagedPagesReusing(path, &next, &previous, previousPlaintext, plaintext)
+	if writeErr != nil {
+		return errors.Join(writeErr, removePagedPages(path, written))
 	}
 	if afterPages != nil {
 		afterPages()
@@ -558,9 +699,9 @@ func replacePagedWithCommitHookAndHooks(
 
 	guard, err := lockRecoveryGuard(path + ".lock")
 	if err != nil {
-		return errors.Join(fmt.Errorf("coordinate paged project update: %w", err), removePagedPages(path, next.Pages))
+		return errors.Join(fmt.Errorf("coordinate paged project update: %w", err), removePagedPages(path, written))
 	}
-	publishErr := publishPagedManifestWithCommit(path, next, passphrase, true, afterCommit)
+	publishErr := publishPagedManifestWithKey(path, next, passphrase, writeKey, true, afterCommit)
 	if publishErr != nil {
 		guardErr := guard.Close()
 		return errors.Join(publishErr, guardErr)
@@ -743,7 +884,7 @@ func (r *PagedReader) loadPage() error {
 		_ = file.Close()
 		return fmt.Errorf("page %d has an invalid size or type", index)
 	}
-	sealed, readErr := io.ReadAll(io.LimitReader(file, expectedSize+1))
+	sealed, readErr := readSizedFile(file, expectedSize)
 	closeErr := file.Close()
 	if err := errors.Join(readErr, closeErr); err != nil {
 		clear(sealed)
