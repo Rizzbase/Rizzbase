@@ -129,7 +129,7 @@ test("cleanHttpsUrl accepts plain https and refuses the rest", () => {
     cleanHttpsUrl("https://issuer.example.com/.well-known/jwks.json"),
     "https://issuer.example.com/.well-known/jwks.json"
   );
-  assert.equal(cleanHttpsUrl("https://issuer.example.com:8443/keys?x=1"), "https://issuer.example.com:8443/keys?x=1");
+  assert.equal(cleanHttpsUrl("https://issuer.example.com:8443/keys?x=1"), null);
   for (const value of [
     "http://issuer.example.com",
     "https://user:pass@issuer.example.com",
@@ -138,6 +138,12 @@ test("cleanHttpsUrl accepts plain https and refuses the rest", () => {
     "https://issuer .example.com",
     "issuer.example.com",
     "javascript:alert(1)",
+    "https://localhost/keys",
+    "https://127.0.0.1/keys",
+    "https://10.0.0.5/keys",
+    "https://[::1]/keys",
+    "https://metadata.google.internal/computeMetadata/v1/",
+    "https://service.internal/keys",
     "",
     null,
   ]) {

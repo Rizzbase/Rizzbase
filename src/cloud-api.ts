@@ -1,8 +1,8 @@
 // Typed client for the Rizzbase mini cloud API (api.rizzbase.tech).
 // Shaped like src/studio-api.ts: one module, plain functions, typed results.
-// The browser holds the account API key (never the password) in
-// localStorage; sign up and log in each answer with a fresh key and every
-// later call sends it in the X-Api-Key header, exactly like the SDKs.
+// The dashboard session lives in an httpOnly cookie set by the API,
+// never in script readable storage. Local storage holds only the
+// email and a non secret signed in marker for route guards.
 
 export interface CloudUser {
   id: string
@@ -116,27 +116,36 @@ export class CloudApiError extends Error {
   }
 }
 
+// Pinned in code. A stored override could send session traffic to
+// another server, so no override is read ever again.
 const DEFAULT_API_BASE = "https://api.rizzbase.tech"
-const API_BASE_STORAGE = "rizzbase-cloud-api-base"
 const KEY_STORAGE = "rizzbase-cloud-key"
 const EMAIL_STORAGE = "rizzbase-cloud-email"
+const SESSION_MARKER = "cookie"
 
 export function cloudApiBase(): string {
-  const override = localStorage.getItem(API_BASE_STORAGE)
-  return (override || DEFAULT_API_BASE).replace(/\/+$/, "")
+  return DEFAULT_API_BASE
 }
 
 export function getStoredCloudKey(): string | null {
-  return localStorage.getItem(KEY_STORAGE)
+  const stored = localStorage.getItem(KEY_STORAGE)
+  if (!stored) return null
+  // Sessions stored by older builds were raw tokens. They still work
+  // as header auth until the next login replaces them with the
+  // cookie marker, so nobody is signed out by this change.
+  return stored
 }
 
 export function getStoredCloudEmail(): string | null {
   return localStorage.getItem(EMAIL_STORAGE)
 }
 
-export function storeCloudSession(email: string, apiKey: string): void {
-  localStorage.setItem(KEY_STORAGE, apiKey)
+export function storeCloudSession(email: string, _apiKey?: string): void {
+  // The token itself is in the httpOnly cookie. Only the marker rests
+  // here, so script injection finds nothing worth stealing.
+  localStorage.setItem(KEY_STORAGE, SESSION_MARKER)
   localStorage.setItem(EMAIL_STORAGE, email)
+  localStorage.removeItem("rizzbase-cloud-api-base")
 }
 
 export function clearCloudSession(): void {
@@ -186,9 +195,10 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   if (options.body !== undefined) headers["Content-Type"] = "application/json"
   if (auth) {
     const key = getStoredCloudKey()
-    if (key) headers["X-Api-Key"] = key
+    if (key && key !== SESSION_MARKER) headers["X-Api-Key"] = key
   }
   const response = await fetch(`${cloudApiBase()}${path}`, {
+    credentials: "include",
     method: options.method ?? "GET",
     headers,
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
@@ -338,10 +348,10 @@ export async function downloadFile(
 ): Promise<DownloadedProjectFile> {
   const key = getStoredCloudKey()
   const headers: Record<string, string> = {}
-  if (key) headers["X-Api-Key"] = key
+  if (key && key !== SESSION_MARKER) headers["X-Api-Key"] = key
   const response = await fetch(
     `${cloudApiBase()}/projects/${encodeURIComponent(projectId)}/file`,
-    { headers },
+    { headers, credentials: "include" },
   )
   if (!response.ok) {
     if (response.status === 401) handleUnauthorized(true)
@@ -367,10 +377,10 @@ export async function pushFile(
   const headers: Record<string, string> = {
     "X-Expected-Version": String(expectedVersion),
   }
-  if (key) headers["X-Api-Key"] = key
+  if (key && key !== SESSION_MARKER) headers["X-Api-Key"] = key
   const response = await fetch(
     `${cloudApiBase()}/projects/${encodeURIComponent(projectId)}/file`,
-    { method: "PUT", headers, body: file },
+    { method: "PUT", headers, body: file, credentials: "include" },
   )
   if (!response.ok) {
     if (response.status === 401) handleUnauthorized(true)
@@ -503,7 +513,7 @@ export async function exportProject(projectId: string): Promise<Blob> {
   const key = getStoredCloudKey()
   const response = await fetch(
     `${cloudApiBase()}/projects/${encodeURIComponent(projectId)}/export`,
-    { headers: key ? { "X-Api-Key": key } : {} },
+    { headers: key && key !== SESSION_MARKER ? { "X-Api-Key": key } : {}, credentials: "include" },
   )
   if (!response.ok) {
     if (response.status === 401) handleUnauthorized(true)
@@ -760,10 +770,10 @@ export async function listObjects(projectId: string): Promise<CloudObject[]> {
 export async function downloadObject(projectId: string, objectId: string): Promise<Blob> {
   const key = getStoredCloudKey()
   const headers: Record<string, string> = {}
-  if (key) headers["X-Api-Key"] = key
+  if (key && key !== SESSION_MARKER) headers["X-Api-Key"] = key
   const response = await fetch(
     `${cloudApiBase()}/projects/${encodeURIComponent(projectId)}/objects/${encodeURIComponent(objectId)}`,
-    { headers },
+    { headers, credentials: "include" },
   )
   if (!response.ok) {
     if (response.status === 401) handleUnauthorized(true)
@@ -1203,7 +1213,7 @@ export async function exportProjectStream(projectId: string): Promise<Blob> {
   const key = getStoredCloudKey()
   const response = await fetch(
     `${cloudApiBase()}/projects/${encodeURIComponent(projectId)}/export/stream`,
-    { headers: key ? { "X-Api-Key": key } : {} },
+    { headers: key && key !== SESSION_MARKER ? { "X-Api-Key": key } : {}, credentials: "include" },
   )
   if (!response.ok) {
     if (response.status === 401) handleUnauthorized(true)

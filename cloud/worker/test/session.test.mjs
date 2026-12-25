@@ -51,7 +51,7 @@ function fakeEnv() {
                 sessions.push({ id: args[0], user_id: args[1], token_hash: args[2], expires_at: args[3], revoked_at: null });
               } else if (sql.startsWith("UPDATE sessions SET revoked_at")) {
                 for (const row of sessions) {
-                  if (row.user_id === args[0] || row.id === args[0]) row.revoked_at = "now";
+                  if ((row.user_id === args[0] && row.id !== args[1]) || row.id === args[0]) row.revoked_at = "now";
                 }
               }
               return { meta: { changes: 1 } };

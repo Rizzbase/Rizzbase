@@ -18,8 +18,24 @@ CREATE TABLE api_keys (
   name TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   last_used_at TEXT,
-  revoked_at TEXT
+  revoked_at TEXT,
+  expires_at TEXT
 );
+
+-- Short lived quota reservations. A write first claims its byte delta
+-- with one conditional insert that counts every retained byte plus
+-- live reservations, so parallel writes cannot race past the limit.
+-- The row is deleted once the real bytes are counted; expiry cleans
+-- up after a crashed request.
+CREATE TABLE storage_reservations (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users (id),
+  size_bytes INTEGER NOT NULL,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_storage_reservations_user
+  ON storage_reservations (user_id, expires_at);
 
 CREATE TABLE projects (
   id TEXT PRIMARY KEY,

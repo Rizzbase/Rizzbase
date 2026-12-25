@@ -3,7 +3,8 @@ import { randomBytes } from "node:crypto";
 import test from "node:test";
 import worker from "../src/index.ts";
 
-const ACCOUNT_KEY = `rzb_${randomBytes(32).toString("hex")}`;
+// Management actions need a dashboard session, not an account key.
+const ACCOUNT_KEY = `rzb_sess_${randomBytes(32).toString("hex")}`;
 const hash = async (value) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))]
     .map((byte) => byte.toString(16).padStart(2, "0"))
@@ -37,6 +38,9 @@ function fakeEnv() {
             async first() {
               if (sql.includes("FROM project_keys WHERE key_hash")) {
                 return keys.find((key) => key.key_hash === args[0] && !key.revoked_at) ?? null;
+              }
+              if (sql.includes("FROM sessions")) {
+                return args[0] === ACCOUNT_HASH ? { id: "sess-account", user_id: "u1" } : null;
               }
               if (sql.includes("FROM api_keys")) {
                 return args[0] === ACCOUNT_HASH ? { id: "account", user_id: "u1" } : null;

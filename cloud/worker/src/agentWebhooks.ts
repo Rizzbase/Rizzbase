@@ -1,4 +1,5 @@
 // Scoped agent access and signed metadata webhooks.
+import { cleanHttpsUrl } from "./edge.ts";
 //
 // Agent keys can read MCP metadata only. They cannot use project routes,
 // billing checkout, export, delete or key management. Optional project
@@ -29,7 +30,8 @@ export const MCP_TOOL_SCOPES: Record<string, AgentScope> = {
 };
 
 export function cleanAgentScopes(value: unknown): AgentScope[] | null {
-  if (value === undefined) return [...AGENT_SCOPES];
+  // No scopes named means no scopes granted, never every scope.
+  if (value === undefined) return null;
   if (!Array.isArray(value) || value.length === 0 || value.length > AGENT_SCOPES.length) {
     return null;
   }
@@ -126,46 +128,10 @@ export function parseWebhookEvents(value: string): WebhookEvent[] {
   }
 }
 
-function privateIpv4(hostname: string): boolean {
-  const parts = hostname.split(".");
-  if (parts.length !== 4 || parts.some((part) => !/^\d+$/.test(part))) return false;
-  const nums = parts.map(Number);
-  if (nums.some((num) => num < 0 || num > 255)) return true;
-  const [a, b] = nums;
-  return (
-    a === 0 || a === 10 || a === 127 ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 100 && b >= 64 && b <= 127) ||
-    a >= 224
-  );
-}
-
 export function cleanWebhookUrl(value: unknown): string | null {
-  if (typeof value !== "string" || value.length > 2048) return null;
-  let url: URL;
-  try {
-    url = new URL(value.trim());
-  } catch {
-    return null;
-  }
-  const host = url.hostname.toLowerCase();
-  if (
-    url.protocol !== "https:" ||
-    url.username ||
-    url.password ||
-    !host.includes(".") ||
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host.endsWith(".local") ||
-    host.endsWith(".internal") ||
-    host.includes(":") ||
-    privateIpv4(host)
-  ) {
-    return null;
-  }
-  return url.toString();
+  // Same public https rule as JWKS addresses: standard port only, no
+  // local names, no private or reserved address literals.
+  return cleanHttpsUrl(value);
 }
 
 export interface ChangeEventPayload {

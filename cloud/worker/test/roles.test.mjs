@@ -14,8 +14,8 @@ async function hash(key) {
 }
 
 const KEYS = {
-  owner: "rzb_" + "aa".repeat(32),
-  editor: "rzb_" + "bb".repeat(32),
+  owner: "rzb_sess_" + "aa".repeat(32),
+  editor: "rzb_sess_" + "bb".repeat(32),
   viewer: "rzb_" + "cc".repeat(32),
   outsider: "rzb_" + "dd".repeat(32),
 };
@@ -52,7 +52,7 @@ function fakeEnv() {
         bind(...args) {
           return {
             async first() {
-              if (sql.includes("FROM api_keys")) {
+              if (sql.includes("FROM sessions") || sql.includes("FROM api_keys")) {
                 const name = HASHES[args[0]];
                 return name ? { id: "k-" + name, user_id: USERS[name].id } : null;
               }

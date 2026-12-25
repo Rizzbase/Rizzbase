@@ -56,7 +56,7 @@ function fakeEnv() {
       } else if (sql.startsWith("UPDATE users SET password_hash = ?, must_change_password = 0")) {
         const u = users.find(x => x.id === args[1]); if (u) { u.password_hash = args[0]; u.must_change_password = 0; u.temp_password_expires_at = null; }
       } else if (sql.startsWith("UPDATE sessions SET revoked_at")) {
-        for (const row of sessions) if (row.user_id === args[0] || row.id === args[0]) row.revoked_at = "now";
+        for (const row of sessions) if ((row.user_id === args[0] && row.id !== args[1]) || row.id === args[0]) row.revoked_at = "now";
       }
       return { meta: { changes: 1 } };
     },
