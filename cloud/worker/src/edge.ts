@@ -135,8 +135,43 @@ export function cleanProviderName(value: unknown): string | null {
   return /^[a-z][a-z0-9_-]{0,31}$/.test(name) ? name : null;
 }
 
-// Only plain https URLs pass. Embedded credentials and fragments are
-// refused, and the returned value is the normalized form.
+// Only public https URLs pass: no credentials, fragment, non standard
+// port, local name, or private or reserved address literal. A public
+// name can still resolve inward in theory, so callers also fetch with
+// manual redirects, a timeout and a response size cap.
+export function isPublicHttpsHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, "");
+  if (!host.includes(".") || host.includes("_") || host.includes(":")) return false;
+  if (host === "localhost" || host.endsWith(".localhost") ||
+      host.endsWith(".local") || host.endsWith(".internal") ||
+      host.endsWith(".home") || host.endsWith(".lan") ||
+      host === "metadata.google.internal") return false;
+  const parts = host.split(".");
+  if (parts.length === 4 && parts.every((part) => /^\d+$/.test(part))) {
+    const nums = parts.map(Number);
+    if (nums.some((num) => num > 255)) return false;
+    const [a, b, c] = nums;
+    return !(
+      a === 0 || a === 10 || a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 0 && c === 0) ||
+      (a === 192 && b === 0 && c === 2) ||
+      (a === 192 && b === 88 && c === 99) ||
+      (a === 192 && b === 168) ||
+      (a === 198 && (b === 18 || b === 19)) ||
+      (a === 198 && b === 51 && c === 100) ||
+      (a === 203 && b === 0 && c === 113) ||
+      a >= 224
+    );
+  }
+  // Numeric forms that are not plain dotted quads are refused, so an
+  // encoded address cannot slip past the literal checks above.
+  if (/^[0-9.]+$/.test(host) || /^0x[0-9a-f.]+$/.test(host)) return false;
+  return /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(host);
+}
+
 export function cleanHttpsUrl(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const text = value.trim();
@@ -150,7 +185,8 @@ export function cleanHttpsUrl(value: unknown): string | null {
   }
   if (url.protocol !== "https:") return null;
   if (url.username !== "" || url.password !== "") return null;
-  if (url.hostname === "" || url.hostname.includes("_")) return null;
+  if (url.port !== "" && url.port !== "443") return null;
+  if (!isPublicHttpsHost(url.hostname)) return null;
   if (url.hash !== "") return null;
   return url.href;
 }
@@ -216,7 +252,14 @@ export type ExternalJwtResult =
 
 export type JwksFetch = (
   url: string
-) => Promise<{ ok: boolean; status?: number; json: () => Promise<unknown> }>;
+) => Promise<{
+  ok: boolean;
+  status?: number;
+  json: () => Promise<unknown>;
+  text?: () => Promise<string>;
+}>;
+
+const MAX_JWKS_BYTES = 256 * 1024;
 
 // RS256 only, with the signing key chosen by kid from the provider JWKS.
 // Claims are read only after the signature proves the token is genuine.
@@ -244,9 +287,18 @@ export async function verifyExternalJwt(
 
   let jwks: unknown;
   try {
-    const response = await (fetchFn ?? ((url: string) => fetch(url)))(jwksUrl);
+    const response = await (fetchFn ?? ((url: string) =>
+      fetch(url, { redirect: "manual", signal: AbortSignal.timeout(5000) })))(jwksUrl);
     if (!response.ok) return { ok: false, reason: "jwks_fetch_failed" };
-    jwks = await response.json();
+    if (response.text) {
+      const text = await response.text();
+      if (text.length > MAX_JWKS_BYTES) {
+        return { ok: false, reason: "jwks_fetch_failed" };
+      }
+      jwks = JSON.parse(text) as unknown;
+    } else {
+      jwks = await response.json();
+    }
   } catch {
     return { ok: false, reason: "jwks_fetch_failed" };
   }

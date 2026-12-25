@@ -70,7 +70,7 @@ function fakeEnv() {
       } else if (sql.startsWith("UPDATE admin_invites SET used_at")) {
         const i = invites.find(x => x.id === args[0]); if (i) i.used_at = "now";
       } else if (sql.startsWith("UPDATE sessions SET revoked_at")) {
-        for (const x of sessions) if (x.user_id === args[0]) x.revoked_at = "now";
+        for (const x of sessions) if (x.user_id === args[0] && x.id !== args[1]) x.revoked_at = "now";
       } else if (sql.startsWith("INSERT INTO sessions")) {
         sessions.push({ id: args[0], user_id: args[1], token_hash: args[2], revoked_at: null });
       } else if (sql.startsWith("UPDATE users SET password_hash")) {

@@ -40,7 +40,7 @@ function fakeEnv() {
               }
               else if (sql.startsWith("UPDATE users SET email_verified_at")) { const u = users.find((x) => x.id === args[0]); if (u && !u.email_verified_at) u.email_verified_at = "now"; }
               else if (sql.startsWith("UPDATE users SET password_hash")) { const u = users.find((x) => x.id === args[1]); if (u) u.password_hash = args[0]; }
-              else if (sql.startsWith("UPDATE sessions SET revoked_at")) { for (const r of sessions) if (r.user_id === args[0] || r.id === args[0]) r.revoked_at = "now"; }
+              else if (sql.startsWith("UPDATE sessions SET revoked_at")) { for (const r of sessions) if ((r.user_id === args[0] && r.id !== args[1]) || r.id === args[0]) r.revoked_at = "now"; }
               return { meta: { changes: 1 } };
             },
           };

@@ -254,11 +254,17 @@ function projectJson(row: ProjectRow): Record<string, unknown> {
   };
 }
 
+const MAX_JSON_BODY_BYTES = 16 * 1024 * 1024;
+
 async function readJsonBody(
   request: Request
 ): Promise<Record<string, unknown> | null> {
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_JSON_BODY_BYTES) return null;
   try {
-    const body = (await request.json()) as unknown;
+    const text = await request.text();
+    if (text.length > MAX_JSON_BODY_BYTES) return null;
+    const body = JSON.parse(text) as unknown;
     if (typeof body !== "object" || body === null || Array.isArray(body)) {
       return null;
     }
@@ -342,7 +348,22 @@ async function authenticate(
   request: Request,
   env: Env
 ): Promise<AuthContext | Response> {
-  const rawKey = request.headers.get("X-Api-Key");
+  const cookieToken = (request.headers.get("Cookie") ?? "")
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith("rzb_session="))
+    ?.slice("rzb_session=".length);
+  const rawKey = request.headers.get("X-Api-Key") ||
+    (cookieToken ? decodeURIComponent(cookieToken) : null);
+  // Cookie auth is ambient, so a mutating call must come from a named
+  // dashboard origin. Header key auth is not ambient and needs no such
+  // check. SameSite Lax already blocks cross site posts; this is the
+  // second lock.
+  if (!request.headers.get("X-Api-Key") && cookieToken &&
+      request.method !== "GET" && request.method !== "HEAD" &&
+      !ALLOWED_ORIGINS.includes(request.headers.get("Origin") ?? "")) {
+    return jsonError(403, "FORBIDDEN", "That origin cannot use a dashboard session.");
+  }
   if (!rawKey) {
     return jsonError(
       401,
@@ -499,10 +520,14 @@ async function authenticate(
     };
   }
   const row = await env.DB.prepare(
-    "SELECT id, user_id FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL"
-  )
+    "SELECT id, user_id FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > datetime('now'))"
+  ).bind(keyHash).first<{ id: string; user_id: string }>().catch(async () =>
+    // Before migration 0016 the column is absent; fall back once.
+    env.DB.prepare(
+      "SELECT id, user_id FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL"
+    )
     .bind(keyHash)
-    .first<{ id: string; user_id: string }>();
+    .first<{ id: string; user_id: string }>());
 
   if (!row) {
     return jsonError(401, "INVALID_API_KEY", "That API key is not active.");
@@ -712,6 +737,8 @@ async function downloadProjectFile(
     status: 200,
     headers: {
       "content-type": "application/octet-stream",
+      "content-disposition": "attachment",
+      "x-content-type-options": "nosniff",
       "content-length": String(object.size),
       "X-Project-Version": String(row.version),
     },
@@ -760,10 +787,11 @@ async function uploadProjectFile(
     );
   }
 
-  const projectedTotal =
-    (await storageUsedBytes(env, row.user_id)) - row.size_bytes + bytes.byteLength;
   const ownerLimits = limitsFor(await loadEntitlement(env, row.user_id));
-  if (projectedTotal > ownerLimits.storageLimitBytes) {
+  const reservation = await reserveStorage(
+    env, row.user_id, bytes.byteLength - row.size_bytes,
+    ownerLimits.storageLimitBytes);
+  if (reservation === null) {
     return jsonError(
       403,
       "STORAGE_LIMIT_REACHED",
@@ -780,6 +808,7 @@ async function uploadProjectFile(
     .bind(row.id, row.version)
     .run();
   if ((claim.meta.changes ?? 0) === 0) {
+    await releaseStorage(env, reservation);
     return jsonError(
       409,
       "VERSION_CONFLICT",
@@ -793,6 +822,7 @@ async function uploadProjectFile(
   )
     .bind(bytes.byteLength, row.id)
     .run();
+  await releaseStorage(env, reservation);
 
   return json({
     project: {
@@ -908,8 +938,9 @@ async function uploadPack(
   // storage allowance like every other stored byte. Checked before any
   // bytes land in R2, so a refused pack costs nothing to store.
   const ownerLimits = limitsFor(await loadEntitlement(env, row.user_id));
-  if ((await storageUsedBytes(env, row.user_id)) + bytes.byteLength >
-      ownerLimits.storageLimitBytes) {
+  const reservation = await reserveStorage(
+    env, row.user_id, bytes.byteLength, ownerLimits.storageLimitBytes);
+  if (reservation === null) {
     return jsonError(
       403,
       "STORAGE_LIMIT_REACHED",
@@ -929,6 +960,7 @@ async function uploadPack(
     .bind(row.id, row.version)
     .run();
   if ((claim.meta.changes ?? 0) === 0) {
+    await releaseStorage(env, reservation);
     await env.PROJECTS.delete(r2Key).catch(() => {});
     return jsonError(
       409,
@@ -952,6 +984,7 @@ async function uploadPack(
     )
     .run();
 
+  await releaseStorage(env, reservation);
   await emitChangeEvent(env, auth!, {
     projectId: row.id,
     type: "pack.created",
@@ -1047,6 +1080,8 @@ async function downloadPack(
     status: 200,
     headers: {
       "content-type": "application/octet-stream",
+      "content-disposition": "attachment",
+      "x-content-type-options": "nosniff",
       "content-length": String(object.size),
       "X-Pack-Version": String(pack.version),
       "X-Base-Version": String(pack.base_version),
@@ -1111,14 +1146,56 @@ async function storageUsedBytes(env: Env, userId: string): Promise<number> {
       .catch(() => null);
     return row?.total ?? 0;
   };
-  const [files, objects, records, packs, sites] = await Promise.all([
+  const [files, objects, records, packs, sites, reserved] = await Promise.all([
     sum("SELECT COALESCE(SUM(size_bytes), 0) AS total FROM projects WHERE user_id = ?"),
     sum("SELECT COALESCE(SUM(size_bytes), 0) AS total FROM storage_objects WHERE user_id = ?"),
     sum("SELECT COALESCE(SUM(r.size_bytes), 0) AS total FROM project_records r JOIN projects p ON p.id = r.project_id WHERE p.user_id = ?"),
     sum("SELECT COALESCE(SUM(c.size_bytes), 0) AS total FROM change_packs c JOIN projects p ON p.id = c.project_id WHERE p.user_id = ?"),
     sum("SELECT COALESCE(SUM(d.total_bytes), 0) AS total FROM site_deploys d JOIN projects p ON p.id = d.project_id WHERE p.user_id = ?"),
+    sum("SELECT COALESCE(SUM(size_bytes), 0) AS total FROM storage_reservations WHERE user_id = ? AND expires_at > datetime('now')"),
   ]);
-  return files + objects + records + packs + sites;
+  return files + objects + records + packs + sites + reserved;
+}
+
+// Atomically claim a positive byte delta against the owner allowance.
+// One conditional insert counts retained bytes and live reservations
+// in the same statement, so parallel writes cannot all pass a read
+// then write check. Returns a reservation id, "none" when no claim is
+// needed, or null when the allowance would be exceeded. Before
+// migration 0016 the table is absent and this fails soft to the old
+// read check, which the caller already made.
+async function reserveStorage(
+  env: Env, ownerId: string, deltaBytes: number, limitBytes: number
+): Promise<string | null> {
+  if (deltaBytes <= 0) return "none";
+  const id = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+  try {
+    const result = await env.DB.prepare(
+      `INSERT INTO storage_reservations (id, user_id, size_bytes, expires_at)
+       SELECT ?, ?, ?, ?
+       WHERE (
+         (SELECT COALESCE(SUM(size_bytes), 0) FROM projects WHERE user_id = ?) +
+         (SELECT COALESCE(SUM(size_bytes), 0) FROM storage_objects WHERE user_id = ?) +
+         (SELECT COALESCE(SUM(r.size_bytes), 0) FROM project_records r JOIN projects p ON p.id = r.project_id WHERE p.user_id = ?) +
+         (SELECT COALESCE(SUM(c.size_bytes), 0) FROM change_packs c JOIN projects p ON p.id = c.project_id WHERE p.user_id = ?) +
+         (SELECT COALESCE(SUM(d.total_bytes), 0) FROM site_deploys d JOIN projects p ON p.id = d.project_id WHERE p.user_id = ?) +
+         (SELECT COALESCE(SUM(size_bytes), 0) FROM storage_reservations WHERE user_id = ? AND expires_at > datetime('now')) +
+         ?
+       ) <= ?`
+    ).bind(id, ownerId, deltaBytes, expiresAt,
+      ownerId, ownerId, ownerId, ownerId, ownerId, ownerId,
+      deltaBytes, limitBytes).run();
+    return (result.meta.changes ?? 0) > 0 ? id : null;
+  } catch {
+    return "none";
+  }
+}
+
+async function releaseStorage(env: Env, reservationId: string | null): Promise<void> {
+  if (!reservationId || reservationId === "none") return;
+  await env.DB.prepare("DELETE FROM storage_reservations WHERE id = ?")
+    .bind(reservationId).run().catch(() => {});
 }
 
 async function putObject(
@@ -1158,6 +1235,13 @@ async function putObject(
   if (!decision.ok) {
     return jsonError(decision.status, decision.code, decision.message);
   }
+  const reservation = await reserveStorage(
+    env, project.user_id, bytes.byteLength - (existing?.size_bytes ?? 0),
+    limitsFor(await loadEntitlement(env, project.user_id)).storageLimitBytes);
+  if (reservation === null) {
+    return jsonError(403, "STORAGE_LIMIT_REACHED",
+      "This object would take the account past its storage allowance.");
+  }
   const r2Key = objectR2Key(project.user_id, project.id, objectId);
   await env.PROJECTS.put(r2Key, bytes);
   await env.DB.prepare(
@@ -1166,6 +1250,7 @@ async function putObject(
     .bind(objectId, project.id, project.user_id, r2Key, bytes.byteLength, sha256)
     .run();
   const row = await loadObject(env, userId, project.id, objectId);
+  await releaseStorage(env, reservation);
   await emitChangeEvent(env, auth!, {
     projectId: project.id,
     type: existing ? "object.updated" : "object.created",
@@ -1579,6 +1664,7 @@ interface IssuedKey {
   name: string;
   apiKey: string;
   createdAt: string | undefined;
+  expiresAt?: string;
 }
 
 // Creates one API key row for the user and returns the plain key. The plain
@@ -1595,11 +1681,13 @@ async function issueApiKey(
   const keyHash = await hashApiKey(plainKey);
   const id = crypto.randomUUID();
 
+  const expiresAt = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString();
   await env.DB.prepare(
-    "INSERT INTO api_keys (id, user_id, key_hash, name) VALUES (?, ?, ?, ?)"
-  )
-    .bind(id, userId, keyHash, name)
-    .run();
+    "INSERT INTO api_keys (id, user_id, key_hash, name, expires_at) VALUES (?, ?, ?, ?, ?)"
+  ).bind(id, userId, keyHash, name, expiresAt).run().catch(async () =>
+    env.DB.prepare(
+      "INSERT INTO api_keys (id, user_id, key_hash, name) VALUES (?, ?, ?, ?)"
+    ).bind(id, userId, keyHash, name).run());
 
   const row = await env.DB.prepare(
     "SELECT created_at FROM api_keys WHERE id = ?"
@@ -1607,7 +1695,7 @@ async function issueApiKey(
     .bind(id)
     .first<{ created_at: string }>();
 
-  return { id, name, apiKey: plainKey, createdAt: row?.created_at };
+  return { id, name, apiKey: plainKey, createdAt: row?.created_at, expiresAt };
 }
 
 async function createApiKey(
@@ -1617,6 +1705,17 @@ async function createApiKey(
   auth: AuthContext | null
 ): Promise<Response> {
   const { userId } = auth!;
+  // An account key must never mint more account keys. Only a live
+  // dashboard session creates keys, and active keys are capped.
+  if (!auth!.sessionId) {
+    return jsonError(403, "FORBIDDEN", "Sign in to the dashboard to create API keys.");
+  }
+  const active = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM api_keys WHERE user_id = ? AND revoked_at IS NULL"
+  ).bind(userId).first<{ n: number }>();
+  if ((active?.n ?? 0) >= 10) {
+    return jsonError(403, "KEY_LIMIT_REACHED", "Revoke an old API key before creating another. The limit is 10 active keys.");
+  }
   const body = await readJsonBody(request);
   let name = "Untitled key";
   if (body && body.name !== undefined) {
@@ -2040,14 +2139,16 @@ async function bucketRateLimited(
   request: Request,
   env: Env,
   bucket: string,
-  limit: number
+  limit: number,
+  windowSeconds = 60,
+  subject?: string
 ): Promise<boolean> {
-  const address =
+  const address = subject ??
     request.headers.get("CF-Connecting-IP") ??
     request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ??
     "unknown";
   const bucketHash = await hashApiKey(`${bucket}:${address}`);
-  const windowStart = Math.floor(Date.now() / 60000);
+  const windowStart = Math.floor(Date.now() / (windowSeconds * 1000));
   await env.DB.prepare(
     "INSERT INTO direct_rate_limits (bucket_hash, window_start, request_count) VALUES (?, ?, 1) ON CONFLICT (bucket_hash, window_start) DO UPDATE SET request_count = request_count + 1"
   )
@@ -2058,7 +2159,16 @@ async function bucketRateLimited(
   )
     .bind(bucketHash, windowStart)
     .first<{ request_count: number }>();
+  if (Math.random() < 0.01) {
+    await env.DB.prepare(
+      "DELETE FROM direct_rate_limits WHERE window_start < ?"
+    ).bind(Math.floor(Date.now() / 60000) - 10080).run().catch(() => {});
+  }
   return (row?.request_count ?? 0) > limit;
+}
+
+function rateLimited(): Response {
+  return jsonError(429, "RATE_LIMITED", "Too many attempts. Wait a few minutes and try again.");
 }
 
 async function recordQuotaAllows(
@@ -2090,7 +2200,9 @@ async function createRecord(
   const denied = await enforceRecordRule(env, project, auth!, "create");
   if (denied) return denied;
   const sizeBytes = new TextEncoder().encode(sealed).byteLength;
-  if (!(await recordQuotaAllows(env, project, sizeBytes, 0))) {
+  const reservation = await reserveStorage(env, project.user_id, sizeBytes,
+    limitsFor(await loadEntitlement(env, project.user_id)).storageLimitBytes);
+  if (reservation === null) {
     return jsonError(403, "STORAGE_LIMIT_REACHED", "This record would take the account past its storage allowance.");
   }
   const id = crypto.randomUUID();
@@ -2101,8 +2213,10 @@ async function createRecord(
       .bind(id, project.id, collection, recordId, sealed, sizeBytes, auth!.projectKeyType ? auth!.keyId : null, auth!.appUserId ?? null)
       .run();
   } catch {
+    await releaseStorage(env, reservation);
     return jsonError(409, "RECORD_EXISTS", "That record already exists. Publishable keys cannot replace records.");
   }
+  await releaseStorage(env, reservation);
   const row = await env.DB.prepare(
     "SELECT id, project_id, collection, record_id, sealed, size_bytes, version, owner_app_user_id, created_at, updated_at FROM project_records WHERE id = ?"
   )
@@ -2159,7 +2273,10 @@ async function putRecord(
     );
   }
   const sizeBytes = new TextEncoder().encode(sealed).byteLength;
-  if (!(await recordQuotaAllows(env, project, sizeBytes, existing?.size_bytes ?? 0))) {
+  const reservation = await reserveStorage(env, project.user_id,
+    sizeBytes - (existing?.size_bytes ?? 0),
+    limitsFor(await loadEntitlement(env, project.user_id)).storageLimitBytes);
+  if (reservation === null) {
     return jsonError(403, "STORAGE_LIMIT_REACHED", "This record would take the account past its storage allowance.");
   }
   if (!existing) {
@@ -2176,9 +2293,11 @@ async function putRecord(
       .bind(sealed, sizeBytes, existing.id, existing.version)
       .run();
     if ((result.meta.changes ?? 0) === 0) {
+      await releaseStorage(env, reservation);
       return jsonError(409, "VERSION_CONFLICT", "The record changed since you pulled it.");
     }
   }
+  await releaseStorage(env, reservation);
   const row = await env.DB.prepare(
     "SELECT id, project_id, collection, record_id, sealed, size_bytes, version, owner_app_user_id, created_at, updated_at FROM project_records WHERE project_id = ? AND collection = ? AND record_id = ?"
   )
@@ -3287,6 +3406,9 @@ async function signup(
   // already hold an account with a temporary password; a sign up here
   // could otherwise claim an approved or admin email first.
   if (cloudGateActive(env)) return cloudGateError();
+  if (await bucketRateLimited(request, env, "auth:signup:ip", 5, 3600)) {
+    return rateLimited();
+  }
   const body = await readJsonBody(request);
   const email = body ? cleanEmail(body.email) : null;
   const password = body ? cleanPassword(body.password) : null;
@@ -3361,11 +3483,21 @@ async function signup(
   const session = await issueSession(env, id);
   const verifyToken = await issueAuthToken(env, id, "verify");
   const verificationEmailSent = await sendAuthEmail(env, email, "verify", verifyToken);
-  return json({
+  return withSessionCookie(json({
     user: userJson(row!), key: session, session, defaultKey, verificationEmailSent,
-  }, 201);
+  }, 201), session.apiKey);
 }
 
+
+function sessionCookie(token: string): string {
+  return `rzb_session=${encodeURIComponent(token)}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${30 * 24 * 60 * 60}`;
+}
+
+function withSessionCookie(response: Response, token: string): Response {
+  const stamped = new Response(response.body, response);
+  stamped.headers.append("Set-Cookie", sessionCookie(token));
+  return stamped;
+}
 
 async function issueSession(env: Env, userId: string) {
   await env.DB.prepare(
@@ -3406,6 +3538,10 @@ async function login(
   if (!email || password === null) {
     return invalid();
   }
+  if (await bucketRateLimited(request, env, "auth:login:ip", 30, 900) ||
+      await bucketRateLimited(request, env, "auth:login:email", 10, 900, email)) {
+    return rateLimited();
+  }
 
   const row = await env.DB.prepare(
     "SELECT id, email, password_hash, created_at, email_verified_at, must_change_password, temp_password_expires_at FROM users WHERE email = ?"
@@ -3439,7 +3575,7 @@ async function login(
   // token and creates no API key, so the keys list only ever holds keys
   // the user created on purpose.
   const key = await issueSession(env, row.id);
-  return json({ user: userJson(row), key, session: key });
+  return withSessionCookie(json({ user: userJson(row), key, session: key }), key.apiKey);
 }
 
 async function logout(
@@ -3455,7 +3591,11 @@ async function logout(
       .bind(auth.sessionId)
       .run();
   }
-  return json({ ok: true });
+  const response = json({ ok: true });
+  const stamped = new Response(response.body, response);
+  stamped.headers.append("Set-Cookie",
+    "rzb_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0");
+  return stamped;
 }
 
 async function me(
@@ -3492,6 +3632,9 @@ async function changePassword(
   await env.DB.prepare(
     "UPDATE users SET password_hash = ?, must_change_password = 0, temp_password_expires_at = NULL WHERE id = ?"
   ).bind(await hashPassword(next), row.id).run();
+  await env.DB.prepare(
+    "UPDATE sessions SET revoked_at = datetime('now') WHERE user_id = ? AND id != ? AND revoked_at IS NULL"
+  ).bind(row.id, auth.sessionId).run().catch(() => {});
   await audit(env, null, row.id, "password.changed", null,
     row.must_change_password ? "temporary password replaced" : null);
   return json({ ok: true, user: userJson({ ...row, must_change_password: 0 }) });
@@ -3500,6 +3643,7 @@ async function changePassword(
 async function verifyEmail(
   request: Request, env: Env, _params: Record<string, string>, _auth: AuthContext | null
 ): Promise<Response> {
+  if (await bucketRateLimited(request, env, "auth:verify:ip", 20, 3600)) return rateLimited();
   const body = await readJsonBody(request);
   const userId = await consumeAuthToken(env, body?.token, "verify");
   if (!userId) {
@@ -3515,8 +3659,11 @@ async function verifyEmail(
 }
 
 async function resendVerification(
-  _request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+  request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
 ): Promise<Response> {
+  if (await bucketRateLimited(request, env, "auth:resend:user", 3, 3600, auth!.userId)) {
+    return rateLimited();
+  }
   const row = await env.DB.prepare(
     "SELECT id, email, created_at, email_verified_at FROM users WHERE id = ?"
   ).bind(auth!.userId).first<UserRow>();
@@ -3534,7 +3681,11 @@ async function forgotPassword(
   const email = body ? cleanEmail(body.email) : null;
   // One answer either way, so this route never reveals which emails
   // hold accounts. A token and email happen only for a real account.
-  if (email) {
+  const ipLimited = await bucketRateLimited(request, env, "auth:forgot:ip", 10, 3600);
+  const emailLimited = email
+    ? await bucketRateLimited(request, env, "auth:forgot:email", 3, 3600, email)
+    : false;
+  if (email && !ipLimited && !emailLimited) {
     const row = await env.DB.prepare(
       "SELECT id, email, created_at, email_verified_at FROM users WHERE email = ?"
     ).bind(email).first<UserRow>();
@@ -3549,6 +3700,7 @@ async function forgotPassword(
 async function resetPassword(
   request: Request, env: Env, _params: Record<string, string>, _auth: AuthContext | null
 ): Promise<Response> {
+  if (await bucketRateLimited(request, env, "auth:reset:ip", 20, 3600)) return rateLimited();
   const body = await readJsonBody(request);
   const password = body ? cleanPassword(body.password) : null;
   if (!password) {
@@ -3564,12 +3716,17 @@ async function resetPassword(
   await env.DB.prepare(
     "UPDATE users SET password_hash = ?, email_verified_at = COALESCE(email_verified_at, datetime('now')) WHERE id = ?"
   ).bind(await hashPassword(password), userId).run();
-  // A reset retires every dashboard session. API keys stay, since they
-  // are separate credentials the user created on purpose and can revoke
-  // from the keys page.
+  // A reset is the compromise recovery path, so it retires every
+  // dashboard session and every long lived key the account holds.
+  // The owner signs in fresh and mints new keys on purpose.
   await env.DB.prepare(
     "UPDATE sessions SET revoked_at = datetime('now') WHERE user_id = ? AND revoked_at IS NULL"
   ).bind(userId).run();
+  for (const table of ["api_keys", "project_keys", "machine_keys", "agent_keys"]) {
+    await env.DB.prepare(
+      `UPDATE ${table} SET revoked_at = datetime('now') WHERE user_id = ? AND revoked_at IS NULL`
+    ).bind(userId).run().catch(() => {});
+  }
   await env.DB.prepare(
     "UPDATE auth_tokens SET used_at = datetime('now') WHERE user_id = ? AND used_at IS NULL"
   ).bind(userId).run();
@@ -3611,15 +3768,20 @@ async function applyEarlyAccess(
     return jsonError(400, "VALIDATION_FAILED",
       "Send your name, email, what you are building, and why you want early access.");
   }
-  if (env.TURNSTILE_SECRET && body?.turnstileToken) {
-    const passed = await verifyTurnstile(env, body.turnstileToken, request);
+  if (await bucketRateLimited(request, env, "early-access:ip", 5, 3600)) {
+    return rateLimited();
+  }
+  if (env.TURNSTILE_SECRET) {
+    const passed = await verifyTurnstile(env, body?.turnstileToken, request);
     if (!passed) return jsonError(400, "VALIDATION_FAILED", "The Turnstile check did not pass.");
   }
   const existing = await env.DB.prepare(
     "SELECT id, status FROM early_access_applications WHERE email = ?"
   ).bind(email).first<{ id: string; status: string }>();
   if (existing) {
-    return json({ ok: true, status: existing.status, alreadyApplied: true });
+    // Never disclose application status to an unauthenticated caller
+    // who only supplied an email address.
+    return json({ ok: true, status: "pending", alreadyApplied: true });
   }
   try {
     await env.DB.prepare(
@@ -4731,8 +4893,21 @@ async function deliverWebhook(
   const timestamp = String(Math.floor(Date.now() / 1000));
   let status: number | null = null;
   let error: string | null = null;
+  // Delivery cap per webhook, so one busy project cannot fan out
+  // unbounded requests at a receiver.
+  const capHash = await hashApiKey(`webhook:${webhook.id}`);
+  const windowStart = Math.floor(Date.now() / 60000);
+  await env.DB.prepare(
+    "INSERT INTO direct_rate_limits (bucket_hash, window_start, request_count) VALUES (?, ?, 1) ON CONFLICT (bucket_hash, window_start) DO UPDATE SET request_count = request_count + 1"
+  ).bind(capHash, windowStart).run().catch(() => {});
+  const capRow = await env.DB.prepare(
+    "SELECT request_count FROM direct_rate_limits WHERE bucket_hash = ? AND window_start = ?"
+  ).bind(capHash, windowStart).first<{ request_count: number }>().catch(() => null);
+  if ((capRow?.request_count ?? 0) > 120) {
+    return { delivered: false, status: null, error: "Delivery rate cap reached for this webhook." };
+  }
   try {
-    const response = await fetch(webhook.url, {
+    const response = await fetch(cleanWebhookUrl(webhook.url) ?? "", {
       method: "POST",
       redirect: "manual",
       signal: AbortSignal.timeout(5000),
@@ -4767,7 +4942,7 @@ async function deliverWebhook(
   await env.DB.prepare(
     delivered
       ? "UPDATE project_webhooks SET failure_count = 0, last_status = ?, last_attempt_at = datetime('now'), last_success_at = datetime('now'), updated_at = datetime('now') WHERE id = ?"
-      : "UPDATE project_webhooks SET failure_count = failure_count + 1, last_status = ?, last_attempt_at = datetime('now'), updated_at = datetime('now') WHERE id = ?"
+      : "UPDATE project_webhooks SET failure_count = failure_count + 1, enabled = CASE WHEN failure_count + 1 >= 20 THEN 0 ELSE enabled END, last_status = ?, last_attempt_at = datetime('now'), updated_at = datetime('now') WHERE id = ?"
   ).bind(status, webhook.id).run().catch(() => {});
   return { delivered, status, error };
 }
@@ -5899,7 +6074,8 @@ async function createSiteDeploy(request: Request, env: Env, params: Record<strin
   // must fit beside the bytes already stored, not merely under the
   // whole allowance on its own.
   const limits = limitsFor(await loadEntitlement(env, project.user_id));
-  if ((await storageUsedBytes(env, project.user_id)) + total > limits.storageLimitBytes) {
+  const reservation = await reserveStorage(env, project.user_id, total, limits.storageLimitBytes);
+  if (reservation === null) {
     return jsonError(403, "STORAGE_LIMIT_REACHED", "This site deploy would take the account past its storage allowance.");
   }
   const deployId = crypto.randomUUID();
@@ -5915,9 +6091,11 @@ async function createSiteDeploy(request: Request, env: Env, params: Record<strin
         .bind(deployId, project.id, file.path, `sites/${project.id}/${deployId}/${file.path}`, file.contentType, file.bytes.byteLength, file.sha256).run();
     }
   } catch {
+    await releaseStorage(env, reservation);
     await Promise.allSettled(prepared.map((f) => env.PROJECTS.delete(`sites/${project.id}/${deployId}/${f.path}`)));
     return jsonError(503, "HOSTING_UNAVAILABLE", "Hosting storage is not ready on this deploy yet.");
   }
+  await releaseStorage(env, reservation);
   await audit(env, project.id, auth!.userId, "site.deploy", null, hash.slice(0, 16));
   const row = await env.DB.prepare("SELECT id, project_id, manifest_hash, file_count, total_bytes, status, created_at, published_at FROM site_deploys WHERE id = ?").bind(deployId).first<SiteDeployRow>();
   return json({ deploy: siteDeployJson(row!, project.id), sealedBoundary: "Site files are public only after publish. Project records stay sealed." }, 201);
@@ -5973,6 +6151,7 @@ async function serveSite(request: Request, env: Env, projectId: string, rawPath:
       "content-type": file.content_type,
       "cache-control": path === "index.html" ? "no-cache" : "public, max-age=3600",
       "x-content-type-options": "nosniff",
+      "content-security-policy": "sandbox allow-scripts allow-forms allow-popups",
       "x-rizzbase-manifest-file": file.sha256,
       "referrer-policy": "no-referrer",
     },
@@ -6126,7 +6305,7 @@ async function runEdgeFunction(env: Env, fn: EdgeFunctionRow, payload: Record<st
   let status: number | null = null;
   let error: string | null = null;
   try {
-    const response = await fetch(fn.action_url, {
+    const response = await fetch(cleanWebhookUrl(fn.action_url) ?? "", {
       method: "POST", redirect: "manual", signal: AbortSignal.timeout(5000),
       headers: {
         "content-type": "application/json", "user-agent": "Rizzbase-Sealed-Hooks/1.0",
@@ -7119,6 +7298,8 @@ function corsHeaders(request: Request): Record<string, string> {
   }
   if (!ALLOWED_ORIGINS.includes(origin) && !(recordRoute && browserOrigin)) return {};
   return {
+    ...(ALLOWED_ORIGINS.includes(origin)
+      ? { "Access-Control-Allow-Credentials": "true" } : {}),
     "Access-Control-Allow-Origin": origin,
     "Access-Control-Allow-Methods": CORS_ALLOW_METHODS,
     "Access-Control-Allow-Headers": CORS_ALLOW_HEADERS,
@@ -7194,6 +7375,29 @@ async function handleFetch(
               "Change your temporary password before using Rizzbase Cloud."
             ), cors);
           }
+        }
+      }
+      if (auth && !auth.sessionId && !auth.agentKeyId && !auth.machineKeyId &&
+          !auth.projectKeyType && !auth.appUserId) {
+        // A long lived account key does data work only. Key, member,
+        // organisation, billing, export and delete actions need a
+        // live dashboard session, so one leaked key cannot mint
+        // persistence or take the account over.
+        const key = route.segments.join("/");
+        const mutating = request.method !== "GET" && request.method !== "HEAD";
+        const sensitive =
+          (mutating && (key.startsWith("keys") || key.includes("/keys") ||
+            key.startsWith("machine-keys") || key.startsWith("agent-keys") ||
+            key.startsWith("organisations") || key.includes("/members") ||
+            key.includes("/webhooks") || key.includes("/functions") ||
+            key.includes("/auth-providers"))) ||
+          key.startsWith("admin/") || key === "account" ||
+          key === "billing/checkout" || key.includes("/export") ||
+          (request.method === "DELETE" && key === "projects/:id") ||
+          (request.method === "POST" && key === "projects/:id/site/deploys/:deployId/publish");
+        if (sensitive) {
+          return withCors(jsonError(403, "FORBIDDEN",
+            "Sign in to the dashboard for that action. Account keys cannot manage keys, members, billing or deletion."), cors);
         }
       }
       if (auth?.agentKeyId) {
