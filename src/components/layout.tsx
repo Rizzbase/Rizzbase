@@ -70,6 +70,30 @@ export function Footer({ go }: { go: Go }) {
         <a href="/turso-alternative/">Turso alternative</a>
         <span>LOCAL V1</span>
       </div>
+      <div className="footer-badges" aria-label="Featured on">
+        <a
+          className="footer-badge"
+          href="https://findly.tools/rizzbase?utm_source=rizzbase&utm_medium=badge"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <img
+            className="badge-light"
+            src="https://findly.tools/badges/findly-tools-badge-light.svg"
+            alt="Featured on Findly.tools"
+            width="175"
+            height="55"
+          />
+          <img
+            className="badge-dark"
+            src="https://findly.tools/badges/findly-tools-badge-dark.svg"
+            alt=""
+            aria-hidden="true"
+            width="175"
+            height="55"
+          />
+        </a>
+      </div>
     </footer>
   )
 }

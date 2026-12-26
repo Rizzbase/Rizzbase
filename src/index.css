@@ -167,6 +167,14 @@ code, pre, kbd { font-family: "IBM Plex Mono", ui-monospace, monospace; }
 .big-banner small { padding: 6px 8px; display: inline-block; margin-bottom: 16px; color: #F4F4F3; background: #0B0F0E; border-radius: 3px; font-size: 9px; font-weight: 700; }.big-banner h2 { font-size: clamp(34px, 4.4vw, 60px); }.big-banner h2 span { color: #22957E; }
 footer { min-height: 130px; padding: 30px max(28px, calc((100vw - 1208px) / 2)); display: flex; align-items: center; justify-content: space-between; gap: 30px; color: #F4F4F3; background: #0B0F0E; border-top: 1px solid #29342F; }
 footer p { margin: 0; font-size: 10px; } footer > div { display: flex; align-items: center; gap: 24px; font-size: 10px; } footer > div span { color: #38BFA2; font-weight: 700; }
+footer { flex-wrap: wrap; }
+footer .footer-badges { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 14px; padding-top: 4px; }
+footer .footer-badge { position: relative; display: block; flex: none; width: 175px; height: 55px; padding: 0; border-radius: 10px; overflow: hidden; line-height: 0; }
+footer .footer-badge:focus-visible { outline: 2px solid #38BFA2; outline-offset: 3px; }
+footer .footer-badge img { position: absolute; inset: 0; display: block; width: 175px; height: 55px; }
+footer .footer-badge .badge-dark { opacity: 0; }
+[data-theme="dark"] footer .footer-badge .badge-light { opacity: 0; }
+[data-theme="dark"] footer .footer-badge .badge-dark { opacity: 1; }
 
 /* Product app */
 .app-shell { min-height: 100vh; display: grid; grid-template-columns: 252px 1fr; background: var(--paper); }
