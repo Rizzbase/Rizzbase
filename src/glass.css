@@ -1135,3 +1135,148 @@ html[data-theme="dark"] .cloud-menu{background:#131c17}
   .cloud-topbar{justify-content:flex-end}
   .cloud-topbar .logo{display:none}
 }
+
+/* Cloud glass restore 2026-12-27: the console rail, top bar, menu and
+   cards return to the homepage glass language in both themes. The rail
+   collapses to an icon strip, labels fade and slide, hover peeks it
+   open as an overlay, and the active item is a glass pill. Presentation
+   only: routes, auth, billing and data flow are untouched. */
+.cloud-page{position:relative;isolation:isolate}
+.cloud-page::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
+  background:radial-gradient(560px 420px at 12% 8%,rgba(127,231,210,.5),transparent 68%),
+  radial-gradient(640px 460px at 92% 18%,rgba(255,225,161,.55),transparent 68%),
+  radial-gradient(720px 520px at 70% 96%,rgba(95,220,200,.38),transparent 70%)}
+html[data-theme="dark"] .cloud-page::before{
+  background:radial-gradient(560px 420px at 12% 8%,rgba(42,209,190,.17),transparent 68%),
+  radial-gradient(640px 460px at 92% 18%,rgba(255,209,120,.1),transparent 68%),
+  radial-gradient(720px 520px at 70% 96%,rgba(0,169,157,.14),transparent 70%)}
+.cloud-topbar{background:var(--glass-fill);border:1px solid var(--glass-border);box-shadow:var(--glass-shadow);
+  -webkit-backdrop-filter:blur(22px) saturate(170%);backdrop-filter:blur(22px) saturate(170%)}
+.cloud-menu{background:var(--glass-fill);border:1px solid var(--glass-border);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 30px 80px rgba(17,22,19,.24);
+  -webkit-backdrop-filter:blur(24px) saturate(170%);backdrop-filter:blur(24px) saturate(170%)}
+html[data-theme="dark"] .cloud-menu{background:var(--glass-fill);box-shadow:inset 0 1px 0 rgba(255,255,255,.13),0 30px 80px rgba(0,0,0,.55)}
+.cloud-menu-item{transition:background .18s ease,color .18s ease,border-color .18s ease,transform .15s ease}
+.cloud-menu-item:hover,.cloud-menu-item:focus-visible{background:var(--fill);border-color:var(--line);color:var(--text);outline:none}
+.cloud-menu-item.active{background:linear-gradient(135deg,rgba(47,216,196,.3),rgba(0,169,157,.16));
+  border-color:rgba(0,169,157,.4);color:var(--text);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 10px 24px rgba(0,140,128,.18)}
+.cloud-menu-item.active .cloud-nav-icon{color:var(--accent)}
+.cloud-menu-item.active small{color:var(--text-faint)}
+.cloud-menu-scrim{display:none}
+.cloud-panel,.cloud-meter,.cloud-key-box,.auth-card,.form-card,.data-panel{
+  background:var(--glass-fill);border:1px solid var(--glass-border);box-shadow:var(--glass-shadow);
+  -webkit-backdrop-filter:blur(20px) saturate(160%);backdrop-filter:blur(20px) saturate(160%)}
+.cloud-btn{background:var(--glass-fill-soft);border:1px solid var(--glass-border);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 6px 18px rgba(17,22,19,.07);
+  -webkit-backdrop-filter:blur(14px) saturate(150%);backdrop-filter:blur(14px) saturate(150%);
+  transition:transform .15s ease,border-color .18s ease,color .18s ease,box-shadow .18s ease}
+.cloud-btn:hover:not(:disabled){transform:translateY(-1px);border-color:rgba(0,169,157,.5);color:var(--accent)}
+.cloud-btn.accent{background:var(--ink);border-color:transparent;box-shadow:0 12px 26px rgba(17,22,19,.22)}
+.cloud-btn.accent:hover:not(:disabled){color:#fff}
+.cloud-page input,.cloud-page select,.cloud-page textarea,.auth-page input{
+  background:var(--fill);border:1px solid var(--line);
+  -webkit-backdrop-filter:blur(10px) saturate(140%);backdrop-filter:blur(10px) saturate(140%);
+  transition:border-color .18s ease,box-shadow .18s ease,background .18s ease}
+.cloud-page input::placeholder,.cloud-page textarea::placeholder,.auth-page input::placeholder{color:var(--text-faint)}
+.cloud-row,.cloud-project,.cloud-key-row{transition:background .16s ease}
+.cloud-row:hover,.cloud-project:hover,.cloud-key-row:hover{background:var(--fill)}
+.cloud-results-table th{background:var(--fill);color:var(--text-soft)}
+.cloud-results-table tbody tr{transition:background .16s ease}
+.cloud-results-table tbody tr:hover{background:var(--fill)}
+.cloud-empty{background:var(--glass-fill-soft);border:1.5px dashed var(--line);
+  -webkit-backdrop-filter:blur(14px) saturate(150%);backdrop-filter:blur(14px) saturate(150%)}
+.cloud-rail-tip{display:none}
+@media (min-width:1180px){
+  .cloud-page{padding-left:272px;transition:padding-left .38s cubic-bezier(.22,1,.36,1)}
+  .cloud-page:has(.cloud-rail.collapsed){padding-left:108px}
+  .cloud-page.admin-page{padding-left:0}
+  .cloud-rail{width:240px;color:var(--text);background:var(--glass-fill);
+    border:1px solid var(--glass-border);box-shadow:var(--glass-shadow);
+    -webkit-backdrop-filter:blur(24px) saturate(170%);backdrop-filter:blur(24px) saturate(170%);
+    transition:width .38s cubic-bezier(.22,1,.36,1),box-shadow .3s ease}
+  .cloud-rail.collapsed{width:76px}
+  .cloud-rail.collapsed.peeking{width:240px;z-index:90;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 34px 90px rgba(17,22,19,.3)}
+  html[data-theme="dark"] .cloud-rail.collapsed.peeking{box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 34px 90px rgba(0,0,0,.6)}
+  .cloud-rail-brand{border-bottom:1px solid var(--line);padding:18px 14px 14px;gap:10px}
+  .cloud-rail-brand-text{white-space:nowrap;overflow:hidden;
+    transition:opacity .24s ease,transform .3s cubic-bezier(.22,1,.36,1)}
+  .cloud-rail-brand-text small{color:var(--text-faint)}
+  .cloud-rail-toggle{margin-left:auto;flex:none;display:grid;place-items:center;width:34px;height:34px;
+    border-radius:999px;background:var(--fill);border:1px solid var(--line);color:var(--text-soft);cursor:pointer;
+    transition:transform .15s ease,background .18s ease,color .18s ease,border-color .18s ease}
+  .cloud-rail-toggle svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+  .cloud-rail-toggle:hover{background:var(--fill-strong);color:var(--accent);border-color:rgba(0,169,157,.45)}
+  .cloud-rail-toggle:active{transform:scale(.92)}
+  .cloud-rail-toggle:focus-visible,.cloud-rail-item:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .cloud-rail-scroll{padding:12px 12px 8px;overflow-x:hidden}
+  .cloud-rail-group-title{color:var(--text-faint);white-space:nowrap;overflow:hidden;
+    transition:opacity .2s ease}
+  .cloud-rail-item{color:var(--text-soft);overflow:hidden;white-space:nowrap;
+    transition:background .18s ease,color .18s ease,border-color .18s ease,box-shadow .2s ease,transform .15s ease}
+  .cloud-rail-item .cloud-nav-icon{color:var(--text-faint);transition:color .18s ease,transform .2s ease}
+  .cloud-rail-label{opacity:1;transform:none;
+    transition:opacity .22s ease,transform .32s cubic-bezier(.22,1,.36,1)}
+  .cloud-rail-item:hover,.cloud-rail-item:focus-visible{background:var(--fill);border-color:var(--line);color:var(--text)}
+  .cloud-rail-item:hover .cloud-nav-icon{color:var(--accent);transform:translateX(1px)}
+  .cloud-rail-item:active{transform:scale(.985)}
+  .cloud-rail-item.active{background:linear-gradient(135deg,rgba(47,216,196,.32),rgba(0,169,157,.16));
+    border-color:rgba(0,169,157,.42);color:var(--text);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.6),inset 3px 0 0 var(--teal),0 10px 24px rgba(0,140,128,.2)}
+  .cloud-rail-item.active .cloud-nav-icon{color:var(--accent)}
+  .cloud-rail-foot{border-top:1px solid var(--line)}
+  .cloud-rail-email{color:var(--text-faint);transition:opacity .2s ease}
+  .cloud-rail-item.rail-logout{color:var(--text-soft)}
+  /* Collapsed icon strip: labels and group titles fade and slide out,
+     icons centre, brand text and email give the toggle room. */
+  .cloud-rail.collapsed:not(.peeking) .cloud-rail-brand{justify-content:center;padding:16px 10px 12px;flex-wrap:wrap}
+  .cloud-rail.collapsed:not(.peeking) .cloud-rail-brand-text,
+  .cloud-rail.collapsed:not(.peeking) .cloud-rail-label,
+  .cloud-rail.collapsed:not(.peeking) .cloud-rail-group-title,
+  .cloud-rail.collapsed:not(.peeking) .cloud-rail-email{opacity:0;transform:translateX(-8px);pointer-events:none}
+  .cloud-rail.collapsed:not(.peeking) .cloud-rail-brand-text{position:absolute}
+  .cloud-rail.collapsed:not(.peeking) .cloud-rail-toggle{margin-left:0}
+  .cloud-rail.collapsed:not(.peeking) .cloud-rail-item{justify-content:center;padding:0;gap:0}
+  .cloud-rail.collapsed:not(.peeking) .cloud-rail-label{position:absolute}
+  .cloud-rail.collapsed:not(.peeking) .cloud-rail-group{margin-bottom:10px}
+  .cloud-rail.collapsed:not(.peeking) .cloud-rail-group-title{height:10px;padding:0}
+  .cloud-rail.collapsed:not(.peeking) .cloud-rail-email{display:none}
+  .cloud-rail-tip{position:fixed;left:104px;z-index:95;display:grid;gap:1px;max-width:260px;
+    padding:9px 14px;border-radius:14px;transform:translateY(-50%);pointer-events:none;
+    background:var(--glass-fill);border:1px solid var(--glass-border);color:var(--text);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 18px 44px rgba(17,22,19,.24);
+    -webkit-backdrop-filter:blur(20px) saturate(170%);backdrop-filter:blur(20px) saturate(170%);
+    animation:menuItem .22s cubic-bezier(.22,1,.36,1) both}
+  .cloud-rail-tip b{font-size:13.5px;font-weight:850}
+  .cloud-rail-tip small{color:var(--text-faint);font-size:11.5px;font-weight:650;line-height:1.4}
+}
+@media (max-width:720px){
+  .cloud-menu-scrim{display:block;position:fixed;inset:0;z-index:75;border:0;cursor:pointer;
+    background:rgba(9,14,11,.38);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);
+    animation:menuDrop .25s ease both}
+  .cloud-menu{position:fixed;top:0;right:0;bottom:0;z-index:80;width:min(340px,88vw);
+    max-height:none;border-radius:26px 0 0 26px;padding:18px 14px calc(18px + env(safe-area-inset-bottom));
+    animation:cloudDrawerIn .34s cubic-bezier(.22,1,.36,1) both}
+  @keyframes cloudDrawerIn{from{opacity:0;transform:translateX(48px)}to{opacity:1;transform:none}}
+}
+@media (prefers-reduced-motion:reduce){
+  .cloud-page,.cloud-rail,.cloud-rail-label,.cloud-rail-brand-text,.cloud-rail-group-title,
+  .cloud-rail-email,.cloud-rail-item,.cloud-rail-item .cloud-nav-icon,.cloud-rail-toggle,
+  .cloud-menu-item,.cloud-btn,.cloud-row,.cloud-project,.cloud-key-row,
+  .cloud-results-table tbody tr,.cloud-page input,.cloud-page select,.cloud-page textarea{transition:none}
+  .cloud-rail-tip,.cloud-menu,.cloud-menu-scrim{animation:none}
+  .cloud-rail-item:active,.cloud-rail-toggle:active,.cloud-btn:hover:not(:disabled){transform:none}
+}
+/* Menu lives outside the glass top bar so its fixed drawer is anchored
+   to the viewport, not trapped by the top bar backdrop filter. */
+.cloud-menu{position:fixed;top:86px;right:16px;z-index:80}
+html[data-theme="dark"] .cloud-btn.accent{background:linear-gradient(135deg,#2fd8c4,#00a99d);color:#06231f;
+  box-shadow:0 12px 26px rgba(0,169,157,.35)}
+html[data-theme="dark"] .cloud-btn.accent:hover:not(:disabled){color:#06231f;border-color:transparent}
+@media (max-width:720px){
+  .cloud-menu{top:0;right:0}
+}
+@media (max-width:720px){
+  .cloud-page .cloud-menu{max-height:none;height:100dvh}
+}
