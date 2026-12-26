@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { glassMarkup, glassScript } from "../glass-content"
+import { glassMarkup } from "../glass-content"
+import { runGlassScript } from "../glass-script"
 import Peak from "../peak"
 import "../peak.css"
 
@@ -25,8 +26,12 @@ export default function GlassSite() {
       handler: EventListener,
       options?: boolean | AddEventListenerOptions,
     ) => void
-    const run = new Function("__glassOn", glassScript) as (on: On) => void
-    run(on)
+    try {
+      runGlassScript(on as On)
+    } catch {
+      // Behaviour is progressive enhancement. Markup must stay visible
+      // even if an interaction script fails.
+    }
     setupReadGraph(ref.current, cleanups)
     const why = ref.current?.querySelector("#why")
     if (why && why.parentElement) {

@@ -11,10 +11,10 @@ import './design-polish.css'
 
 ReactDOM.createRoot(document.getElementById('root')!, {
   onUncaughtError: (error) => {
-    void captureWebsiteError(error, 'react-uncaught')
+    void captureWebsiteError(error, 'react-uncaught').catch(() => {})
   },
   onRecoverableError: (error) => {
-    void captureWebsiteError(error, 'react-recoverable')
+    void captureWebsiteError(error, 'react-recoverable').catch(() => {})
   },
 }).render(
   <React.StrictMode>
@@ -29,6 +29,8 @@ requestAnimationFrame(() => {
   requestAnimationFrame(() => {
     const boot = document.getElementById("boot-skeleton")
     if (!boot) return
+    const root = document.getElementById("root")
+    if (!root || root.childElementCount === 0) return
     boot.classList.add("done")
     window.setTimeout(() => boot.remove(), 400)
   })
