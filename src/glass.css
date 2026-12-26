@@ -441,6 +441,13 @@
   .foot .col a:hover{color:var(--accent);}
   .foot-base{display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-top:26px; padding-top:18px; border-top:1px solid var(--line);}
   .foot-base p{font-size:13px;}
+  .foot .footer-badges{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:14px;margin-top:26px;padding-top:18px;border-top:1px solid var(--line);}
+  .foot .footer-badge{position:relative;display:block;flex:none;width:175px;height:55px;padding:0;border-radius:10px;overflow:hidden;line-height:0;}
+  .foot .footer-badge:focus-visible{outline:2px solid var(--accent);outline-offset:3px;}
+  .foot .footer-badge img{position:absolute;inset:0;display:block;width:175px;height:55px;}
+  .foot .footer-badge .badge-dark{opacity:0;}
+  [data-theme="dark"] .foot .footer-badge .badge-light{opacity:0;}
+  [data-theme="dark"] .foot .footer-badge .badge-dark{opacity:1;}
   @media (max-width:860px){ .foot-grid{grid-template-columns:1fr 1fr;} }
   @media (max-width:480px){ .foot-grid{grid-template-columns:1fr;} .foot{padding:24px 22px 18px;} }
 
