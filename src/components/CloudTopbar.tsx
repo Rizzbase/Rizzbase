@@ -100,12 +100,57 @@ export function CloudTopbar({
 }) {
   const [open, setOpen] = useState(false)
   const shellRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
   const toggleRef = useRef<HTMLButtonElement>(null)
+  // Collapsible glass rail. The choice sticks per browser, hover peeks
+  // the labels back without moving the page, and [ toggles it.
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    try { return window.localStorage.getItem("rizzbase-cloud-rail") === "collapsed" } catch { return false }
+  })
+  const [peeking, setPeeking] = useState(false)
+  const [tip, setTip] = useState<{ label: string; hint?: string; top: number } | null>(null)
+  const peekTimer = useRef<number | null>(null)
+
+  const setRail = (next: boolean) => {
+    setCollapsed(next)
+    setPeeking(false)
+    setTip(null)
+    try { window.localStorage.setItem("rizzbase-cloud-rail", next ? "collapsed" : "expanded") } catch { /* private mode */ }
+  }
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "[" || event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target as HTMLElement | null
+      if (target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return
+      setRail(!collapsed)
+    }
+    document.addEventListener("keydown", onKey)
+    return () => document.removeEventListener("keydown", onKey)
+  }, [collapsed])
+
+  const railEnter = () => {
+    if (!collapsed) return
+    peekTimer.current = window.setTimeout(() => setPeeking(true), 520)
+  }
+  const railLeave = () => {
+    if (peekTimer.current) window.clearTimeout(peekTimer.current)
+    setPeeking(false)
+    setTip(null)
+  }
+  const showTip = (item: CloudNavItem) => (event: { currentTarget: HTMLElement }) => {
+    if (!collapsed || peeking) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    setTip({ label: item.label, hint: item.hint, top: rect.top + rect.height / 2 })
+  }
+  const railState = collapsed ? (peeking ? "collapsed peeking" : "collapsed") : "expanded"
 
   useEffect(() => {
     if (!open) return
     const onPointer = (event: PointerEvent) => {
-      if (shellRef.current && !shellRef.current.contains(event.target as Node)) {
+      const inside = (shellRef.current?.contains(event.target as Node) ?? false) ||
+        (menuRef.current?.contains(event.target as Node) ?? false)
+      if (!inside) {
         setOpen(false)
       }
     }
@@ -126,13 +171,30 @@ export function CloudTopbar({
   return (
     <>
       {items.length > 2 ? (
-        <nav className="cloud-rail" aria-label="Cloud">
+        <nav
+          className={`cloud-rail ${railState}`}
+          aria-label="Cloud"
+          onMouseEnter={railEnter}
+          onMouseLeave={railLeave}
+        >
           <div className="cloud-rail-brand">
             <span className="cloud-rail-mark" aria-hidden="true">R</span>
             <span className="cloud-rail-brand-text">
               <b>Rizzbase</b>
               <small>Cloud console</small>
             </span>
+            <button
+              className="cloud-rail-toggle"
+              type="button"
+              aria-expanded={!collapsed}
+              aria-label={collapsed ? "Expand cloud navigation" : "Collapse cloud navigation"}
+              title={collapsed ? "Expand navigation  [" : "Collapse navigation  ["}
+              onClick={() => setRail(!collapsed)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d={collapsed ? "m9 5 7 7-7 7" : "m15 5-7 7 7 7"} />
+              </svg>
+            </button>
           </div>
           <div className="cloud-rail-scroll">
             {groupedItems(items).map((group) => (
@@ -144,11 +206,16 @@ export function CloudTopbar({
                     className={`cloud-rail-item${item.active ? " active" : ""}`}
                     type="button"
                     aria-current={item.active ? "page" : undefined}
-                    title={item.hint}
+                    aria-label={item.label}
+                    title={collapsed && !peeking ? undefined : item.hint}
+                    onMouseEnter={showTip(item)}
+                    onMouseLeave={() => setTip(null)}
+                    onFocus={showTip(item)}
+                    onBlur={() => setTip(null)}
                     onClick={item.onClick}
                   >
                     <NavIcon label={item.label} />
-                    <span>{item.label}</span>
+                    <span className="cloud-rail-label">{item.label}</span>
                   </button>
                 ))}
               </div>
@@ -161,15 +228,26 @@ export function CloudTopbar({
                 key={item.label}
                 className="cloud-rail-item rail-logout"
                 type="button"
-                title={item.hint}
+                aria-label={item.label}
+                title={collapsed && !peeking ? undefined : item.hint}
+                onMouseEnter={showTip(item)}
+                onMouseLeave={() => setTip(null)}
+                onFocus={showTip(item)}
+                onBlur={() => setTip(null)}
                 onClick={item.onClick}
               >
                 <NavIcon label={item.label} />
-                <span>{item.label}</span>
+                <span className="cloud-rail-label">{item.label}</span>
               </button>
             ))}
           </div>
         </nav>
+      ) : null}
+      {tip && collapsed && !peeking ? (
+        <div className="cloud-rail-tip" role="tooltip" style={{ top: tip.top }}>
+          <b>{tip.label}</b>
+          {tip.hint ? <small>{tip.hint}</small> : null}
+        </div>
       ) : null}
       <header className={`cloud-topbar${open ? " menu-open" : ""}`}>
       <Logo onClick={() => go("home")} onDark={theme === "dark"} />
@@ -204,56 +282,64 @@ export function CloudTopbar({
               )}
             </svg>
           </button>
-          {open ? (
-            <div className="cloud-menu" role="menu">
-              {email ? <span className="cloud-menu-email">{email}</span> : null}
-              {groupedItems(items).map((group) => (
-                <div className="cloud-menu-group" key={group.title}>
-                  <span className="cloud-menu-group-title">{group.title}</span>
-                  {group.items.map((item) => (
-                    <button
-                      key={item.label}
-                      className={`cloud-menu-item${item.active ? " active" : ""}`}
-                      type="button"
-                      role="menuitem"
-                      aria-current={item.active ? "page" : undefined}
-                      onClick={() => {
-                        setOpen(false)
-                        item.onClick()
-                      }}
-                    >
-                      <NavIcon label={item.label} />
-                      <span className="cloud-menu-item-text">
-                        <span>{item.label}</span>
-                        {item.hint ? <small>{item.hint}</small> : null}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              ))}
-              {items.filter((item) => item.label === "Log out").map((item) => (
-                <button
-                  key={item.label}
-                  className="cloud-menu-item cloud-menu-logout"
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setOpen(false)
-                    item.onClick()
-                  }}
-                >
-                  <NavIcon label={item.label} />
-                  <span className="cloud-menu-item-text">
-                    <span>{item.label}</span>
-                    {item.hint ? <small>{item.hint}</small> : null}
-                  </span>
-                </button>
-              ))}
-            </div>
-          ) : null}
         </div>
       </div>
       </header>
+        {open ? (
+          <>
+          <button
+            className="cloud-menu-scrim"
+            type="button"
+            aria-label="Close cloud menu"
+            onClick={() => setOpen(false)}
+          />
+          <div className="cloud-menu" role="menu" ref={menuRef}>
+            {email ? <span className="cloud-menu-email">{email}</span> : null}
+            {groupedItems(items).map((group) => (
+              <div className="cloud-menu-group" key={group.title}>
+                <span className="cloud-menu-group-title">{group.title}</span>
+                {group.items.map((item) => (
+                  <button
+                    key={item.label}
+                    className={`cloud-menu-item${item.active ? " active" : ""}`}
+                    type="button"
+                    role="menuitem"
+                    aria-current={item.active ? "page" : undefined}
+                    onClick={() => {
+                      setOpen(false)
+                      item.onClick()
+                    }}
+                  >
+                    <NavIcon label={item.label} />
+                    <span className="cloud-menu-item-text">
+                      <span>{item.label}</span>
+                      {item.hint ? <small>{item.hint}</small> : null}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ))}
+            {items.filter((item) => item.label === "Log out").map((item) => (
+              <button
+                key={item.label}
+                className="cloud-menu-item cloud-menu-logout"
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false)
+                  item.onClick()
+                }}
+              >
+                <NavIcon label={item.label} />
+                <span className="cloud-menu-item-text">
+                  <span>{item.label}</span>
+                  {item.hint ? <small>{item.hint}</small> : null}
+                </span>
+              </button>
+            ))}
+          </div>
+          </>
+        ) : null}
     </>
   )
 }
