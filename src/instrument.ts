@@ -1,3 +1,7 @@
 import { initWebsiteSentry } from "./sentry";
 
-initWebsiteSentry();
+try {
+  initWebsiteSentry();
+} catch {
+  // Telemetry must never block or blank the app.
+}
