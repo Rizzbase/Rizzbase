@@ -43,7 +43,7 @@ That is the niche Rizzbase is built for: encrypted personal and offline data.
 
 ## Honest limits
 
-- Rizzbase has no SQL, no joins, and no general multi-request transactions.
+- Rizzbase has no SQL parser and no general multi-request transactions. Relations add required, unique and foreign key constraints, named relations, inner and left joins, and grouped aggregates inside the encrypted project. That is narrower than relational SQL.
   A bounded atomic batch API exists for Collection and Document mutations.
 - Queries scan the Project. Optional indexes can narrow candidate Documents,
   but they do not turn Rizzbase into a seek based relational engine.
