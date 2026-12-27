@@ -1579,3 +1579,19 @@ html[data-theme="dark"] .glass-loader,html[data-theme="dark"] .glass-dotmatrix,h
 .docs-markdown thead{background:var(--fill)}
 .docs-markdown th,.docs-markdown td{border-bottom:1px solid var(--glass-border);border-right:0}
 @media (prefers-reduced-motion:reduce){.docs-markdown table{transition:none}}
+
+/* benchmark table in liquid glass inside docs panels */
+.doc-body table{
+  width:100%;border-collapse:separate;border-spacing:0;overflow:hidden;
+  border:1px solid var(--glass-border);border-radius:20px;
+  background-image:var(--liquid-sheen),var(--glass-fill-soft);
+  background-size:250% 250%,100% 100%,100% 100%;
+  background-position:120% 0,0 0,0 0;
+  box-shadow:var(--glass-shadow),inset 0 1px 0 rgba(255,255,255,.65);
+  -webkit-backdrop-filter:var(--liquid-blur-soft);
+  backdrop-filter:var(--liquid-blur-soft);
+  font-variant-numeric:tabular-nums;
+}
+.doc-body thead th{background:var(--fill);color:var(--text);text-align:left;padding:12px 14px}
+.doc-body tbody td{padding:12px 14px;border-top:1px solid var(--glass-border);color:var(--text-soft)}
+.doc-body tbody td:first-child{color:var(--text)}
