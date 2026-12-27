@@ -1,3 +1,4 @@
+import { Feedback } from "../components/Micro"
 import { useEffect, useRef, useState } from "react"
 import type { FormEvent } from "react"
 import type { PageProps } from "../types"
@@ -181,11 +182,7 @@ export default function Signup({ theme, toggle, go }: PageProps) {
           {TURNSTILE_SITE_KEY ? (
             <div className="cloud-turnstile" ref={turnstileRef} />
           ) : null}
-          {error ? (
-            <p className="cloud-error" role="alert">
-              {error}
-            </p>
-          ) : null}
+          <Feedback message={error} kind="error" />
           <button className="btn" type="submit" disabled={busy}>
             {busy ? "CREATING ACCOUNT…" : "SIGN UP"} <Icon name="arrow" />
           </button>

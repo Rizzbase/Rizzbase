@@ -1,3 +1,4 @@
+import { Feedback, PopNumber } from "../components/Micro"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import type { PageProps } from "../types"
 import { CloudTopbar } from "../components/CloudTopbar"
@@ -230,8 +231,8 @@ export default function Admin({ theme, toggle, go }: PageProps) {
           <p>Applicants, users, projects, usage and audit for Rizzbase Cloud. Nothing here can read a project file: the server holds ciphertext only.</p>
         </div>
 
-        {error ? <p className="cloud-error" role="alert">{error}</p> : null}
-        {reviewNotice ? <p className="cloud-notice" role="status">{reviewNotice}</p> : null}
+        <Feedback message={error} kind="error" />
+        <Feedback message={reviewNotice} kind="notice" />
         {loading ? <p className="cloud-empty">Loading the portal…</p> : null}
 
         {overview || mustChange ? (
@@ -260,7 +261,7 @@ export default function Admin({ theme, toggle, go }: PageProps) {
           <section className="admin-stats" aria-label="Totals">
             {stats.map(([label, value]) => (
               <div className="cloud-meter admin-stat" key={label}>
-                <span>{label}</span><b>{value}</b>
+                <span>{label}</span><b><PopNumber value={value} /></b>
               </div>
             ))}
           </section>
@@ -336,7 +337,7 @@ export default function Admin({ theme, toggle, go }: PageProps) {
                 ["Change packs", `${overview.usage.packs} · ${formatBytes(overview.usage.packBytes)}`],
               ] as [string, string][]).map(([label, value]) => (
                 <div className="cloud-meter admin-stat" key={label}>
-                  <span>{label}</span><b>{value}</b>
+                  <span>{label}</span><b><PopNumber value={value} /></b>
                 </div>
               ))}
             </section>

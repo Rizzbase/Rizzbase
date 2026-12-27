@@ -1,3 +1,4 @@
+import { Feedback } from "../components/Micro"
 import { useCallback, useEffect, useState } from "react"
 import type { FormEvent } from "react"
 import type { PageProps } from "../types"
@@ -517,21 +518,15 @@ export default function CloudMembers({ theme, toggle, go }: PageProps) {
           </p>
         </div>
 
-        {error ? (
-          <p className="cloud-error" role="alert">{error}</p>
-        ) : null}
-        {notice ? (
-          <p className="cloud-notice" role="status">{notice}</p>
-        ) : null}
+        <Feedback message={error} kind="error" />
+        <Feedback message={notice} kind="notice" />
 
         <section className="cloud-panel">
           <div className="card-title">
             <span>ORGANISATIONS</span>
             <b>{organisations.length}</b>
           </div>
-          {orgError ? (
-            <p className="cloud-error" role="alert">{orgError}</p>
-          ) : null}
+          <Feedback message={orgError} kind="error" />
           <form className="cloud-create" onSubmit={handleCreateOrganisation}>
             <label>
               <span>NEW ORGANISATION</span>

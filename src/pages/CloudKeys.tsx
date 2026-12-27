@@ -1,3 +1,4 @@
+import { Feedback } from "../components/Micro"
 import { useCallback, useEffect, useState } from "react"
 import type { FormEvent } from "react"
 import type { PageProps } from "../types"
@@ -648,9 +649,7 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
               it may have leaked.
             </p>
           </div>
-          {machineError ? (
-            <p className="cloud-error" role="alert">{machineError}</p>
-          ) : null}
+          <Feedback message={machineError} kind="error" />
           <form onSubmit={handleCreateMachineKey}>
             <div className="cloud-create">
               <label>
@@ -1010,16 +1009,8 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
           ) : null}
         </section>
 
-        {error ? (
-          <p className="cloud-error" role="alert">
-            {error}
-          </p>
-        ) : null}
-        {notice ? (
-          <p className="cloud-notice" role="status">
-            {notice}
-          </p>
-        ) : null}
+        <Feedback message={error} kind="error" />
+        <Feedback message={notice} kind="notice" />
 
         <section className="cloud-panel">
           <div className="card-title">

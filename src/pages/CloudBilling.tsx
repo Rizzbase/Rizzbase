@@ -1,3 +1,4 @@
+import { Feedback } from "../components/Micro"
 import { useCallback, useEffect, useState } from "react"
 import type { PageProps } from "../types"
 import { CloudTopbar, cloudNavItems } from "../components/CloudTopbar"
@@ -189,8 +190,8 @@ export default function CloudBilling({ theme, toggle, go }: PageProps) {
           </p>
         </div>
 
-        {error ? <p className="cloud-error" role="alert">{error}</p> : null}
-        {notice ? <p className="cloud-notice" role="status">{notice}</p> : null}
+        <Feedback message={error} kind="error" />
+        <Feedback message={notice} kind="notice" />
         {loading ? <LiquidLoader label="Loading your plan…" /> : null}
 
         {!loading && status ? (

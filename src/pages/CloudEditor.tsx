@@ -1,3 +1,4 @@
+import { Feedback } from "../components/Micro"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { ChangeEvent, FormEvent } from "react"
 import type { PageProps } from "../types"
@@ -913,16 +914,8 @@ export default function CloudEditor({
             Rules still govern app keys and app users on the server.
           </p>
         ) : null}
-        {error ? (
-          <p className="cloud-error" role="alert">
-            {error}
-          </p>
-        ) : null}
-        {notice ? (
-          <p className="cloud-notice" role="status">
-            {notice}
-          </p>
-        ) : null}
+        <Feedback message={error} kind="error" />
+        <Feedback message={notice} kind="notice" />
         {loading ? <LiquidLoader label="Loading editor…" /> : null}
         {busy ? <DotMatrixLoader label="Sealing and syncing…" /> : null}
         {!loading && projects.length === 0 ? (

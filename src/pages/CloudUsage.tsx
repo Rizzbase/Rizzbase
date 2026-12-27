@@ -1,3 +1,4 @@
+import { Feedback, PopNumber, Reveal } from "../components/Micro"
 import { useEffect, useState } from "react"
 import type { PageProps } from "../types"
 import { CloudTopbar, cloudNavItems } from "../components/CloudTopbar"
@@ -150,22 +151,22 @@ export default function CloudUsage({ theme, toggle, go }: PageProps) {
           <p>See what your plan allows, what the server can see, and how to leave with your sealed data. Record content stays on your devices.</p>
         </div>
         <p className="cloud-laptop-note">Open this page on a laptop to view it fully. Export and delete actions stay available here with care.</p>
-        {error ? <p className="cloud-error" role="alert">{error}</p> : null}
-        {notice ? <p className="cloud-notice" role="status">{notice}</p> : null}
+        <Feedback message={error} kind="error" />
+        <Feedback message={notice} kind="notice" />
         {loading ? <LiquidLoader label="Loading usage…" /> : null}
 
         {usage ? (
           <>
             <section className="cloud-panel">
               <div className="card-title"><span>CURRENT USAGE</span><b>{(usage.plan ?? "free").toUpperCase()}</b></div>
-              <div className="cloud-editor-body cloud-usage-grid">
-                <div className="cloud-usage-stat"><span>Projects</span><b>{usage.projectCount} of {usage.projectLimit}</b><small>{usage.memberProjectCount ?? usage.projectCount} projects you can access</small></div>
-                <div className="cloud-usage-stat"><span>Sealed storage</span><b>{formatBytes(usage.storageBytes)} of {storageLabel(usage.storageLimitBytes)}</b><small>{percent} percent used</small></div>
-                <div className="cloud-usage-stat"><span>Sealed records</span><b>{usage.sealedRecordCount ?? 0}</b><small>{usage.collectionCount ?? 0} collections</small></div>
-                <div className="cloud-usage-stat"><span>Active keys</span><b>{(usage.activeAccountKeys ?? 0) + (usage.activeProjectKeys ?? 0) + (usage.activeAgentKeys ?? 0)}</b><small>{usage.activeProjectKeys ?? 0} project keys · {usage.activeAgentKeys ?? 0} agent keys</small></div>
-                <div className="cloud-usage-stat"><span>Team members</span><b>{usage.teamMemberCount ?? 0}</b><small>Across projects you own</small></div>
+              <Reveal className="cloud-editor-body cloud-usage-grid">
+                <div className="cloud-usage-stat"><span>Projects</span><b><PopNumber value={`${usage.projectCount} of ${usage.projectLimit}`} /></b><small>{usage.memberProjectCount ?? usage.projectCount} projects you can access</small></div>
+                <div className="cloud-usage-stat"><span>Sealed storage</span><b><PopNumber value={`${formatBytes(usage.storageBytes)} of ${storageLabel(usage.storageLimitBytes)}`} /></b><small>{percent} percent used</small></div>
+                <div className="cloud-usage-stat"><span>Sealed records</span><b><PopNumber value={usage.sealedRecordCount ?? 0} /></b><small>{usage.collectionCount ?? 0} collections</small></div>
+                <div className="cloud-usage-stat"><span>Active keys</span><b><PopNumber value={(usage.activeAccountKeys ?? 0) + (usage.activeProjectKeys ?? 0) + (usage.activeAgentKeys ?? 0)} /></b><small>{usage.activeProjectKeys ?? 0} project keys · {usage.activeAgentKeys ?? 0} agent keys</small></div>
+                <div className="cloud-usage-stat"><span>Team members</span><b><PopNumber value={usage.teamMemberCount ?? 0} /></b><small>Across projects you own</small></div>
                 <div className="cloud-usage-stat"><span>Last project write</span><b>{usage.lastWriteAt ? formatApiDate(usage.lastWriteAt) : "None yet"}</b><small>{usage.appUserCount ?? 0} app users</small></div>
-              </div>
+              </Reveal>
               <div className="cloud-editor-body">
                 <div className="cloud-usage-bar" aria-label={`Storage ${percent} percent used`}><span style={{ width: `${percent}%` }} /></div>
                 <div className="cloud-rows">

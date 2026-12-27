@@ -1,3 +1,4 @@
+import { Feedback } from "../components/Micro"
 import { useState } from "react"
 import type { FormEvent } from "react"
 import type { PageProps } from "../types"
@@ -50,9 +51,7 @@ export default function AdminAccept({ theme, toggle, go }: PageProps) {
           Enter the email Paul invited and the temporary password from the
           invite. You will set your own password right after.
         </p>
-        {error ? (
-          <p className="cloud-error" role="alert">{error}</p>
-        ) : null}
+        <Feedback message={error} kind="error" />
         <form onSubmit={(e) => void submit(e)}>
           <label>
             <span>EMAIL</span>

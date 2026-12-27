@@ -1,3 +1,4 @@
+import { Feedback } from "../components/Micro"
 import { useState } from "react"
 import type { FormEvent } from "react"
 import type { PageProps } from "../types"
@@ -102,12 +103,8 @@ export default function ResetPassword({ theme, toggle, go }: PageProps) {
                 />
               </label>
             )}
-            {error ? (
-              <p className="cloud-error" role="alert">{error}</p>
-            ) : null}
-            {notice ? (
-              <p className="cloud-notice" role="status">{notice}</p>
-            ) : null}
+            <Feedback message={error} kind="error" />
+            <Feedback message={notice} kind="notice" />
             <button className="btn" type="submit" disabled={busy}>
               {busy
                 ? "WORKING…"
@@ -118,9 +115,7 @@ export default function ResetPassword({ theme, toggle, go }: PageProps) {
             </button>
           </form>
         )}
-        {done && notice ? (
-          <p className="cloud-notice" role="status">{notice}</p>
-        ) : null}
+        <Feedback message={done ? notice : ""} kind="notice" />
         <small>Your encrypted files stay encrypted. A password reset never touches your project passphrase.</small>
       </section>
     </main>

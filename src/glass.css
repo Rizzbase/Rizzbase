@@ -1306,3 +1306,57 @@ html[data-theme="dark"] .cloud-btn.accent:hover:not(:disabled){color:#06231f;bor
 html[data-theme="dark"] .glass-loader,html[data-theme="dark"] .glass-dotmatrix,html[data-theme="dark"] .glass-skeleton-card{background:rgba(31,41,36,.62)}
 @media (max-width:720px){.glass-loader-pill{width:84px}.glass-loader{padding:18px 14px}}
 @media (prefers-reduced-motion:reduce){.glass-loader-liquid,.glass-dotmatrix-grid i,.glass-skeleton-line{animation:none}.glass-loader-liquid{width:100%;transform:none;opacity:.75}.glass-dotmatrix-grid i{opacity:.7}.cloud-meter-track i,.cloud-usage-bar span{transition:none}}
+
+/* Micro interactions 2026-12-27: success check draw, toast entrance
+   and exit, error shake, number pop in, dropdown morph, skeleton
+   reveal. Restrained glass motion, reduced motion respected,
+   presentation only. */
+@keyframes microToastIn{from{opacity:0;transform:translateY(8px) scale(.985);filter:blur(3px)}to{opacity:1;transform:none;filter:none}}
+@keyframes microToastOut{from{opacity:1;transform:none}to{opacity:0;transform:translateY(-6px) scale(.99);filter:blur(2px)}}
+@keyframes microShake{0%,100%{transform:translateX(0)}18%{transform:translateX(-5px)}36%{transform:translateX(4px)}54%{transform:translateX(-3px)}72%{transform:translateX(2px)}88%{transform:translateX(-1px)}}
+@keyframes microPop{0%{opacity:0;transform:translateY(7px) scale(.94)}62%{opacity:1;transform:translateY(-1px) scale(1.035)}100%{opacity:1;transform:none}}
+@keyframes microReveal{from{opacity:0;transform:translateY(10px);filter:blur(5px)}to{opacity:1;transform:none;filter:none}}
+@keyframes microCheckRing{from{stroke-dashoffset:63}to{stroke-dashoffset:0}}
+@keyframes microCheckTick{from{stroke-dashoffset:14}to{stroke-dashoffset:0}}
+@keyframes microMenuMorph{from{opacity:0;transform:translateY(-8px) scale(.96);border-radius:34px}to{opacity:1;transform:none}}
+@keyframes microMenuOut{from{opacity:1;transform:none}to{opacity:0;transform:translateY(-6px) scale(.97);border-radius:34px}}
+@keyframes microScrimOut{from{opacity:1}to{opacity:0}}
+.micro-toast{display:flex;align-items:center;gap:10px;animation:microToastIn .34s cubic-bezier(.22,1,.36,1) both;transform-origin:top center}
+.micro-toast-out{animation:microToastOut .22s ease both;pointer-events:none}
+.micro-shake{animation:microToastIn .3s cubic-bezier(.22,1,.36,1) both,microShake .42s ease .05s both}
+.micro-check{flex:none;display:inline-grid;place-items:center;width:26px;height:26px}
+.micro-check svg{width:26px;height:26px;fill:none;stroke:var(--accent,#009e8f);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.micro-check circle{stroke-dasharray:63;animation:microCheckRing .55s cubic-bezier(.22,1,.36,1) both}
+.micro-check path{stroke-dasharray:14;animation:microCheckTick .38s cubic-bezier(.22,1,.36,1) .28s both}
+.micro-pop{display:inline-block;animation:microPop .55s cubic-bezier(.22,1,.36,1) both}
+.micro-reveal{animation:microReveal .5s cubic-bezier(.22,1,.36,1) both}
+.glass-skeleton-card{animation:microReveal .45s cubic-bezier(.22,1,.36,1) both}
+.glass-skeleton-card:nth-child(2){animation-delay:.06s}
+.glass-skeleton-card:nth-child(3){animation-delay:.12s}
+.glass-skeleton-card:nth-child(4){animation-delay:.18s}
+.cloud-usage-stat b,.admin-stat b,.cloud-meter-head b{font-variant-numeric:tabular-nums}
+.cloud-menu{animation:microMenuMorph .32s cubic-bezier(.22,1,.36,1) both;transform-origin:top right}
+.cloud-menu .cloud-menu-item{animation:menuItem .34s cubic-bezier(.22,1,.36,1) both}
+.cloud-menu .cloud-menu-group:nth-of-type(2) .cloud-menu-item{animation-delay:.05s}
+.cloud-menu .cloud-menu-group:nth-of-type(3) .cloud-menu-item{animation-delay:.1s}
+.cloud-menu .cloud-menu-group:nth-of-type(4) .cloud-menu-item{animation-delay:.15s}
+.cloud-menu.menu-closing{animation:microMenuOut .2s ease both;pointer-events:none}
+.cloud-menu-scrim.menu-closing{animation:microScrimOut .2s ease both;pointer-events:none}
+.cloud-menu-toggle svg{transition:transform .28s cubic-bezier(.22,1,.36,1)}
+.cloud-topbar.menu-open .cloud-menu-toggle svg{transform:rotate(90deg) scale(.94)}
+@media (max-width:720px){
+  .cloud-menu{animation:cloudDrawerIn .34s cubic-bezier(.22,1,.36,1) both;transform-origin:center right}
+  .cloud-menu.menu-closing{animation:microDrawerOut .2s ease both}
+  @keyframes microDrawerOut{from{opacity:1;transform:none}to{opacity:0;transform:translateX(40px)}}
+}
+@media (prefers-reduced-motion:reduce){
+  .micro-toast,.micro-toast-out,.micro-shake,.micro-pop,.micro-reveal,
+  .glass-skeleton-card,.cloud-menu,.cloud-menu.menu-closing,
+  .cloud-menu .cloud-menu-item,.cloud-menu-scrim.menu-closing,
+  .micro-check circle,.micro-check path{animation:none}
+  .cloud-menu-toggle svg{transition:none}
+  .cloud-topbar.menu-open .cloud-menu-toggle svg{transform:none}
+}
+.cloud-projects{animation:microReveal .5s cubic-bezier(.22,1,.36,1) both}
+@media (prefers-reduced-motion:reduce){.cloud-projects{animation:none}}
+.cloud-usage-stat b .micro-pop{color:inherit;font-size:inherit;font-weight:inherit;letter-spacing:inherit;text-transform:none}
