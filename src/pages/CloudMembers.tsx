@@ -3,6 +3,7 @@ import type { FormEvent } from "react"
 import type { PageProps } from "../types"
 import { Icon } from "../components/ui"
 import { CloudTopbar, cloudNavItems } from "../components/CloudTopbar"
+import { LiquidLoader, SkeletonCards } from "../components/GlassLoaders"
 import {
   CloudApiError,
   acceptOrganisationInvite,
@@ -565,7 +566,7 @@ export default function CloudMembers({ theme, toggle, go }: PageProps) {
             </button>
           </form>
           {orgLoading ? (
-            <p className="cloud-empty">Loading organisations…</p>
+            <LiquidLoader label="Loading organisations…" />
           ) : organisations.length === 0 ? (
             <p className="cloud-empty">
               No organisations yet. Create one above or accept an invite token.
@@ -949,7 +950,7 @@ export default function CloudMembers({ theme, toggle, go }: PageProps) {
             </select>
           </div>
           {loading ? (
-            <p className="cloud-empty">Loading members…</p>
+            <SkeletonCards label="Loading members…" />
           ) : projects.length === 0 ? (
             <p className="cloud-empty">
               No Projects yet. Create one on the projects page first.

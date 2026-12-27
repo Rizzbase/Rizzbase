@@ -3,6 +3,7 @@ import type { FormEvent } from "react"
 import type { PageProps } from "../types"
 import { Icon } from "../components/ui"
 import { CloudTopbar, cloudNavItems } from "../components/CloudTopbar"
+import { SkeletonCards } from "../components/GlassLoaders"
 import {
   CloudApiError,
   createAgentKey,
@@ -1026,7 +1027,7 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
             <b>{keys.length}</b>
           </div>
           {loading ? (
-            <p className="cloud-empty">Loading your keys…</p>
+            <SkeletonCards label="Loading your keys…" />
           ) : keys.length === 0 ? (
             <p className="cloud-empty">No keys yet.</p>
           ) : (

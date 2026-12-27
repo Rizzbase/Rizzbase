@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
 import type { PageProps } from "../types"
 import { CloudTopbar, cloudNavItems } from "../components/CloudTopbar"
+import { LiquidLoader } from "../components/GlassLoaders"
 import {
   CloudApiError,
   createBillingCheckout,
@@ -190,7 +191,7 @@ export default function CloudBilling({ theme, toggle, go }: PageProps) {
 
         {error ? <p className="cloud-error" role="alert">{error}</p> : null}
         {notice ? <p className="cloud-notice" role="status">{notice}</p> : null}
-        {loading ? <p className="cloud-empty">Loading your plan…</p> : null}
+        {loading ? <LiquidLoader label="Loading your plan…" /> : null}
 
         {!loading && status ? (
           <section className="cloud-panel">

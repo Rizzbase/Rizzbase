@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import type { PageProps } from "../types"
 import { CloudTopbar, cloudNavItems } from "../components/CloudTopbar"
+import { LiquidLoader } from "../components/GlassLoaders"
 import {
   clearCloudSession, CloudApiError, deleteAccount, deleteProject,
   exportProject, exportProjectStream, getStoredCloudEmail, getStoredCloudKey, getUsage,
@@ -151,7 +152,7 @@ export default function CloudUsage({ theme, toggle, go }: PageProps) {
         <p className="cloud-laptop-note">Open this page on a laptop to view it fully. Export and delete actions stay available here with care.</p>
         {error ? <p className="cloud-error" role="alert">{error}</p> : null}
         {notice ? <p className="cloud-notice" role="status">{notice}</p> : null}
-        {loading ? <p className="cloud-empty">Loading usage…</p> : null}
+        {loading ? <LiquidLoader label="Loading usage…" /> : null}
 
         {usage ? (
           <>
