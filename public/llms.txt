@@ -24,6 +24,7 @@ SDKs cover Python, Go, Ruby, React Native, Node, Rust, Flutter and experimental 
 - [Android](https://www.rizzbase.tech/android/): React Native distribution, device test status, updates and binary integrity limits.
 - [Relations](https://www.rizzbase.tech/relations/): Required, unique and foreign key constraints, named relations, inner and left joins, and grouped aggregates inside the encrypted project file.
 - [Time series](https://www.rizzbase.tech/time-series/): Encrypted time series collections in the same project file, with append, range, latest, aggregate, downsample, retention and prune in Node, Python and Go SDK source.
+- [Benchmarks](https://www.rizzbase.tech/docs/benchmarks): Measured open, query and update latency. At 10,000 documents with 100 samples each on 24 December 2026, p95 was 537 ms open, 569 ms query page of 100, and 685 ms update one. Production 600,000 round PBKDF2 included in every sample, engine core V1, shared Linux virtual machine, warm cache, no SDK overhead, p99 indicative at 100 samples. No competitor comparison claimed.
 - [Agent test pack](https://www.rizzbase.tech/agents/): Public benchmark task, scoring rules, canonical sources and measured results.
 - [Early access](https://rizzbase.tech/apply): Apply to test Rizzbase Cloud.
 
