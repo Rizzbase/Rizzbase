@@ -448,6 +448,8 @@
   .foot .footer-badge .badge-dark{opacity:0;}
   [data-theme="dark"] .foot .footer-badge .badge-light{opacity:0;}
   [data-theme="dark"] .foot .footer-badge .badge-dark{opacity:1;}
+  .foot .footer-badge-startup{display:grid;place-items:center;width:171px;}
+  .foot .footer-badge-startup img{position:static;width:171px;height:54px;}
   @media (max-width:860px){ .foot-grid{grid-template-columns:1fr 1fr;} }
   @media (max-width:480px){ .foot-grid{grid-template-columns:1fr;} .foot{padding:24px 22px 18px;} }
 

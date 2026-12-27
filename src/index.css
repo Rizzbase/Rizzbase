@@ -175,6 +175,8 @@ footer .footer-badge img { position: absolute; inset: 0; display: block; width: 
 footer .footer-badge .badge-dark { opacity: 0; }
 [data-theme="dark"] footer .footer-badge .badge-light { opacity: 0; }
 [data-theme="dark"] footer .footer-badge .badge-dark { opacity: 1; }
+footer .footer-badge-startup { display: grid; place-items: center; width: 171px; }
+footer .footer-badge-startup img { position: static; width: 171px; height: 54px; }
 
 /* Product app */
 .app-shell { min-height: 100vh; display: grid; grid-template-columns: 252px 1fr; background: var(--paper); }

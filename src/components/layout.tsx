@@ -93,6 +93,19 @@ export function Footer({ go }: { go: Go }) {
             height="55"
           />
         </a>
+        <a
+          className="footer-badge footer-badge-startup"
+          href="https://startupfa.me/s/rizzbase?utm_source=rizzbase.tech"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <img
+            src="https://startupfa.me/badges/featured-badge.webp"
+            alt="Rizzbase - Featured on Startup Fame"
+            width="171"
+            height="54"
+          />
+        </a>
       </div>
     </footer>
   )
