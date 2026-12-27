@@ -1,3 +1,4 @@
+import { CopyButton, Feedback } from "../components/Micro"
 import { useCallback, useEffect, useState } from "react"
 import type { FormEvent } from "react"
 import type { PageProps } from "../types"
@@ -613,7 +614,7 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
             <div className="cloud-key-box">
               <span>YOUR AGENT KEY. COPY IT NOW, IT IS NEVER SHOWN AGAIN</span>
               <code>{createdAgentKey.apiKey}</code>
-              <button className="cloud-btn accent" type="button" onClick={() => void navigator.clipboard.writeText(createdAgentKey.apiKey)}>COPY KEY</button>
+              <CopyButton text={createdAgentKey.apiKey} label="COPY KEY" />
             </div>
           ) : null}
           <div className="cloud-keys">
@@ -648,9 +649,7 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
               it may have leaked.
             </p>
           </div>
-          {machineError ? (
-            <p className="cloud-error" role="alert">{machineError}</p>
-          ) : null}
+          <Feedback message={machineError} kind="error" />
           <form onSubmit={handleCreateMachineKey}>
             <div className="cloud-create">
               <label>
@@ -903,7 +902,7 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
             <div className="cloud-key-box">
               <span>WEBHOOK SECRET. COPY IT NOW, IT IS NEVER SHOWN AGAIN</span>
               <code>{createdWebhook.secret}</code>
-              <button className="cloud-btn accent" type="button" onClick={() => void navigator.clipboard.writeText(createdWebhook.secret)}>COPY SECRET</button>
+              <CopyButton text={createdWebhook.secret} label="COPY SECRET" />
             </div>
           ) : null}
           <div className="cloud-keys">
@@ -1010,16 +1009,8 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
           ) : null}
         </section>
 
-        {error ? (
-          <p className="cloud-error" role="alert">
-            {error}
-          </p>
-        ) : null}
-        {notice ? (
-          <p className="cloud-notice" role="status">
-            {notice}
-          </p>
-        ) : null}
+        <Feedback message={error} kind="error" />
+        <Feedback message={notice} kind="notice" />
 
         <section className="cloud-panel">
           <div className="card-title">

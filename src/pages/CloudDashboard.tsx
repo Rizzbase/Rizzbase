@@ -1,3 +1,4 @@
+import { Feedback } from "../components/Micro"
 import { useCallback, useEffect, useState } from "react"
 import type { FormEvent } from "react"
 import type { PageProps } from "../types"
@@ -170,8 +171,8 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
           </section>
         ) : null}
 
-        {error ? <p className="cloud-error" role="alert">{error}</p> : null}
-        {notice ? <p className="cloud-notice" role="status">{notice}</p> : null}
+        <Feedback message={error} kind="error" />
+        <Feedback message={notice} kind="notice" />
         {loading ? <LiquidLoader label="Loading project…" /> : null}
         {busy ? <DotMatrixLoader label="Working on your project…" /> : null}
         {!loading && section !== "auth" && projects.length === 0 ? (
@@ -298,7 +299,7 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
                   </select>
                 </label>
               </div>
-              <p className={simAllowed ? "cloud-notice" : "cloud-error"} role="status">
+              <p className={simAllowed ? "cloud-notice micro-toast" : "cloud-error micro-toast micro-shake"} role="status">
                 {simAllowed ? `Allowed. A ${simRole} may do this on ${project.name}.` : `Denied. A ${simRole} may not do this. The server answers 403 and stores nothing.`}
               </p>
             </section>
@@ -365,7 +366,7 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
                   }}>{busy === "simulate" ? "CHECKING…" : "CHECK RULE"}</button>
                 </div>
                 {ruleResult ? (
-                  <p className={ruleResult.allowed ? "cloud-notice" : "cloud-error"} role="status">
+                  <p className={ruleResult.allowed ? "cloud-notice micro-toast" : "cloud-error micro-toast micro-shake"} role="status">
                     {ruleResult.allowed ? "Allowed. " : "Denied. "}{ruleResult.reason}
                   </p>
                 ) : null}

@@ -1,3 +1,4 @@
+import { Feedback } from "../components/Micro"
 import { useState } from "react"
 import type { FormEvent } from "react"
 import type { PageProps } from "../types"
@@ -82,12 +83,8 @@ export default function Login({ theme, toggle, go }: PageProps) {
               placeholder="Your account password"
             />
           </label>
-          {error ? (
-            <p className="cloud-error" role="alert">
-              {error}
-            </p>
-          ) : null}
-          <button className="btn" type="submit" disabled={busy}>
+          <Feedback message={error} kind="error" />
+          <button className={`btn${busy ? " micro-progress" : ""}`} type="submit" disabled={busy}>
             {busy ? "LOGGING IN…" : "LOG IN"} <Icon name="arrow" />
           </button>
         </form>

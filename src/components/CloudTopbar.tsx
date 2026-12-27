@@ -99,6 +99,17 @@ export function CloudTopbar({
   items: CloudNavItem[]
 }) {
   const [open, setOpen] = useState(false)
+  const [closing, setClosing] = useState(false)
+  const closeTimer = useRef<number | null>(null)
+  const closeMenu = () => {
+    if (!open || closing) return
+    setClosing(true)
+    closeTimer.current = window.setTimeout(() => { setOpen(false); setClosing(false) }, 200)
+  }
+  const toggleMenu = () => {
+    if (open) closeMenu()
+    else { if (closeTimer.current) window.clearTimeout(closeTimer.current); setClosing(false); setOpen(true) }
+  }
   const shellRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const toggleRef = useRef<HTMLButtonElement>(null)
@@ -150,13 +161,11 @@ export function CloudTopbar({
     const onPointer = (event: PointerEvent) => {
       const inside = (shellRef.current?.contains(event.target as Node) ?? false) ||
         (menuRef.current?.contains(event.target as Node) ?? false)
-      if (!inside) {
-        setOpen(false)
-      }
+      if (!inside) closeMenu()
     }
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setOpen(false)
+        closeMenu()
         toggleRef.current?.focus()
       }
     }
@@ -275,13 +284,13 @@ export function CloudTopbar({
             ref={toggleRef}
             className="cloud-menu-toggle"
             type="button"
-            aria-label={open ? "Close cloud menu" : "Open cloud menu"}
-            aria-expanded={open}
+            aria-label={open && !closing ? "Close cloud menu" : "Open cloud menu"}
+            aria-expanded={open && !closing}
             aria-haspopup="menu"
-            onClick={() => setOpen((value) => !value)}
+            onClick={toggleMenu}
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
-              {open ? (
+              {open && !closing ? (
                 <path d="m6 6 12 12M18 6 6 18" />
               ) : (
                 <path d="M4 7h16M4 12h16M4 17h16" />
@@ -294,12 +303,12 @@ export function CloudTopbar({
         {open ? (
           <>
           <button
-            className="cloud-menu-scrim"
+            className={`cloud-menu-scrim${closing ? " menu-closing" : ""}`}
             type="button"
             aria-label="Close cloud menu"
-            onClick={() => setOpen(false)}
+            onClick={closeMenu}
           />
-          <div className="cloud-menu" role="menu" ref={menuRef}>
+          <div className={`cloud-menu${closing ? " menu-closing" : ""}`} role="menu" ref={menuRef}>
             {email ? <span className="cloud-menu-email">{email}</span> : null}
             {groupedItems(items).map((group) => (
               <div className="cloud-menu-group" key={group.title}>
@@ -312,7 +321,7 @@ export function CloudTopbar({
                     role="menuitem"
                     aria-current={item.active ? "page" : undefined}
                     onClick={() => {
-                      setOpen(false)
+                      setOpen(false); setClosing(false)
                       item.onClick()
                     }}
                   >
@@ -332,7 +341,7 @@ export function CloudTopbar({
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  setOpen(false)
+                  setOpen(false); setClosing(false)
                   item.onClick()
                 }}
               >

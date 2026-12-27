@@ -1,3 +1,4 @@
+import { Feedback, SuccessCheck } from "../components/Micro"
 import { useState } from "react"
 import type { FormEvent } from "react"
 import type { PageProps } from "../types"
@@ -41,7 +42,7 @@ export default function Apply({ theme, toggle, go }: PageProps) {
         <h1>APPLY FOR<br /><span>EARLY ACCESS.</span></h1>
         <p>Free early access for developers building with encrypted, local first data. Tell us what you are building and why. We review every application by hand.</p>
         {done ? (
-          <p role="status"><span className="success-check" aria-hidden="true">✓</span>Application received. We will email you when your access is approved.</p>
+          <p className="micro-toast" role="status"><SuccessCheck /><span>Application received. We will email you when your access is approved.</span></p>
         ) : (
           <form onSubmit={submit}>
             <label><span>NAME</span><input required maxLength={120} value={form.name} onChange={set("name")} placeholder="Your name" /></label>
@@ -50,8 +51,8 @@ export default function Apply({ theme, toggle, go }: PageProps) {
             <label><span>GITHUB</span><input maxLength={160} value={form.github} onChange={set("github")} placeholder="github.com/you (optional)" /></label>
             <label><span>WHAT ARE YOU BUILDING?</span><textarea required maxLength={2000} rows={4} value={form.useCase} onChange={set("useCase")} /></label>
             <label><span>WHY EARLY ACCESS?</span><textarea required maxLength={2000} rows={4} value={form.reason} onChange={set("reason")} /></label>
-            {error ? <p className="cloud-error" role="alert">{error}</p> : null}
-            <button className="btn" type="submit" disabled={busy}>{busy ? "SENDING…" : "APPLY"}</button>
+            <Feedback message={error} kind="error" />
+            <button className={`btn${busy ? " micro-progress" : ""}`} type="submit" disabled={busy}>{busy ? "SENDING…" : "APPLY"}</button>
           </form>
         )}
       </section>

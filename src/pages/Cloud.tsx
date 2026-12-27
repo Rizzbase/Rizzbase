@@ -1,3 +1,4 @@
+import { Feedback, PopNumber, Reveal } from "../components/Micro"
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { ChangeEvent, FormEvent } from "react"
 import type { PageProps } from "../types"
@@ -271,9 +272,7 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
                   placeholder="10 to 128 characters"
                 />
               </label>
-              {actionError ? (
-                <p className="cloud-error" role="alert">{actionError}</p>
-              ) : null}
+              <Feedback message={actionError} kind="error" />
               <button className="btn" type="submit" disabled={changing}>
                 {changing ? "CHANGING…" : "SET MY PASSWORD"} <Icon name="arrow" />
               </button>
@@ -296,12 +295,12 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
         ) : null}
 
         {usage ? (
-          <section className="cloud-usage" aria-label="Free tier usage">
+          <Reveal><section className="cloud-usage" aria-label="Free tier usage">
             <div className="cloud-meter">
               <div className="cloud-meter-head">
                 <span>PROJECTS</span>
                 <b>
-                  {usage.projectCount} of {usage.projectLimit}
+                  <PopNumber value={`${usage.projectCount} of ${usage.projectLimit}`} />
                 </b>
               </div>
               <div className="cloud-meter-track">
@@ -312,7 +311,7 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
               <div className="cloud-meter-head">
                 <span>STORAGE</span>
                 <b>
-                  {formatBytes(usage.storageBytes)} of {formatBytes(usage.storageLimitBytes)}
+                  <PopNumber value={`${formatBytes(usage.storageBytes)} of ${formatBytes(usage.storageLimitBytes)}`} />
                 </b>
               </div>
               <div className="cloud-meter-track">
@@ -324,7 +323,7 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
                 {usage.plan === "pro" ? "VIEW BILLING" : "UPGRADE TO PRO"}
               </button>
             </div>
-          </section>
+          </section></Reveal>
         ) : null}
 
         {!mustChange ? (
@@ -349,21 +348,9 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
           </form>
         </section>
 
-        {loadError ? (
-          <p className="cloud-error" role="alert">
-            {loadError}
-          </p>
-        ) : null}
-        {actionError ? (
-          <p className="cloud-error" role="alert">
-            {actionError}
-          </p>
-        ) : null}
-        {notice ? (
-          <p className="cloud-notice" role="status">
-            {notice}
-          </p>
-        ) : null}
+        <Feedback message={loadError} kind="error" />
+        <Feedback message={actionError} kind="error" />
+        <Feedback message={notice} kind="notice" />
 
         <section className="cloud-panel">
           <div className="card-title">
