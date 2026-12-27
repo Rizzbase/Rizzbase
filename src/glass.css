@@ -1579,3 +1579,70 @@ html[data-theme="dark"] .glass-loader,html[data-theme="dark"] .glass-dotmatrix,h
 .docs-markdown thead{background:var(--fill)}
 .docs-markdown th,.docs-markdown td{border-bottom:1px solid var(--glass-border);border-right:0}
 @media (prefers-reduced-motion:reduce){.docs-markdown table{transition:none}}
+
+/* Cloud polish 2026-12-27: Paul feedback, dark light edges too much
+   especially bottom edges. Calmer liquid glass, cloud first. */
+[data-theme="dark"]{
+  --glass-fill:
+    radial-gradient(120% 90% at 12% 0%, rgba(255,255,255,.11), rgba(255,255,255,0) 44%),
+    linear-gradient(160deg, rgba(40,54,47,.66), rgba(19,28,23,.58) 58%, rgba(13,34,30,.52));
+  --glass-fill-soft:
+    radial-gradient(120% 90% at 12% 0%, rgba(255,255,255,.08), rgba(255,255,255,0) 46%),
+    linear-gradient(160deg, rgba(40,54,47,.52), rgba(19,28,23,.46) 60%, rgba(13,34,30,.42));
+  --glass-border:rgba(255,255,255,.14);
+  --glass-shadow:
+    inset 0 1px 0 rgba(255,255,255,.18),
+    inset 1px 0 0 rgba(255,255,255,.05),
+    inset -1px 0 0 rgba(47,216,196,.06),
+    inset 0 -1px 0 rgba(0,0,0,.34),
+    0 18px 42px rgba(0,0,0,.42),
+    0 3px 10px rgba(0,0,0,.28);
+  --liquid-sheen:linear-gradient(115deg, rgba(255,255,255,0) 36%, rgba(255,255,255,.08) 50%, rgba(255,255,255,0) 62%);
+  --liquid-blur:blur(16px) saturate(145%) brightness(1.02);
+  --liquid-blur-soft:blur(12px) saturate(138%) brightness(1.01);
+}
+[data-theme="dark"] .cloud-btn,[data-theme="dark"] .cloud-nav-btn,
+[data-theme="dark"] .search-btn,[data-theme="dark"] .theme-switch,
+[data-theme="dark"] .tabs{box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 5px 14px rgba(0,0,0,.26)}
+[data-theme="dark"] .cloud-page input,[data-theme="dark"] .cloud-page select,
+[data-theme="dark"] .cloud-page textarea,[data-theme="dark"] .auth-page input,
+[data-theme="dark"] .app-shell input,[data-theme="dark"] .app-shell select,
+[data-theme="dark"] .app-shell textarea,[data-theme="dark"] .admin-search select{
+  background-image:linear-gradient(160deg, rgba(255,255,255,.06), rgba(255,255,255,.02));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.10),inset 0 2px 6px rgba(0,0,0,.26);
+}
+html[data-theme="dark"] .cloud-page{background:radial-gradient(900px 480px at 90% -10%,rgba(255,209,120,.06),transparent 55%),radial-gradient(760px 520px at -10% 30%,rgba(42,209,190,.08),transparent 60%),linear-gradient(180deg,#090D0B,#0B120E 46%,#090D0B)}
+/* one radius language, one control height, calm alignment */
+.cloud-panel,.cloud-meter,.cloud-key-box,.auth-card,.form-card{border-radius:24px}
+.cloud-project,.cloud-key-row,.admin-row,.cloud-empty,.cloud-info,.cloud-steps li{border-radius:18px}
+.cloud-page .admin-stat,.cloud-page .cloud-usage-stat,.admin-page .admin-stat{border-radius:20px}
+.cloud-btn,.cloud-nav-btn{min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:8px;line-height:1;text-align:center;white-space:nowrap}
+.cloud-page .btn,.auth-page .btn,.app-shell .btn{display:inline-flex;align-items:center;line-height:1}
+.cloud-page input,.cloud-page select,.auth-page input,.app-shell input,.app-shell select{min-height:48px;box-sizing:border-box}
+.cloud-page textarea,.app-shell textarea{box-sizing:border-box;line-height:1.55}
+.cloud-heading h1,.auth-card h1,.editor-head h1{text-transform:none}
+.cloud-heading p,.auth-card>p{max-width:62ch}
+.cloud-project-main,.cloud-row>span,.cloud-row>b,.admin-stat,.cloud-usage-stat{min-width:0}
+.cloud-project-main b,.cloud-row b{overflow-wrap:anywhere}
+.cloud-project-actions,.cloud-row-actions,.cloud-actions{align-items:center}
+.cloud-status{flex:none;line-height:1;white-space:nowrap}
+.cloud-meter-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.cloud-panel .card-title{display:flex;align-items:baseline;justify-content:space-between;gap:16px}
+.cloud-results-table{width:100%;border-collapse:separate;border-spacing:0;overflow:hidden;border-radius:18px}
+.cloud-results-table th,.cloud-results-table td{padding:13px 16px;text-align:left;vertical-align:middle}
+.cloud-results-table td{border-top:1px solid var(--line)}
+.cloud-code,.cloud-key-box code{line-height:1.65}
+.cloud-empty{display:grid;place-items:center;min-height:96px;padding:24px;text-align:center}
+.cloud-btn:focus-visible,.cloud-nav-btn:focus-visible,.cloud-menu-item:focus-visible,
+.cloud-rail-item:focus-visible,.cloud-page a:focus-visible,.auth-page a:focus-visible{
+  outline:2px solid var(--teal);outline-offset:2px}
+[data-theme="dark"] .cloud-page .cloud-project:hover,[data-theme="dark"] .cloud-page .cloud-key-row:hover,
+[data-theme="dark"] .cloud-page .admin-row:hover{border-color:rgba(47,216,196,.28)}
+@media (max-width:640px){
+  [data-theme="dark"]{--liquid-blur:blur(12px) saturate(140%) brightness(1.01);--liquid-blur-soft:blur(9px) saturate(132%) brightness(1)}
+  .cloud-panel,.cloud-meter,.auth-card,.form-card{border-radius:20px;padding:20px 16px}
+  .cloud-heading h1{font-size:34px}
+  .cloud-project-actions .cloud-btn,.cloud-row-actions .cloud-btn{flex:1 1 120px;min-height:48px}
+  .cloud-results-table th,.cloud-results-table td{padding:11px 12px}
+  .cloud-empty{min-height:84px;padding:20px 16px}
+}
