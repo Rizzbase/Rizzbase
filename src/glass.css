@@ -1417,3 +1417,150 @@ html[data-theme="dark"] .glass-loader,html[data-theme="dark"] .glass-dotmatrix,h
   .admin-search input,.admin-tabs .cloud-btn,.cloud-preset-btn,.cloud-rail-toggle svg{transition:none}
   .micro-hold.is-holding::before{animation:none;transform:scaleX(1)}
 }
+
+/* Liquid glass identity 2026-12-27: glass is the core brand system.
+   Translucent layered fill, specular top light, refractive edge
+   highlights, soft depth. Readability first, no neon. */
+:root{
+  --glass-fill:
+    radial-gradient(120% 90% at 12% 0%, rgba(255,255,255,.85), rgba(255,255,255,0) 46%),
+    linear-gradient(145deg, rgba(255,255,255,.74), rgba(255,255,255,.50) 48%, rgba(223,246,236,.44));
+  --glass-fill-soft:
+    radial-gradient(120% 90% at 12% 0%, rgba(255,255,255,.72), rgba(255,255,255,0) 48%),
+    linear-gradient(145deg, rgba(255,255,255,.62), rgba(255,255,255,.40) 52%, rgba(223,246,236,.36));
+  --glass-border:rgba(255,255,255,.88);
+  --glass-shadow:
+    inset 0 1px 0 rgba(255,255,255,.98),
+    inset 1px 0 0 rgba(255,255,255,.50),
+    inset -1px 0 0 rgba(0,169,157,.12),
+    inset 0 -1px 0 rgba(17,22,19,.07),
+    inset 0 14px 28px rgba(255,255,255,.28),
+    0 24px 52px rgba(0,120,110,.16),
+    0 4px 14px rgba(17,22,19,.06);
+  --liquid-sheen:linear-gradient(115deg, rgba(255,255,255,0) 32%, rgba(255,255,255,.38) 49%, rgba(255,255,255,0) 64%);
+  --liquid-blur:blur(18px) saturate(175%) brightness(1.04);
+  --liquid-blur-soft:blur(13px) saturate(165%) brightness(1.03);
+}
+[data-theme="dark"]{
+  --glass-fill:
+    radial-gradient(120% 90% at 12% 0%, rgba(255,255,255,.20), rgba(255,255,255,0) 46%),
+    linear-gradient(145deg, rgba(44,60,52,.72), rgba(20,30,25,.56) 52%, rgba(0,120,110,.30));
+  --glass-fill-soft:
+    radial-gradient(120% 90% at 12% 0%, rgba(255,255,255,.15), rgba(255,255,255,0) 48%),
+    linear-gradient(145deg, rgba(44,60,52,.58), rgba(20,30,25,.44) 55%, rgba(0,120,110,.24));
+  --glass-border:rgba(255,255,255,.24);
+  --glass-shadow:
+    inset 0 1px 0 rgba(255,255,255,.34),
+    inset 1px 0 0 rgba(255,255,255,.12),
+    inset -1px 0 0 rgba(47,216,196,.16),
+    inset 0 -1px 0 rgba(0,0,0,.42),
+    inset 0 14px 28px rgba(255,255,255,.06),
+    0 24px 52px rgba(0,0,0,.52),
+    0 4px 14px rgba(0,0,0,.36);
+  --liquid-sheen:linear-gradient(115deg, rgba(255,255,255,0) 32%, rgba(255,255,255,.16) 49%, rgba(255,255,255,0) 64%);
+  --liquid-blur:blur(18px) saturate(165%) brightness(1.08);
+  --liquid-blur-soft:blur(13px) saturate(155%) brightness(1.06);
+}
+/* every glass surface actually blurs what sits behind it */
+.nav,.panel,.float-card,.badge,.btn-glass,.kicker,.glass,.glass-soft,
+.proof .stat,.bento .cell,.sdk,.limit,.plan,.sec-item,.feature-card,
+.sp-cards .cell,.dev-copy,.dev-code,.foot,.cmdk-panel,.mobile-menu,
+.auth-card,.auth-quote,.cloud-meter,.cloud-panel,.cloud-key-box,.form-card,
+.history,.events-summary,.events-stream,.lobby-card,.data-panel,
+.cloud-topbar,.cloud-menu,.cloud-rail,.app-shell .app-sidebar,
+.route-skeleton-card,.graph-card,.compare-table-wrap,.docs-side,
+.glass-loader,.glass-skeleton-card,.cloud-empty,.offline-banner{
+  -webkit-backdrop-filter:var(--liquid-blur);
+  backdrop-filter:var(--liquid-blur);
+}
+/* inner cards that had drifted flat or bare: stat, usage, project */
+.cloud-page .admin-stat,.cloud-page .cloud-usage-stat,
+.admin-page .admin-stat{
+  padding:20px 18px;border-radius:22px;
+  background-image:var(--liquid-sheen),var(--glass-fill-soft);
+  background-size:250% 250%,100% 100%,100% 100%;
+  background-position:120% 0,0 0,0 0;
+  border:1px solid var(--glass-border);
+  box-shadow:var(--glass-shadow);
+  -webkit-backdrop-filter:var(--liquid-blur-soft);
+  backdrop-filter:var(--liquid-blur-soft);
+  transition:background-position .7s cubic-bezier(.22,1,.36,1),transform .22s ease,box-shadow .22s ease;
+}
+.cloud-page .admin-stat:hover,.cloud-page .cloud-usage-stat:hover,
+.admin-page .admin-stat:hover{background-position:-40% 0,0 0,0 0;transform:translateY(-2px)}
+.admin-stat b,.cloud-usage-stat b,.proof .num{color:var(--text)}
+.cloud-page .cloud-project,.cloud-page .cloud-key-row,.cloud-page .admin-row{
+  padding:18px;margin-bottom:10px;border-radius:20px;border:1px solid var(--glass-border);
+  background-image:var(--liquid-sheen),var(--glass-fill-soft);
+  background-size:250% 250%,100% 100%,100% 100%;
+  background-position:120% 0,0 0,0 0;
+  box-shadow:var(--glass-shadow);
+  -webkit-backdrop-filter:var(--liquid-blur-soft);
+  backdrop-filter:var(--liquid-blur-soft);
+  transition:background-position .7s cubic-bezier(.22,1,.36,1),transform .22s ease,border-color .18s ease;
+}
+.cloud-page .cloud-project:hover,.cloud-page .cloud-key-row:hover,.cloud-page .admin-row:hover{
+  background-position:-40% 0,0 0,0 0;transform:translateY(-2px);border-color:rgba(0,169,157,.42)}
+/* fluid sheen across the main card families on hover */
+.proof .stat,.feature-card,.sdk,.limit,.plan,.sec-item,.bento .cell,.lobby-card{
+  background-image:var(--liquid-sheen),var(--glass-fill-soft);
+  background-size:250% 250%,100% 100%,100% 100%;
+  background-position:120% 0,0 0,0 0;
+  transition:background-position .7s cubic-bezier(.22,1,.36,1),transform .22s ease,box-shadow .22s ease;
+}
+.proof .stat:hover,.feature-card:hover,.sdk:hover,.limit:hover,.plan:hover,
+.sec-item:hover,.bento .cell:hover,.lobby-card:hover{background-position:-40% 0,0 0,0 0}
+/* inputs, buttons, chips, tables, empty states in the same material */
+.cloud-page input,.cloud-page select,.cloud-page textarea,.auth-page input,
+.app-shell input,.app-shell select,.app-shell textarea,.app-shell .tag-input,
+.admin-search select,.cloud-picker select,.cloud-form input{
+  background-image:linear-gradient(160deg, rgba(255,255,255,.55), rgba(255,255,255,.28));
+  border:1px solid var(--glass-border);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.8),inset 0 2px 6px rgba(17,22,19,.05);
+  -webkit-backdrop-filter:var(--liquid-blur-soft);
+  backdrop-filter:var(--liquid-blur-soft);
+}
+[data-theme="dark"] .cloud-page input,[data-theme="dark"] .cloud-page select,
+[data-theme="dark"] .cloud-page textarea,[data-theme="dark"] .auth-page input,
+[data-theme="dark"] .app-shell input,[data-theme="dark"] .app-shell select,
+[data-theme="dark"] .app-shell textarea,[data-theme="dark"] .admin-search select{
+  background-image:linear-gradient(160deg, rgba(255,255,255,.10), rgba(255,255,255,.04));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.22),inset 0 2px 6px rgba(0,0,0,.30);
+}
+.cloud-btn,.cloud-nav-btn,.search-btn,.theme-switch,.tabs,.cloud-menu-toggle,.cloud-rail-toggle{
+  -webkit-backdrop-filter:var(--liquid-blur-soft);
+  backdrop-filter:var(--liquid-blur-soft);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.65),0 6px 16px rgba(0,120,110,.10);
+}
+[data-theme="dark"] .cloud-btn,[data-theme="dark"] .cloud-nav-btn,
+[data-theme="dark"] .search-btn,[data-theme="dark"] .theme-switch,
+[data-theme="dark"] .tabs{box-shadow:inset 0 1px 0 rgba(255,255,255,.20),0 6px 16px rgba(0,0,0,.32)}
+.cloud-btn.accent,.btn-dark{box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 14px 30px rgba(17,22,19,.24)}
+.compare-table-wrap,.cloud-results-table{border:1px solid var(--glass-border);box-shadow:var(--glass-shadow)}
+.compare-table thead th,.cloud-results-table th{background:var(--fill)}
+.cloud-empty{border-style:dashed;box-shadow:var(--glass-shadow)}
+.app-shell .app-topbar{background:var(--glass-fill-soft);-webkit-backdrop-filter:var(--liquid-blur);backdrop-filter:var(--liquid-blur)}
+/* fallback where backdrop filter is unsupported: raise opacity */
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  :root{
+    --glass-fill:linear-gradient(145deg, rgba(255,255,255,.96), rgba(240,250,244,.94));
+    --glass-fill-soft:linear-gradient(145deg, rgba(255,255,255,.93), rgba(240,250,244,.90));
+  }
+  [data-theme="dark"]{
+    --glass-fill:linear-gradient(145deg, rgba(34,47,40,.97), rgba(17,25,21,.96));
+    --glass-fill-soft:linear-gradient(145deg, rgba(34,47,40,.94), rgba(17,25,21,.93));
+  }
+}
+@media (prefers-reduced-transparency:reduce){
+  :root{--glass-fill:linear-gradient(145deg,#FFFFFF,#F2FAF5);--glass-fill-soft:linear-gradient(145deg,#FFFFFF,#F6FBF7)}
+  [data-theme="dark"]{--glass-fill:linear-gradient(145deg,#1B2620,#111915);--glass-fill-soft:linear-gradient(145deg,#1B2620,#131C17)}
+}
+@media (prefers-reduced-motion:reduce){
+  .cloud-page .admin-stat,.cloud-page .cloud-usage-stat,.cloud-page .cloud-project,
+  .cloud-page .cloud-key-row,.proof .stat,.feature-card,.sdk,.limit,.plan,.sec-item,.bento .cell{transition:none}
+  .cloud-page .admin-stat:hover,.cloud-page .cloud-project:hover{transform:none}
+}
+@media (max-width:640px){
+  :root{--liquid-blur:blur(14px) saturate(165%) brightness(1.04);--liquid-blur-soft:blur(10px) saturate(155%) brightness(1.03)}
+  .cloud-page .cloud-project,.cloud-page .cloud-key-row{padding:16px}
+}
