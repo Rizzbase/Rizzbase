@@ -178,7 +178,13 @@ export function CloudTopbar({
           onMouseLeave={railLeave}
         >
           <div className="cloud-rail-brand">
-            <span className="cloud-rail-mark" aria-hidden="true">R</span>
+            <img
+              className="cloud-rail-mark"
+              src={theme === "dark" ? "/brand/rizzbase-mark-dark.svg" : "/brand/rizzbase-mark-light.svg"}
+              alt="Rizzbase logo"
+              width={38}
+              height={38}
+            />
             <span className="cloud-rail-brand-text">
               <b>Rizzbase</b>
               <small>Cloud console</small>
