@@ -12,6 +12,7 @@ import studio from "../docs/studio.md?raw";
 import formatV1 from "../docs/format-v1.md?raw";
 import formatV2 from "../docs/format-v2.md?raw";
 import projectScaling from "../docs/project-size-scaling.md?raw";
+import benchmarks from "../docs/benchmarks.md?raw";
 
 export interface DocEntry {
   slug: string;
@@ -110,6 +111,14 @@ export const docs: DocEntry[] = [
     blurb: "V2 resource measurements, tested limits, and work remaining.",
     badge: "BENCHMARKS",
     markdown: projectScaling,
+  },
+  {
+    slug: "benchmarks",
+    title: "Benchmarks",
+    kicker: "MEASURED LATENCY",
+    blurb: "Open, query and update latency with p50, p95 and p99 at 10,000 documents.",
+    badge: "P95 · P99",
+    markdown: benchmarks,
   },
   {
     slug: "sdks",
