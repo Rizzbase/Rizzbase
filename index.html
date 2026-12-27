@@ -73,12 +73,15 @@
       .boot-hero{padding:92px 24px 30px;text-align:center}
       .boot-line{height:16px;border-radius:999px;margin:14px auto;background:linear-gradient(90deg,rgba(0,169,157,.12),rgba(0,169,157,.30),rgba(0,169,157,.12));background-size:200% 100%;animation:bootShimmer 1.15s linear infinite}
       .boot-title{height:58px;border-radius:18px}
+      .boot-liquid{width:150px;height:22px;margin:26px auto 0;border-radius:999px;overflow:hidden;border:1px solid rgba(0,169,157,.35);background:rgba(0,169,157,.10);box-shadow:inset 0 1px 3px rgba(17,22,19,.12)}
+      .boot-liquid i{display:block;height:100%;width:55%;border-radius:999px;background:linear-gradient(90deg,rgba(0,169,157,.25),#00a99d 55%,#2fd8c4);animation:bootLiquid 1.6s ease-in-out infinite alternate}
+      @keyframes bootLiquid{from{transform:translateX(-38%) scaleX(.82)}to{transform:translateX(96%) scaleX(1.05)}}
       .boot-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:36px}
       .boot-card{border-radius:26px;padding:24px;min-height:118px;box-sizing:border-box}
       .boot-card .boot-line{margin-left:0}
       @keyframes bootShimmer{from{background-position:180% 0}to{background-position:-20% 0}}
       @media(max-width:720px){.boot-cards{grid-template-columns:1fr}.boot-hero{padding-top:56px}.boot-title{height:42px}}
-      @media(prefers-reduced-motion:reduce){.boot-line{animation:none}#boot-skeleton{transition:none}}
+      @media(prefers-reduced-motion:reduce){.boot-line,.boot-liquid i{animation:none}.boot-liquid i{width:100%;opacity:.75}#boot-skeleton{transition:none}}
     </style>
     <noscript><style>#boot-skeleton{display:none}</style></noscript>
     <!-- figma:head-end -->
@@ -94,6 +97,7 @@
           <div class="boot-line boot-title" style="width:min(560px,78%)"></div>
           <div class="boot-line" style="width:min(620px,88%)"></div>
           <div class="boot-line" style="width:min(460px,70%)"></div>
+          <div class="boot-liquid"><i></i></div>
         </div>
         <div class="boot-cards">
           <div class="boot-card"><div class="boot-line" style="width:42%"></div><div class="boot-line" style="width:92%"></div><div class="boot-line" style="width:74%"></div></div>

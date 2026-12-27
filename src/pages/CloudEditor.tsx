@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { ChangeEvent, FormEvent } from "react"
 import type { PageProps } from "../types"
 import { CloudTopbar, cloudNavItems } from "../components/CloudTopbar"
+import { DotMatrixLoader, LiquidLoader } from "../components/GlassLoaders"
 import {
   CloudApiError,
   createSavedQuery,
@@ -922,7 +923,8 @@ export default function CloudEditor({
             {notice}
           </p>
         ) : null}
-        {loading ? <p className="cloud-empty">Loading…</p> : null}
+        {loading ? <LiquidLoader label="Loading editor…" /> : null}
+        {busy ? <DotMatrixLoader label="Sealing and syncing…" /> : null}
         {!loading && projects.length === 0 ? (
           <p className="cloud-empty">
             No projects yet. Create one on the Overview page first.

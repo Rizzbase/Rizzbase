@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react"
 import type { FormEvent } from "react"
 import type { PageProps } from "../types"
 import { CloudTopbar, cloudNavItems } from "../components/CloudTopbar"
+import { DotMatrixLoader, LiquidLoader } from "../components/GlassLoaders"
 import {
   changePassword, CloudApiError, deleteAppUser, deleteObject, disableAppUser,
   downloadFile, downloadObject, enableAppUser, getMe, getProjectRules,
@@ -171,7 +172,8 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
 
         {error ? <p className="cloud-error" role="alert">{error}</p> : null}
         {notice ? <p className="cloud-notice" role="status">{notice}</p> : null}
-        {loading ? <p className="cloud-empty">Loading…</p> : null}
+        {loading ? <LiquidLoader label="Loading project…" /> : null}
+        {busy ? <DotMatrixLoader label="Working on your project…" /> : null}
         {!loading && section !== "auth" && projects.length === 0 ? (
           <p className="cloud-empty">No projects yet. Create one on the Overview page, then push its .rizz file from Studio or an SDK.</p>
         ) : null}

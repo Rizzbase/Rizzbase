@@ -3,6 +3,7 @@ import type { ChangeEvent, FormEvent } from "react"
 import type { PageProps } from "../types"
 import { Icon } from "../components/ui"
 import { CloudTopbar, cloudNavItems } from "../components/CloudTopbar"
+import { SkeletonCards } from "../components/GlassLoaders"
 import {
   changePassword,
   CloudApiError,
@@ -370,7 +371,7 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
             <b>{projects.length}</b>
           </div>
           {loading ? (
-            <p className="cloud-empty">Loading your Projects…</p>
+            <SkeletonCards label="Loading your Projects…" />
           ) : projects.length === 0 ? (
             <p className="cloud-empty">
               No Projects yet. Create one above, then push its .rizz file from Studio or an SDK.
