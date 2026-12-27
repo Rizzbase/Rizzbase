@@ -1595,3 +1595,9 @@ html[data-theme="dark"] .glass-loader,html[data-theme="dark"] .glass-dotmatrix,h
 .doc-body thead th{background:var(--fill);color:var(--text);text-align:left;padding:12px 14px}
 .doc-body tbody td{padding:12px 14px;border-top:1px solid var(--glass-border);color:var(--text-soft)}
 .doc-body tbody td:first-child{color:var(--text)}
+
+@media (max-width:640px){
+  .doc-body table{font-size:12.5px;border-radius:16px}
+  .doc-body thead th,.doc-body tbody td{padding:9px 8px;white-space:nowrap}
+  .doc-body td:first-child{font-family:inherit;font-size:12.5px;white-space:normal}
+}
