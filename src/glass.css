@@ -1565,6 +1565,21 @@ html[data-theme="dark"] .glass-loader,html[data-theme="dark"] .glass-dotmatrix,h
   .cloud-page .cloud-project,.cloud-page .cloud-key-row{padding:16px}
 }
 
+/* docs tables in liquid glass, benchmark table included */
+.docs-markdown table{
+  border:1px solid var(--glass-border);border-radius:20px;
+  background-image:var(--liquid-sheen),var(--glass-fill-soft);
+  background-size:250% 250%,100% 100%,100% 100%;
+  background-position:120% 0,0 0,0 0;
+  box-shadow:var(--glass-shadow),inset 0 1px 0 rgba(255,255,255,.65);
+  -webkit-backdrop-filter:var(--liquid-blur-soft);
+  backdrop-filter:var(--liquid-blur-soft);
+  font-variant-numeric:tabular-nums;
+}
+.docs-markdown thead{background:var(--fill)}
+.docs-markdown th,.docs-markdown td{border-bottom:1px solid var(--glass-border);border-right:0}
+@media (prefers-reduced-motion:reduce){.docs-markdown table{transition:none}}
+
 /* Cloud polish 2026-12-27: Paul feedback, dark light edges too much
    especially bottom edges. Calmer liquid glass, cloud first. */
 [data-theme="dark"]{
