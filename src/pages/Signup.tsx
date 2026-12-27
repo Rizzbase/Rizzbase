@@ -183,7 +183,7 @@ export default function Signup({ theme, toggle, go }: PageProps) {
             <div className="cloud-turnstile" ref={turnstileRef} />
           ) : null}
           <Feedback message={error} kind="error" />
-          <button className="btn" type="submit" disabled={busy}>
+          <button className={`btn${busy ? " micro-progress" : ""}`} type="submit" disabled={busy}>
             {busy ? "CREATING ACCOUNT…" : "SIGN UP"} <Icon name="arrow" />
           </button>
         </form>

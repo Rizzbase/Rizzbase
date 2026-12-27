@@ -1,4 +1,4 @@
-import { Feedback } from "../components/Micro"
+import { Feedback, HoldConfirm } from "../components/Micro"
 import { useCallback, useEffect, useState } from "react"
 import type { FormEvent } from "react"
 import type { PageProps } from "../types"
@@ -632,14 +632,11 @@ export default function CloudMembers({ theme, toggle, go }: PageProps) {
                     <span className="cloud-confirm-text">
                       Delete this organisation?
                     </span>
-                    <button
-                      className="cloud-btn danger"
-                      type="button"
+                    <HoldConfirm
+                      label="YES, DELETE"
                       disabled={orgBusy}
-                      onClick={() => void handleDeleteOrganisation()}
-                    >
-                      YES, DELETE
-                    </button>
+                      onConfirm={() => void handleDeleteOrganisation()}
+                    />
                     <button
                       className="cloud-btn"
                       type="button"

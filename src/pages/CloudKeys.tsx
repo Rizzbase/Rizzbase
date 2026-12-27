@@ -1,4 +1,4 @@
-import { Feedback } from "../components/Micro"
+import { CopyButton, Feedback } from "../components/Micro"
 import { useCallback, useEffect, useState } from "react"
 import type { FormEvent } from "react"
 import type { PageProps } from "../types"
@@ -614,7 +614,7 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
             <div className="cloud-key-box">
               <span>YOUR AGENT KEY. COPY IT NOW, IT IS NEVER SHOWN AGAIN</span>
               <code>{createdAgentKey.apiKey}</code>
-              <button className="cloud-btn accent" type="button" onClick={() => void navigator.clipboard.writeText(createdAgentKey.apiKey)}>COPY KEY</button>
+              <CopyButton text={createdAgentKey.apiKey} label="COPY KEY" />
             </div>
           ) : null}
           <div className="cloud-keys">
@@ -902,7 +902,7 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
             <div className="cloud-key-box">
               <span>WEBHOOK SECRET. COPY IT NOW, IT IS NEVER SHOWN AGAIN</span>
               <code>{createdWebhook.secret}</code>
-              <button className="cloud-btn accent" type="button" onClick={() => void navigator.clipboard.writeText(createdWebhook.secret)}>COPY SECRET</button>
+              <CopyButton text={createdWebhook.secret} label="COPY SECRET" />
             </div>
           ) : null}
           <div className="cloud-keys">

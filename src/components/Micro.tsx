@@ -85,3 +85,93 @@ export function Reveal({
 }) {
   return <div className={`micro-reveal ${className}`.trim()}>{children}</div>
 }
+
+export function CopyButton({
+  text,
+  label,
+  doneLabel = "COPIED",
+  className = "cloud-btn accent",
+}: {
+  text: string
+  label: string
+  doneLabel?: string
+  className?: string
+}) {
+  const [done, setDone] = useState(false)
+  useEffect(() => {
+    if (!done) return
+    const timer = window.setTimeout(() => setDone(false), 2200)
+    return () => window.clearTimeout(timer)
+  }, [done])
+  return (
+    <button
+      className={`${className} micro-sent${done ? " is-done" : ""}`}
+      type="button"
+      aria-live="polite"
+      onClick={() => {
+        void navigator.clipboard.writeText(text).then(() => setDone(true))
+      }}
+    >
+      {done ? <SuccessCheck /> : null}
+      <span>{done ? doneLabel : label}</span>
+    </button>
+  )
+}
+
+// Safer delete confirm. Hold pointer, Enter or Space to confirm.
+// A plain click arms it first, so keyboard and switch users get a
+// clear two step path with no timing pressure.
+export function HoldConfirm({
+  label,
+  armedLabel = "HOLD TO CONFIRM",
+  className = "cloud-btn danger",
+  disabled,
+  onConfirm,
+}: {
+  label: string
+  armedLabel?: string
+  className?: string
+  disabled?: boolean
+  onConfirm: () => void
+}) {
+  const [armed, setArmed] = useState(false)
+  const [holding, setHolding] = useState(false)
+  const timer = useRef<number | null>(null)
+  const clear = () => {
+    if (timer.current) window.clearTimeout(timer.current)
+    timer.current = null
+    setHolding(false)
+  }
+  const start = () => {
+    if (disabled || holding) return
+    setArmed(true)
+    setHolding(true)
+    timer.current = window.setTimeout(() => {
+      clear()
+      setArmed(false)
+      onConfirm()
+    }, 900)
+  }
+  return (
+    <button
+      className={`${className} micro-hold${holding ? " is-holding" : ""}${armed ? " is-armed" : ""}`}
+      type="button"
+      disabled={disabled}
+      aria-label={armed ? `${armedLabel}. ${label}` : label}
+      onPointerDown={start}
+      onPointerUp={clear}
+      onPointerLeave={clear}
+      onKeyDown={(event) => {
+        if ((event.key === "Enter" || event.key === " ") && !event.repeat) {
+          event.preventDefault()
+          start()
+        }
+      }}
+      onKeyUp={clear}
+      onBlur={clear}
+      onClick={(event) => event.preventDefault()}
+    >
+      <span>{armed ? armedLabel : label}</span>
+    </button>
+  )
+}

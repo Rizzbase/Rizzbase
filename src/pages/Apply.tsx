@@ -52,7 +52,7 @@ export default function Apply({ theme, toggle, go }: PageProps) {
             <label><span>WHAT ARE YOU BUILDING?</span><textarea required maxLength={2000} rows={4} value={form.useCase} onChange={set("useCase")} /></label>
             <label><span>WHY EARLY ACCESS?</span><textarea required maxLength={2000} rows={4} value={form.reason} onChange={set("reason")} /></label>
             <Feedback message={error} kind="error" />
-            <button className="btn" type="submit" disabled={busy}>{busy ? "SENDING…" : "APPLY"}</button>
+            <button className={`btn${busy ? " micro-progress" : ""}`} type="submit" disabled={busy}>{busy ? "SENDING…" : "APPLY"}</button>
           </form>
         )}
       </section>

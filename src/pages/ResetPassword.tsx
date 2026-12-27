@@ -105,7 +105,7 @@ export default function ResetPassword({ theme, toggle, go }: PageProps) {
             )}
             <Feedback message={error} kind="error" />
             <Feedback message={notice} kind="notice" />
-            <button className="btn" type="submit" disabled={busy}>
+            <button className={`btn${busy ? " micro-progress" : ""}`} type="submit" disabled={busy}>
               {busy
                 ? "WORKING…"
                 : token

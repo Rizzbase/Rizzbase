@@ -1360,3 +1360,60 @@ html[data-theme="dark"] .glass-loader,html[data-theme="dark"] .glass-dotmatrix,h
 .cloud-projects{animation:microReveal .5s cubic-bezier(.22,1,.36,1) both}
 @media (prefers-reduced-motion:reduce){.cloud-projects{animation:none}}
 .cloud-usage-stat b .micro-pop{color:inherit;font-size:inherit;font-weight:inherit;letter-spacing:inherit;text-transform:none}
+
+/* Micro interactions wave two: arrow relay, tracing outline, lift,
+   selection hop, pen underline, toggle squash, search expand,
+   button progress, sent state, hold confirm. Tasteful only. */
+@keyframes microArrowRelay{0%{transform:translate(0,0);opacity:1}45%{transform:translate(7px,-7px);opacity:0}55%{transform:translate(-7px,7px);opacity:0}100%{transform:translate(0,0);opacity:1}}
+@keyframes microHop{0%{transform:translateY(0) scale(1)}40%{transform:translateY(-4px) scale(1.03)}100%{transform:translateY(0) scale(1)}}
+@keyframes microTrace{from{background-position:0 0}to{background-position:200% 0}}
+@keyframes microProgress{from{transform:scaleX(.08)}to{transform:scaleX(.92)}}
+@keyframes microHoldFill{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.btn svg,.cloud-btn svg{transition:transform .2s ease}
+.btn:hover svg,.btn:focus-visible svg{animation:microArrowRelay .45s cubic-bezier(.22,1,.36,1)}
+@media (hover:hover) and (pointer:fine){
+  .btn.primary:hover,.btn:hover{transform:translateY(-2px) scale(1.012)}
+  .cloud-panel,.cloud-project,.cloud-usage-stat,.admin-stat{transition:transform .28s cubic-bezier(.22,1,.36,1),box-shadow .28s ease,border-color .28s ease}
+  .cloud-project:hover,.cloud-usage-stat:hover,.admin-stat:hover{transform:translateY(-3px) rotate(-.18deg)}
+}
+.cloud-project,.cloud-usage-stat,.admin-stat{position:relative}
+.cloud-project::after,.cloud-usage-stat::after,.admin-stat::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;opacity:0;transition:opacity .3s ease;
+  background:linear-gradient(110deg,transparent 20%,rgba(47,216,196,.85) 50%,transparent 80%);background-size:200% 100%;
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
+.cloud-project:hover::after,.cloud-project:focus-within::after,
+.cloud-usage-stat:hover::after,.admin-stat:hover::after{opacity:1;animation:microTrace 1.1s ease}
+.admin-tabs .cloud-btn,.cloud-preset-btn{transition:transform .22s cubic-bezier(.22,1,.36,1),background .25s ease,color .25s ease,border-color .25s ease,box-shadow .25s ease}
+.admin-tabs .cloud-btn.accent,.cloud-preset-btn.active{animation:microHop .38s cubic-bezier(.22,1,.36,1)}
+.site-header nav button{position:relative}
+.site-header nav button::after{content:"";position:absolute;left:10px;right:10px;bottom:4px;height:2px;border-radius:999px;background:var(--accent,#009e8f);transform:scaleX(0);transform-origin:left;transition:transform .32s cubic-bezier(.22,1,.36,1)}
+.site-header nav button:hover::after,.site-header nav button:focus-visible::after{transform:scaleX(1)}
+.theme-toggle>i{transition:transform .34s cubic-bezier(.34,1.56,.64,1),background .25s ease}
+.theme-toggle:active>i{scale:.82 1.12}
+.theme-toggle:active{transform:scale(.96)}
+.cloud-check input[type="checkbox"]{transition:transform .18s cubic-bezier(.34,1.56,.64,1)}
+.cloud-check input[type="checkbox"]:checked{transform:scale(1.14)}
+.cloud-check:active input[type="checkbox"]{transform:scale(.86)}
+.admin-search input{transition:box-shadow .25s ease,border-color .25s ease,transform .25s cubic-bezier(.22,1,.36,1)}
+.admin-search:focus-within input{transform:scale(1.012);box-shadow:0 14px 34px rgba(17,22,19,.12)}
+.btn.micro-progress,.cloud-btn.micro-progress{position:relative;overflow:hidden}
+.btn.micro-progress::after,.cloud-btn.micro-progress::after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;border-radius:999px;background:linear-gradient(90deg,#00a99d,#2fd8c4);transform-origin:left;animation:microProgress 1.4s cubic-bezier(.22,1,.36,1) both}
+.micro-sent{display:inline-flex;align-items:center;gap:8px;transition:background .25s ease,color .25s ease,transform .2s ease}
+.micro-sent.is-done{animation:microHop .4s cubic-bezier(.22,1,.36,1)}
+.micro-sent .micro-check{width:20px;height:20px}
+.micro-sent .micro-check svg{width:20px;height:20px}
+.micro-hold{position:relative;overflow:hidden}
+.micro-hold::before{content:"";position:absolute;inset:0;background:rgba(179,38,30,.28);transform:scaleX(0);transform-origin:left}
+.micro-hold.is-holding::before{animation:microHoldFill .9s linear both}
+.micro-hold span{position:relative;z-index:1}
+.cloud-rail-toggle svg{transition:transform .3s cubic-bezier(.22,1,.36,1)}
+.cloud-rail.collapsed .cloud-rail-toggle svg{transform:rotate(180deg)}
+@media (prefers-reduced-motion:reduce){
+  .btn:hover svg,.btn:focus-visible svg,.admin-tabs .cloud-btn.accent,.cloud-preset-btn.active,
+  .micro-sent.is-done,.cloud-project:hover::after,.cloud-usage-stat:hover::after,.admin-stat:hover::after,
+  .btn.micro-progress::after,.cloud-btn.micro-progress::after{animation:none}
+  .btn.primary:hover,.btn:hover,.cloud-project:hover,.cloud-usage-stat:hover,.admin-stat:hover,
+  .theme-toggle:active,.admin-search:focus-within input{transform:none}
+  .site-header nav button::after,.theme-toggle>i,.cloud-check input[type="checkbox"],
+  .admin-search input,.admin-tabs .cloud-btn,.cloud-preset-btn,.cloud-rail-toggle svg{transition:none}
+  .micro-hold.is-holding::before{animation:none;transform:scaleX(1)}
+}
