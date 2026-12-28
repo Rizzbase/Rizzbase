@@ -152,16 +152,21 @@ function fakeEnv() {
                 return { meta: { changes: 1 } };
               }
               if (sql.startsWith("INSERT INTO app_users") && sql.includes("external_id, source")) {
-                const [id, project_id, email, external_id, source] = args;
-                appUsers.push({ id, project_id, email, password_hash: null, status: "invited", is_anonymous: 0, external_id, source, created_at: "2026-12-17", updated_at: "2026-12-17", last_login_at: null });
+                const [id, project_id, email, display_name, role, external_id, source] = args;
+                appUsers.push({ id, project_id, email, display_name, role, password_hash: null, status: "invited", is_anonymous: 0, external_id, source, auth_provider: null, created_at: "2026-12-17", updated_at: "2026-12-17", last_login_at: null });
                 return { meta: { changes: 1 } };
               }
               if (sql.startsWith("INSERT INTO app_users")) {
-                const [id, project_id, email, password_hash] = args;
+                const [id, project_id, email, display_name, password_hash] = sql.includes("display_name")
+                  ? args
+                  : [args[0], args[1], args[2], null, args[3]];
                 appUsers.push({
                   id,
                   project_id,
                   email: email ?? null,
+                  display_name: display_name ?? null,
+                  role: "user",
+                  auth_provider: null,
                   password_hash: password_hash ?? null,
                   status: "active",
                   is_anonymous: sql.includes("'active', 1") ? 1 : 0,
@@ -226,9 +231,10 @@ function fakeEnv() {
                 return { meta: { changes: 1 } };
               }
               if (sql.startsWith("UPDATE app_users SET email")) {
-                const user = appUsers.find((row) => row.id === args[2]);
+                const user = appUsers.find((row) => row.id === args[3]);
                 user.email = args[0];
-                user.password_hash = args[1];
+                user.display_name = args[1] ?? user.display_name;
+                user.password_hash = args[2];
                 user.is_anonymous = 0;
                 return { meta: { changes: 1 } };
               }

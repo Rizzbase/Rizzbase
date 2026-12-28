@@ -23,6 +23,7 @@ export function cloudNavItems(active: string): CloudNavItem[] {
     { label: "Rules", hint: "Roles, simulator, members and audit", active: active === "rules", onClick: go("/cloud/rules") },
     { label: "Auth", hint: "Account, verification, password and keys", active: active === "auth", onClick: go("/cloud/auth") },
     { label: "Members", hint: "Who can read or write each project", active: active === "members", onClick: go("/cloud/members") },
+    { label: "Users", hint: "People who sign in to your app", active: active === "users", onClick: go("/cloud/users") },
     { label: "API Keys", hint: "Keys for your app server", active: active === "keys", onClick: go("/cloud/keys") },
     { label: "Usage", hint: "Limits, sealed proof, export and delete", active: active === "usage", onClick: go("/cloud/usage") },
     { label: "Billing", hint: "Plan, pricing and payment", active: active === "billing", onClick: go("/cloud/billing") },
@@ -44,6 +45,7 @@ const NAV_ICONS: Record<string, string> = {
   Rules: "M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6zM9 12l2 2 4-4",
   Auth: "M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM5 21c.8-3.4 3.6-5 7-5s6.2 1.6 7 5",
   Members: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM3 20c.6-3 3-4.5 6-4.5s5.4 1.5 6 4.5M16 5.2a3.5 3.5 0 0 1 0 6.3M17.5 15.8c2 .6 3.2 2 3.6 4.2",
+  Users: "M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM3.5 20c.7-3.6 3.4-5.4 6.5-5.4 1.2 0 2.3.3 3.2.8M16 15.5l2 2 4-4.5",
   "API Keys": "m14 10 7-7M11 13a5 5 0 1 1-7 7 5 5 0 0 1 7-7ZM15 6l3 3M18 3l3 3",
   Usage: "M4 20V10M10 20V4M16 20v-7M22 20H2",
   Billing: "M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18M7 15h4",
@@ -66,7 +68,7 @@ function NavIcon({ label }: { label: string }) {
 const NAV_GROUPS: { title: string; labels: string[] }[] = [
   { title: "Workspace", labels: ["Overview", "Data", "Editor", "Migrate"] },
   { title: "Platform", labels: ["Storage", "Realtime", "Rules", "Domains"] },
-  { title: "Access", labels: ["Auth", "Members", "API Keys"] },
+  { title: "Access", labels: ["Auth", "Members", "Users", "API Keys"] },
   { title: "Account", labels: ["Usage", "Billing"] },
 ]
 
