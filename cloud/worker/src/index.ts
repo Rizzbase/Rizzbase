@@ -47,7 +47,13 @@ import {
   type ProjectKeyType,
 } from "./keys.ts";
 import {
+  appUserProvider,
   cleanAppEmail,
+  cleanAppUserRole,
+  cleanAppUserStatusFilter,
+  cleanDisplayName,
+  cleanProviderFilter,
+  csvCell,
   cleanAppPassword,
   cleanExternalId,
   cleanMigrationSource,
@@ -2441,22 +2447,32 @@ interface AppUserRow {
   id: string;
   project_id: string;
   email: string | null;
+  display_name: string | null;
+  role: string | null;
   password_hash: string | null;
   status: string;
   is_anonymous: number;
   external_id: string | null;
   source: string | null;
+  auth_provider: string | null;
   created_at: string;
   updated_at: string;
   last_login_at: string | null;
+  active_sessions?: number;
 }
+
+const APP_USER_COLUMNS =
+  "id, project_id, email, display_name, role, password_hash, status, is_anonymous, external_id, source, auth_provider, created_at, updated_at, last_login_at";
 
 function appUserJson(row: AppUserRow): Record<string, unknown> {
   return {
     id: row.id,
     projectId: row.project_id,
     email: row.email,
+    displayName: row.display_name ?? null,
     status: row.status,
+    role: row.role ?? "user",
+    provider: appUserProvider(row),
     isAnonymous: Boolean(row.is_anonymous),
     externalId: row.external_id,
     source: row.source,
@@ -2466,13 +2482,50 @@ function appUserJson(row: AppUserRow): Record<string, unknown> {
   };
 }
 
+// Owner dashboard projection. Safe fields only: identity the owner
+// collected, status, role, provider and dates. Password hashes,
+// session tokens, reset tokens and provider subjects never return.
+function appUserAdminJson(row: AppUserRow): Record<string, unknown> {
+  return {
+    id: row.id,
+    email: row.email,
+    displayName: row.display_name ?? null,
+    status: row.status,
+    role: row.role ?? "user",
+    provider: appUserProvider(row),
+    isAnonymous: Boolean(row.is_anonymous),
+    activeSessions: Number(row.active_sessions ?? 0),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    lastLoginAt: row.last_login_at,
+  };
+}
+
+// Auth log rows hold routing facts only. Logging never blocks sign in,
+// and a deploy before migration 0018 simply skips the row.
+async function logAppAuthEvent(
+  env: Env,
+  projectId: string,
+  appUserId: string | null,
+  event: string,
+  provider: string | null = null,
+  detail: string | null = null
+): Promise<void> {
+  await env.DB.prepare(
+    "INSERT INTO app_auth_events (id, project_id, app_user_id, event, provider, detail) VALUES (?, ?, ?, ?, ?, ?)"
+  )
+    .bind(crypto.randomUUID(), projectId, appUserId, event, provider, detail)
+    .run()
+    .catch(() => {});
+}
+
 async function loadAppUser(
   env: Env,
   projectId: string,
   appUserId: string
 ): Promise<AppUserRow | null> {
   return env.DB.prepare(
-    "SELECT id, project_id, email, password_hash, status, is_anonymous, external_id, source, created_at, updated_at, last_login_at FROM app_users WHERE id = ? AND project_id = ?"
+    `SELECT ${APP_USER_COLUMNS} FROM app_users WHERE id = ? AND project_id = ?`
   )
     .bind(appUserId, projectId)
     .first<AppUserRow>();
@@ -2554,14 +2607,16 @@ async function appAuthSignup(
     return jsonError(409, "ACCOUNT_EXISTS", "That app account already exists. Sign in instead.");
   }
   const id = crypto.randomUUID();
+  const displayName = cleanDisplayName(body?.displayName ?? body?.name);
   await env.DB.prepare(
-    "INSERT INTO app_users (id, project_id, email, password_hash, status, is_anonymous) VALUES (?, ?, ?, ?, 'active', 0)"
+    "INSERT INTO app_users (id, project_id, email, display_name, password_hash, status, is_anonymous) VALUES (?, ?, ?, ?, ?, 'active', 0)"
   )
-    .bind(id, project.id, email, await hashPassword(password))
+    .bind(id, project.id, email, displayName, await hashPassword(password))
     .run();
   const user = await loadAppUser(env, project.id, id);
   const session = await issueAppSession(env, project.id, id);
-  await audit(env, project.id, project.user_id, "app_user.signup", null, null);
+  await audit(env, project.id, project.user_id, "app_user.signup", null, id);
+  await logAppAuthEvent(env, project.id, id, "signup", "email");
   return json({ user: appUserJson(user!), session }, 201);
 }
 
@@ -2580,7 +2635,7 @@ async function appAuthLogin(
     return jsonError(400, "VALIDATION_FAILED", "Send email and password.");
   }
   const user = await env.DB.prepare(
-    "SELECT id, project_id, email, password_hash, status, is_anonymous, external_id, source, created_at, updated_at, last_login_at FROM app_users WHERE project_id = ? AND email = ?"
+    `SELECT ${APP_USER_COLUMNS} FROM app_users WHERE project_id = ? AND email = ?`
   )
     .bind(project.id, email)
     .first<AppUserRow>();
@@ -2589,9 +2644,11 @@ async function appAuthLogin(
     user?.password_hash ?? DUMMY_PASSWORD_HASH
   );
   if (!user || user.status !== "active" || !user.password_hash || !matches) {
+    await logAppAuthEvent(env, project.id, user?.id ?? null, "login_failed", "email");
     return jsonError(401, "INVALID_CREDENTIALS", "Email or password is not correct.");
   }
   const session = await issueAppSession(env, project.id, user.id);
+  await logAppAuthEvent(env, project.id, user.id, "login", "email");
   return json({ user: appUserJson(user), session });
 }
 
@@ -2611,7 +2668,8 @@ async function appAuthAnonymous(
     .run();
   const user = await loadAppUser(env, project.id, id);
   const session = await issueAppSession(env, project.id, id);
-  await audit(env, project.id, project.user_id, "app_user.anonymous", null, null);
+  await audit(env, project.id, project.user_id, "app_user.anonymous", null, id);
+  await logAppAuthEvent(env, project.id, id, "anonymous", "anonymous");
   return json({ user: appUserJson(user!), session }, 201);
 }
 
@@ -2645,12 +2703,13 @@ async function appAuthUpgrade(
     return jsonError(409, "ACCOUNT_EXISTS", "That app account already exists. Sign in instead.");
   }
   await env.DB.prepare(
-    "UPDATE app_users SET email = ?, password_hash = ?, is_anonymous = 0, updated_at = datetime('now') WHERE id = ? AND project_id = ?"
+    "UPDATE app_users SET email = ?, display_name = COALESCE(?, display_name), password_hash = ?, is_anonymous = 0, updated_at = datetime('now') WHERE id = ? AND project_id = ?"
   )
-    .bind(email, await hashPassword(password), user.id, params.id)
+    .bind(email, cleanDisplayName(body?.displayName ?? body?.name), await hashPassword(password), user.id, params.id)
     .run();
   const upgraded = await loadAppUser(env, params.id, user.id);
-  await audit(env, params.id, auth!.userId, "app_user.upgrade", null, null);
+  await audit(env, params.id, auth!.userId, "app_user.upgrade", null, user.id);
+  await logAppAuthEvent(env, params.id, user.id, "upgrade", "email");
   return json({ user: appUserJson(upgraded!) });
 }
 
@@ -2678,6 +2737,7 @@ async function appAuthLogout(
   )
     .bind(auth!.appSessionId)
     .run();
+  await logAppAuthEvent(env, params.id, auth!.appUserId ?? null, "logout");
   return json({ ok: true });
 }
 
@@ -2724,7 +2784,8 @@ async function appAuthPasswordReset(
     .run();
   const user = await loadAppUser(env, project.id, row.app_user_id);
   const session = await issueAppSession(env, project.id, row.app_user_id);
-  await audit(env, project.id, project.user_id, "app_user.password_reset", null, null);
+  await audit(env, project.id, project.user_id, "app_user.password_reset", null, row.app_user_id);
+  await logAppAuthEvent(env, project.id, row.app_user_id, "password_reset", "email");
   return json({ user: appUserJson(user!), session });
 }
 
@@ -2748,20 +2809,419 @@ async function requireProjectManager(
   return project;
 }
 
+interface AppUserFilters {
+  q: string;
+  status: string | null;
+  provider: string | null;
+  role: string | null;
+  limit: number;
+  offset: number;
+}
+
+function appUserFilters(request: Request): AppUserFilters {
+  const url = new URL(request.url);
+  const limitRaw = Number(url.searchParams.get("limit") ?? 50);
+  const offsetRaw = Number(url.searchParams.get("offset") ?? 0);
+  return {
+    q: (url.searchParams.get("q") ?? "").trim().toLowerCase().slice(0, 160),
+    status: cleanAppUserStatusFilter(url.searchParams.get("status")),
+    provider: cleanProviderFilter(url.searchParams.get("provider")),
+    role: cleanAppUserRole(url.searchParams.get("role")),
+    limit: Number.isFinite(limitRaw)
+      ? Math.min(200, Math.max(1, Math.floor(limitRaw)))
+      : 50,
+    offset: Number.isFinite(offsetRaw)
+      ? Math.min(100000, Math.max(0, Math.floor(offsetRaw)))
+      : 0,
+  };
+}
+
+// One project scoped WHERE shared by list, count and export, so search
+// and filters can never drift between what the owner sees and exports.
+function appUserWhere(
+  projectId: string,
+  filters: AppUserFilters
+): { sql: string; binds: unknown[] } {
+  const clauses = ["u.project_id = ?"];
+  const binds: unknown[] = [projectId];
+  if (filters.q) {
+    clauses.push(
+      "(lower(COALESCE(u.email, '')) LIKE ? OR lower(COALESCE(u.display_name, '')) LIKE ? OR lower(u.id) LIKE ?)"
+    );
+    const like = `%${filters.q.replace(/[%_\\]/g, "\\$&")}%`;
+    binds.push(like, like, like);
+  }
+  if (filters.status) {
+    clauses.push("u.status = ?");
+    binds.push(filters.status);
+  }
+  if (filters.role) {
+    clauses.push("COALESCE(u.role, 'user') = ?");
+    binds.push(filters.role);
+  }
+  if (filters.provider === "email") {
+    clauses.push(
+      "u.auth_provider IS NULL AND u.source IS NULL AND u.is_anonymous = 0"
+    );
+  } else if (filters.provider === "anonymous") {
+    clauses.push("u.is_anonymous = 1");
+  } else if (filters.provider) {
+    clauses.push("(u.auth_provider = ? OR u.source = ?)");
+    binds.push(filters.provider, filters.provider);
+  }
+  return { sql: clauses.join(" AND "), binds };
+}
+
+async function appUserSummary(env: Env, projectId: string) {
+  const row = await env.DB.prepare(
+    `SELECT
+       COUNT(*) AS total,
+       SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active,
+       SUM(CASE WHEN status = 'disabled' THEN 1 ELSE 0 END) AS disabled,
+       SUM(CASE WHEN status = 'invited' THEN 1 ELSE 0 END) AS invited,
+       SUM(CASE WHEN is_anonymous = 1 THEN 1 ELSE 0 END) AS anonymous,
+       SUM(CASE WHEN created_at >= datetime('now', '-7 days') THEN 1 ELSE 0 END) AS new7d
+     FROM app_users WHERE project_id = ?`
+  )
+    .bind(projectId)
+    .first<Record<string, number>>()
+    .catch(() => null);
+  const sessions = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM app_sessions WHERE project_id = ? AND revoked_at IS NULL AND expires_at > datetime('now')"
+  )
+    .bind(projectId)
+    .first<{ n: number }>()
+    .catch(() => null);
+  return {
+    total: Number(row?.total ?? 0),
+    active: Number(row?.active ?? 0),
+    disabled: Number(row?.disabled ?? 0),
+    invited: Number(row?.invited ?? 0),
+    anonymous: Number(row?.anonymous ?? 0),
+    new7d: Number(row?.new7d ?? 0),
+    activeSessions: Number(sessions?.n ?? 0),
+  };
+}
+
 async function listAppUsers(
-  _request: Request,
+  request: Request,
   env: Env,
   params: Record<string, string>,
   auth: AuthContext | null
 ): Promise<Response> {
   const project = await requireProjectManager(env, params, auth!);
   if (project instanceof Response) return project;
-  const result = await env.DB.prepare(
-    "SELECT id, project_id, email, password_hash, status, is_anonymous, external_id, source, created_at, updated_at, last_login_at FROM app_users WHERE project_id = ? ORDER BY created_at DESC LIMIT 500"
+  const filters = appUserFilters(request);
+  const where = appUserWhere(project.id, filters);
+  const totalRow = await env.DB.prepare(
+    `SELECT COUNT(*) AS n FROM app_users u WHERE ${where.sql}`
   )
-    .bind(project.id)
+    .bind(...where.binds)
+    .first<{ n: number }>();
+  const result = await env.DB.prepare(
+    `SELECT u.id, u.project_id, u.email, u.display_name, u.role, u.password_hash,
+            u.status, u.is_anonymous, u.external_id, u.source, u.auth_provider,
+            u.created_at, u.updated_at, u.last_login_at,
+            (SELECT COUNT(*) FROM app_sessions s
+              WHERE s.app_user_id = u.id AND s.revoked_at IS NULL
+                AND s.expires_at > datetime('now')) AS active_sessions
+     FROM app_users u WHERE ${where.sql}
+     ORDER BY u.created_at DESC, u.id DESC LIMIT ? OFFSET ?`
+  )
+    .bind(...where.binds, filters.limit, filters.offset)
     .all<AppUserRow>();
-  return json({ users: (result.results ?? []).map(appUserJson) });
+  return json({
+    users: (result.results ?? []).map(appUserAdminJson),
+    total: Number(totalRow?.n ?? 0),
+    limit: filters.limit,
+    offset: filters.offset,
+    summary: await appUserSummary(env, project.id),
+  });
+}
+
+// Export is owner only, audited, and carries the same safe fields as
+// the dashboard list. No hash, token or provider subject ever exports.
+async function exportAppUsers(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const project = await requireProjectManager(env, params, auth!);
+  if (project instanceof Response) return project;
+  const filters = appUserFilters(request);
+  const where = appUserWhere(project.id, filters);
+  const result = await env.DB.prepare(
+    `SELECT u.id, u.project_id, u.email, u.display_name, u.role, u.password_hash,
+            u.status, u.is_anonymous, u.external_id, u.source, u.auth_provider,
+            u.created_at, u.updated_at, u.last_login_at,
+            (SELECT COUNT(*) FROM app_sessions s
+              WHERE s.app_user_id = u.id AND s.revoked_at IS NULL
+                AND s.expires_at > datetime('now')) AS active_sessions
+     FROM app_users u WHERE ${where.sql}
+     ORDER BY u.created_at DESC, u.id DESC LIMIT 10000`
+  )
+    .bind(...where.binds)
+    .all<AppUserRow>();
+  const rows = result.results ?? [];
+  const header = [
+    "id", "email", "display_name", "status", "role", "provider",
+    "is_anonymous", "active_sessions", "created_at", "updated_at",
+    "last_login_at",
+  ];
+  const lines = [header.map(csvCell).join(",")];
+  for (const row of rows) {
+    const user = appUserAdminJson(row);
+    lines.push(
+      [
+        user.id, user.email, user.displayName, user.status, user.role,
+        user.provider, user.isAnonymous ? 1 : 0, user.activeSessions,
+        user.createdAt, user.updatedAt, user.lastLoginAt,
+      ]
+        .map(csvCell)
+        .join(",")
+    );
+  }
+  await audit(
+    env, project.id, auth!.userId, "app_user.export", null,
+    `csv:${rows.length}`
+  );
+  await logAppAuthEvent(
+    env, project.id, null, "export", null, `csv:${rows.length}`
+  );
+  return new Response(lines.join("\n") + "\n", {
+    status: 200,
+    headers: {
+      "content-type": "text/csv; charset=utf-8",
+      "cache-control": "no-store",
+      "content-disposition": `attachment; filename="${project.name.replace(/[^A-Za-z0-9._-]+/g, "_")}-app-users.csv"`,
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
+async function listAppAuthEvents(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const project = await requireProjectManager(env, params, auth!);
+  if (project instanceof Response) return project;
+  const url = new URL(request.url);
+  const limitRaw = Number(url.searchParams.get("limit") ?? 50);
+  const limit = Number.isFinite(limitRaw)
+    ? Math.min(200, Math.max(1, Math.floor(limitRaw)))
+    : 50;
+  const result = await env.DB.prepare(
+    `SELECT e.id, e.app_user_id, u.email, e.event, e.provider, e.detail, e.created_at
+     FROM app_auth_events e
+     LEFT JOIN app_users u ON u.id = e.app_user_id AND u.project_id = e.project_id
+     WHERE e.project_id = ?
+     ORDER BY e.created_at DESC, e.id DESC LIMIT ?`
+  )
+    .bind(project.id, limit)
+    .all<Record<string, unknown>>()
+    .catch(() => ({ results: [] as Record<string, unknown>[] }));
+  return json({
+    events: (result.results ?? []).map((row) => ({
+      id: row.id,
+      appUserId: row.app_user_id,
+      email: row.email ?? null,
+      event: row.event,
+      provider: row.provider ?? null,
+      detail: row.detail ?? null,
+      createdAt: row.created_at,
+    })),
+  });
+}
+
+async function updateAppUser(
+  request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const project = await requireProjectManager(env, params, auth!);
+  if (project instanceof Response) return project;
+  const user = await loadAppUser(env, project.id, params.userId);
+  if (!user) return jsonError(404, "NOT_FOUND", "That app user does not exist.");
+  const body = await readJsonBody(request);
+  if (!body) return jsonError(400, "VALIDATION_FAILED", "Send displayName or role.");
+  const hasName = "displayName" in body || "name" in body;
+  const hasRole = "role" in body;
+  if (!hasName && !hasRole) {
+    return jsonError(400, "VALIDATION_FAILED", "Send displayName or role.");
+  }
+  const displayName = hasName
+    ? cleanDisplayName(body.displayName ?? body.name)
+    : user.display_name;
+  if (hasName && body.displayName !== null && body.name !== null && !displayName) {
+    return jsonError(400, "VALIDATION_FAILED", "Display name must be 1 to 120 plain characters.");
+  }
+  const role = hasRole ? cleanAppUserRole(body.role) : (user.role ?? "user");
+  if (!role) {
+    return jsonError(400, "VALIDATION_FAILED", "Role must be user, admin, moderator or support.");
+  }
+  await env.DB.prepare(
+    "UPDATE app_users SET display_name = ?, role = ?, updated_at = datetime('now') WHERE id = ? AND project_id = ?"
+  )
+    .bind(displayName, role, user.id, project.id)
+    .run();
+  await audit(env, project.id, auth!.userId, "app_user.update", null, user.id);
+  await logAppAuthEvent(env, project.id, user.id, "updated", null, role);
+  const updated = await loadAppUser(env, project.id, user.id);
+  return json({ user: appUserAdminJson(updated!) });
+}
+
+// Project health in one owner read: users, sealed usage, key activity,
+// webhook delivery, domains, billing, backup freshness and recent
+// audit plus auth events. Counts and dates only, never content or
+// secret material. Every leg fails soft so one missing table on an
+// older deploy cannot blank the dashboard.
+async function projectHealth(
+  _request: Request,
+  env: Env,
+  params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  if (auth!.appUserId || auth!.projectKeyType) return forbidden();
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  const one = async (sql: string, binds: unknown[]) =>
+    env.DB.prepare(sql)
+      .bind(...binds)
+      .first<Record<string, unknown>>()
+      .catch(() => null);
+  const [records, objects, packs, keys, webhooks, deliveries, domains,
+    billing, auditRows, authRows] = await Promise.all([
+    one(
+      "SELECT COUNT(*) AS n, COALESCE(SUM(size_bytes), 0) AS bytes FROM project_records WHERE project_id = ?",
+      [project.id]
+    ),
+    one(
+      "SELECT COUNT(*) AS n, COALESCE(SUM(size_bytes), 0) AS bytes FROM storage_objects WHERE project_id = ?",
+      [project.id]
+    ),
+    one(
+      "SELECT COUNT(*) AS n, MAX(created_at) AS latest FROM change_packs WHERE project_id = ?",
+      [project.id]
+    ),
+    one(
+      `SELECT COUNT(*) AS total,
+              SUM(CASE WHEN revoked_at IS NULL THEN 1 ELSE 0 END) AS active,
+              MAX(last_used_at) AS last_used
+       FROM project_keys WHERE project_id = ?`,
+      [project.id]
+    ),
+    one(
+      `SELECT COUNT(*) AS total,
+              SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END) AS enabled,
+              MAX(last_attempt_at) AS last_attempt,
+              MAX(last_success_at) AS last_success
+       FROM project_webhooks WHERE project_id = ?`,
+      [project.id]
+    ),
+    one(
+      `SELECT COUNT(*) AS total,
+              SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failures
+       FROM webhook_deliveries
+       WHERE project_id = ? AND created_at >= datetime('now', '-7 days')`,
+      [project.id]
+    ),
+    one(
+      `SELECT COUNT(*) AS total,
+              SUM(CASE WHEN expires_at IS NOT NULL
+                        AND expires_at <= datetime('now', '+30 days')
+                       THEN 1 ELSE 0 END) AS expiring,
+              MIN(expires_at) AS next_expiry
+       FROM domains WHERE user_id = ?`,
+      [project.user_id]
+    ),
+    one(
+      "SELECT plan_code, status, current_period_end FROM billing_entitlements WHERE user_id = ?",
+      [project.user_id]
+    ),
+    env.DB.prepare(
+      "SELECT action, detail, created_at FROM audit_events WHERE project_id = ? ORDER BY created_at DESC LIMIT 10"
+    )
+      .bind(project.id)
+      .all<Record<string, unknown>>()
+      .catch(() => ({ results: [] as Record<string, unknown>[] })),
+    env.DB.prepare(
+      `SELECT e.id, e.app_user_id, u.email, e.event, e.provider, e.detail, e.created_at
+       FROM app_auth_events e
+       LEFT JOIN app_users u ON u.id = e.app_user_id AND u.project_id = e.project_id
+       WHERE e.project_id = ? ORDER BY e.created_at DESC, e.id DESC LIMIT 10`
+    )
+      .bind(project.id)
+      .all<Record<string, unknown>>()
+      .catch(() => ({ results: [] as Record<string, unknown>[] })),
+  ]);
+  return json({
+    project: {
+      id: project.id,
+      name: project.name,
+      role: project.role ?? null,
+      sizeBytes: project.size_bytes,
+      version: project.version,
+      updatedAt: project.updated_at,
+    },
+    users: await appUserSummary(env, project.id),
+    usage: {
+      records: Number(records?.n ?? 0),
+      recordBytes: Number(records?.bytes ?? 0),
+      objects: Number(objects?.n ?? 0),
+      objectBytes: Number(objects?.bytes ?? 0),
+      packs: Number(packs?.n ?? 0),
+      latestPackAt: packs?.latest ?? null,
+    },
+    keys: {
+      total: Number(keys?.total ?? 0),
+      active: Number(keys?.active ?? 0),
+      lastUsedAt: keys?.last_used ?? null,
+    },
+    webhooks: {
+      total: Number(webhooks?.total ?? 0),
+      enabled: Number(webhooks?.enabled ?? 0),
+      deliveries7d: Number(deliveries?.total ?? 0),
+      failures7d: Number(deliveries?.failures ?? 0),
+      lastAttemptAt: webhooks?.last_attempt ?? null,
+      lastSuccessAt: webhooks?.last_success ?? null,
+    },
+    domains: {
+      total: Number(domains?.total ?? 0),
+      expiring30d: Number(domains?.expiring ?? 0),
+      nextExpiryAt: domains?.next_expiry ?? null,
+    },
+    billing: billing
+      ? {
+          planCode: billing.plan_code,
+          status: billing.status,
+          currentPeriodEnd: billing.current_period_end ?? null,
+        }
+      : null,
+    backups: {
+      latestPackAt: packs?.latest ?? null,
+      packCount: Number(packs?.n ?? 0),
+      projectUpdatedAt: project.updated_at,
+      version: project.version,
+    },
+    audit: (auditRows.results ?? []).map((row) => ({
+      action: row.action,
+      detail: row.detail ?? null,
+      createdAt: row.created_at,
+    })),
+    authEvents: (authRows.results ?? []).map((row) => ({
+      id: row.id,
+      appUserId: row.app_user_id,
+      email: row.email ?? null,
+      event: row.event,
+      provider: row.provider ?? null,
+      detail: row.detail ?? null,
+      createdAt: row.created_at,
+    })),
+  });
 }
 
 async function setAppUserStatus(
@@ -2786,7 +3246,8 @@ async function setAppUserStatus(
       .bind(user.id)
       .run();
   }
-  await audit(env, project.id, auth.userId, `app_user.${status}`, null, null);
+  await audit(env, project.id, auth.userId, `app_user.${status}`, null, user.id);
+  await logAppAuthEvent(env, project.id, user.id, status === "disabled" ? "disabled" : "enabled");
   const updated = await loadAppUser(env, project.id, user.id);
   return json({ user: appUserJson(updated!) });
 }
@@ -2826,6 +3287,12 @@ async function deleteAppUser(
     .bind(user.id)
     .run();
   await env.DB.prepare(
+    "UPDATE app_auth_events SET app_user_id = NULL WHERE app_user_id = ?"
+  )
+    .bind(user.id)
+    .run()
+    .catch(() => {});
+  await env.DB.prepare(
     "UPDATE project_records SET owner_app_user_id = NULL WHERE owner_app_user_id = ?"
   )
     .bind(user.id)
@@ -2834,7 +3301,8 @@ async function deleteAppUser(
   await env.DB.prepare("DELETE FROM app_users WHERE id = ? AND project_id = ?")
     .bind(user.id, project.id)
     .run();
-  await audit(env, project.id, auth!.userId, "app_user.delete", null, null);
+  await audit(env, project.id, auth!.userId, "app_user.delete", null, user.id);
+  await logAppAuthEvent(env, project.id, null, "deleted", null, user.id);
   return json({ user: { id: user.id, deleted: true } });
 }
 
@@ -2853,7 +3321,8 @@ async function revokeAppUserSessions(
   )
     .bind(user.id)
     .run();
-  await audit(env, project.id, auth!.userId, "app_user.revoke_sessions", null, null);
+  await audit(env, project.id, auth!.userId, "app_user.revoke_sessions", null, user.id);
+  await logAppAuthEvent(env, project.id, user.id, "sessions_revoked");
   return json({ ok: true });
 }
 
@@ -2884,7 +3353,7 @@ async function createAppUserResetToken(
       expiresAt
     )
     .run();
-  await audit(env, project.id, auth!.userId, "app_user.reset_token", null, null);
+  await audit(env, project.id, auth!.userId, "app_user.reset_token", null, user.id);
   return json({ token, expiresAt }, 201);
 }
 
@@ -2924,13 +3393,13 @@ async function importAppUsers(
       );
     }
     let user = await env.DB.prepare(
-      "SELECT id, project_id, email, password_hash, status, is_anonymous, external_id, source, created_at, updated_at, last_login_at FROM app_users WHERE project_id = ? AND source = ? AND external_id = ?"
+      `SELECT ${APP_USER_COLUMNS} FROM app_users WHERE project_id = ? AND source = ? AND external_id = ?`
     )
       .bind(project.id, source, externalId)
       .first<AppUserRow>();
     if (!user) {
       user = await env.DB.prepare(
-        "SELECT id, project_id, email, password_hash, status, is_anonymous, external_id, source, created_at, updated_at, last_login_at FROM app_users WHERE project_id = ? AND email = ?"
+        `SELECT ${APP_USER_COLUMNS} FROM app_users WHERE project_id = ? AND email = ?`
       )
         .bind(project.id, email)
         .first<AppUserRow>();
@@ -2940,9 +3409,14 @@ async function importAppUsers(
     } else {
       const id = crypto.randomUUID();
       await env.DB.prepare(
-        "INSERT INTO app_users (id, project_id, email, password_hash, status, is_anonymous, external_id, source) VALUES (?, ?, ?, NULL, 'invited', 0, ?, ?)"
+        "INSERT INTO app_users (id, project_id, email, display_name, role, password_hash, status, is_anonymous, external_id, source) VALUES (?, ?, ?, ?, ?, NULL, 'invited', 0, ?, ?)"
       )
-        .bind(id, project.id, email, externalId, source)
+        .bind(
+          id, project.id, email,
+          cleanDisplayName(row.displayName ?? row.name),
+          cleanAppUserRole(row.role) ?? "user",
+          externalId, source
+        )
         .run();
       user = await loadAppUser(env, project.id, id);
       created += 1;
@@ -5392,7 +5866,7 @@ async function exportProject(
     "SELECT id, name, key_type, key_prefix, scopes, allowed_origins, expires_at, last_used_at, revoked_at, created_at FROM project_keys WHERE project_id = ? ORDER BY created_at"
   ).bind(project.id).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
   const appUsers = await env.DB.prepare(
-    "SELECT id, email, status, is_anonymous, external_id, source, created_at, updated_at, last_login_at FROM app_users WHERE project_id = ? ORDER BY created_at LIMIT 10000"
+    "SELECT id, email, display_name, role, status, is_anonymous, external_id, source, auth_provider, created_at, updated_at, last_login_at FROM app_users WHERE project_id = ? ORDER BY created_at LIMIT 10000"
   ).bind(project.id).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
   const rules = await env.DB.prepare(
     "SELECT preset, updated_at FROM project_rule_presets WHERE project_id = ?"
@@ -5612,7 +6086,7 @@ async function exportProjectStream(
     let appCursor = "";
     while (true) {
       const result = await env.DB.prepare(
-        "SELECT id, email, status, is_anonymous, external_id, source, created_at, updated_at, last_login_at FROM app_users WHERE project_id = ? AND id > ? ORDER BY id LIMIT 500"
+        "SELECT id, email, display_name, role, status, is_anonymous, external_id, source, auth_provider, created_at, updated_at, last_login_at FROM app_users WHERE project_id = ? AND id > ? ORDER BY id LIMIT 500"
       ).bind(ownerProject.id, appCursor).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
       if (!result.results.length) break;
       for (const row of result.results) {
@@ -5620,6 +6094,9 @@ async function exportProjectStream(
           type: "appUser",
           id: row.id,
           email: row.email,
+          displayName: row.display_name ?? null,
+          role: row.role ?? "user",
+          provider: appUserProvider(row as { auth_provider?: string | null; source?: string | null; is_anonymous?: number }),
           status: row.status,
           isAnonymous: row.is_anonymous,
           externalId: row.external_id,
@@ -5705,6 +6182,7 @@ async function deleteProjectData(env: Env, project: ProjectRow) {
     "DELETE FROM change_packs WHERE project_id = ?",
     "DELETE FROM audit_events WHERE project_id = ?",
     "DELETE FROM project_members WHERE project_id = ?",
+    "DELETE FROM app_auth_events WHERE project_id = ?",
     "DELETE FROM app_users WHERE project_id = ?",
     "DELETE FROM projects WHERE id = ?",
   ];
@@ -6241,7 +6719,7 @@ async function appAuthExternal(request: Request, env: Env, params: Record<string
   if (!config) return jsonError(404, "NOT_FOUND", "That identity provider is not configured for this project.");
   const verified = await verifyExternalJwt(idToken, { issuer: config.issuer, audience: config.audience, jwksUrl: config.jwks_url });
   if (!verified.ok) return jsonError(401, "INVALID_CREDENTIALS", "That identity token did not verify.");
-  let user = await env.DB.prepare("SELECT id, project_id, email, password_hash, status, is_anonymous, external_id, source, created_at, updated_at, last_login_at FROM app_users WHERE project_id = ? AND auth_provider = ? AND auth_subject = ?")
+  let user = await env.DB.prepare(`SELECT ${APP_USER_COLUMNS} FROM app_users WHERE project_id = ? AND auth_provider = ? AND auth_subject = ?`)
     .bind(project.id, provider, verified.subject).first<AppUserRow>().catch(() => null);
   if (!user) {
     const id = crypto.randomUUID();
@@ -6256,7 +6734,8 @@ async function appAuthExternal(request: Request, env: Env, params: Record<string
   }
   if (!user || user.status !== "active") return jsonError(403, "FORBIDDEN", "That app account cannot sign in.");
   const session = await issueAppSession(env, project.id, user.id);
-  await audit(env, project.id, project.user_id, "app_user.external_login", null, provider);
+  await audit(env, project.id, project.user_id, "app_user.external_login", null, user.id);
+  await logAppAuthEvent(env, project.id, user.id, "login", provider);
   return json({ user: appUserJson(user), session });
 }
 
@@ -7688,6 +8167,10 @@ const routes: Route[] = [
   { method: "POST", segments: ["projects", ":id", "app-auth", "logout"], requiresAuth: true, handler: appAuthLogout },
   { method: "POST", segments: ["projects", ":id", "app-auth", "password-reset"], requiresAuth: true, handler: appAuthPasswordReset },
   { method: "GET", segments: ["projects", ":id", "app-users"], requiresAuth: true, handler: listAppUsers },
+  { method: "GET", segments: ["projects", ":id", "app-users", "export.csv"], requiresAuth: true, handler: exportAppUsers },
+  { method: "GET", segments: ["projects", ":id", "app-users", "auth-events"], requiresAuth: true, handler: listAppAuthEvents },
+  { method: "PATCH", segments: ["projects", ":id", "app-users", ":userId"], requiresAuth: true, handler: updateAppUser },
+  { method: "GET", segments: ["projects", ":id", "health"], requiresAuth: true, handler: projectHealth },
   { method: "POST", segments: ["projects", ":id", "app-users", "import"], requiresAuth: true, handler: importAppUsers },
   { method: "POST", segments: ["projects", ":id", "app-users", ":userId", "disable"], requiresAuth: true, handler: disableAppUser },
   { method: "POST", segments: ["projects", ":id", "app-users", ":userId", "enable"], requiresAuth: true, handler: enableAppUser },
@@ -7904,7 +8387,7 @@ async function handleFetch(
             key.includes("/webhooks") || key.includes("/functions") ||
             key.includes("/auth-providers"))) ||
           key.startsWith("admin/") || key === "account" ||
-          key === "billing/checkout" || key.startsWith("domains") || key.includes("/export") ||
+          key === "billing/checkout" || key.startsWith("domains") || key.includes("/export") || key.includes("/app-users") ||
           (request.method === "DELETE" && key === "projects/:id") ||
           (request.method === "POST" && key === "projects/:id/site/deploys/:deployId/publish");
         if (sensitive) {

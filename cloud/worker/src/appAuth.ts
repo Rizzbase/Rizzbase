@@ -171,3 +171,63 @@ export function cleanMigrationSource(value: unknown): string | null {
     ? value
     : null;
 }
+
+// --- Owner visible app user fields ---------------------------------------
+// The dashboard shows who uses the developer product. It never shows
+// passwords, hashes, session tokens, reset tokens or provider subjects.
+
+export type AppUserRole = "user" | "admin" | "moderator" | "support";
+export const APP_USER_ROLES: AppUserRole[] = [
+  "user",
+  "admin",
+  "moderator",
+  "support",
+];
+
+export function cleanAppUserRole(value: unknown): AppUserRole | null {
+  return APP_USER_ROLES.includes(value as AppUserRole)
+    ? (value as AppUserRole)
+    : null;
+}
+
+export function cleanDisplayName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const name = value.replace(/\s+/g, " ").trim();
+  if (name.length === 0) return null;
+  return name.length <= 120 ? name : null;
+}
+
+// One plain provider label for the dashboard. External identity wins,
+// then import source, then anonymous, then email and password.
+export function appUserProvider(row: {
+  auth_provider?: string | null;
+  source?: string | null;
+  is_anonymous?: number | boolean | null;
+}): string {
+  if (row.auth_provider) return row.auth_provider;
+  if (row.source) return row.source;
+  if (row.is_anonymous) return "anonymous";
+  return "email";
+}
+
+export function cleanAppUserStatusFilter(
+  value: string | null
+): "active" | "disabled" | "invited" | null {
+  return value === "active" || value === "disabled" || value === "invited"
+    ? value
+    : null;
+}
+
+export function cleanProviderFilter(value: string | null): string | null {
+  if (!value) return null;
+  const provider = value.trim().toLowerCase();
+  return /^[a-z0-9][a-z0-9._-]{0,63}$/.test(provider) ? provider : null;
+}
+
+// CSV cell with spreadsheet formula guard. Export holds safe fields
+// only, and a leading formula character is neutralised before quoting.
+export function csvCell(value: unknown): string {
+  let text = value === null || value === undefined ? "" : String(value);
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return `"${text.replace(/"/g, '""')}"`;
+}

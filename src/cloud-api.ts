@@ -996,13 +996,168 @@ export interface CloudAppUser {
   source: string | null
   createdAt: string
   lastLoginAt: string | null
+  displayName?: string | null
+  role?: string | null
+  provider?: string | null
+  activeSessions?: number
+  updatedAt?: string | null
 }
 
+export interface CloudAppUserSummary {
+  total: number
+  active: number
+  disabled: number
+  invited: number
+  anonymous: number
+  activeSessions: number
+  new7d: number
+}
+
+export interface CloudAppUserQuery {
+  q?: string
+  status?: string
+  provider?: string
+  role?: string
+  limit?: number
+  offset?: number
+}
+
+export interface CloudAppUserPage {
+  users: CloudAppUser[]
+  total: number
+  limit: number
+  offset: number
+  summary: CloudAppUserSummary
+}
+
+export interface CloudAppUserAuthEvent {
+  id: string
+  appUserId: string | null
+  email: string | null
+  event: string
+  provider: string | null
+  detail: string | null
+  createdAt: string
+}
+
+export interface CloudProjectHealth {
+  project: {
+    id: string
+    name: string
+    role: string
+    sizeBytes: number
+    version: number
+    updatedAt: string
+  }
+  users: CloudAppUserSummary
+  usage: {
+    records: number
+    recordBytes: number
+    objects: number
+    objectBytes: number
+    packs: number
+    latestPackAt: string | null
+  }
+  keys: { total: number; active: number; lastUsedAt: string | null }
+  webhooks: {
+    total: number
+    enabled: number
+    deliveries7d: number
+    failures7d: number
+    lastAttemptAt: string | null
+    lastSuccessAt: string | null
+  }
+  domains: { total: number; expiring30d: number; nextExpiryAt: string | null }
+  billing: {
+    planCode: string
+    status: string
+    currentPeriodEnd: string | null
+  } | null
+  backups: {
+    latestPackAt: string | null
+    packCount: number
+    projectUpdatedAt: string | null
+    version: number
+  }
+  audit: { action: string; detail: string | null; createdAt: string }[]
+  authEvents: CloudAppUserAuthEvent[]
+}
+
+function appUserParams(query: CloudAppUserQuery): string {
+  const params = new URLSearchParams()
+  if (query.q?.trim()) params.set("q", query.q.trim())
+  if (query.status) params.set("status", query.status)
+  if (query.provider) params.set("provider", query.provider)
+  if (query.role) params.set("role", query.role)
+  if (query.limit !== undefined) params.set("limit", String(query.limit))
+  if (query.offset !== undefined) params.set("offset", String(query.offset))
+  const text = params.toString()
+  return text ? `?${text}` : ""
+}
+
+export async function listAppUsersPage(
+  projectId: string,
+  query: CloudAppUserQuery = {},
+): Promise<CloudAppUserPage> {
+  return request<CloudAppUserPage>(
+    `/projects/${encodeURIComponent(projectId)}/app-users${appUserParams(query)}`,
+  )
+}
+
+// Kept for CloudDashboard, which expects the plain array.
 export async function listAppUsers(projectId: string): Promise<CloudAppUser[]> {
   const body = await request<{ users: CloudAppUser[] }>(
     `/projects/${encodeURIComponent(projectId)}/app-users`,
   )
   return body.users
+}
+
+export async function exportAppUsersCsv(
+  projectId: string,
+  query: Pick<CloudAppUserQuery, "q" | "status" | "provider" | "role"> = {},
+): Promise<Blob> {
+  const key = getStoredCloudKey()
+  const headers: Record<string, string> = {}
+  if (key && key !== SESSION_MARKER) headers["X-Api-Key"] = key
+  const response = await fetch(
+    `${cloudApiBase()}/projects/${encodeURIComponent(projectId)}/app-users/export.csv${appUserParams(query)}`,
+    { headers, credentials: "include" },
+  )
+  if (!response.ok) {
+    if (response.status === 401) handleUnauthorized(true)
+    throw await readError(response)
+  }
+  return response.blob()
+}
+
+export async function listAppUserAuthEvents(
+  projectId: string,
+  limit = 50,
+): Promise<CloudAppUserAuthEvent[]> {
+  const body = await request<{ events: CloudAppUserAuthEvent[] }>(
+    `/projects/${encodeURIComponent(projectId)}/app-users/auth-events?limit=${limit}`,
+  )
+  return body.events
+}
+
+export async function updateAppUser(
+  projectId: string,
+  userId: string,
+  input: { displayName: string | null; role: string },
+): Promise<CloudAppUser> {
+  const body = await request<{ user: CloudAppUser }>(
+    `/projects/${encodeURIComponent(projectId)}/app-users/${encodeURIComponent(userId)}`,
+    { method: "PATCH", body: input },
+  )
+  return body.user
+}
+
+export async function getProjectHealth(
+  projectId: string,
+): Promise<CloudProjectHealth> {
+  return request<CloudProjectHealth>(
+    `/projects/${encodeURIComponent(projectId)}/health`,
+  )
 }
 
 async function appUserAction(
