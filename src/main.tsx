@@ -8,6 +8,7 @@ import { captureWebsiteError } from './sentry'
 import './index.css'
 import './glass.css'
 import './design-polish.css'
+import './micro-interactions.css'
 
 ReactDOM.createRoot(document.getElementById('root')!, {
   onUncaughtError: (error) => {

@@ -16,7 +16,7 @@ behavioral specification.
 | Python | Stable V1; V2 preview | [Python SDK](https://github.com/Rizzbase/python); install from `python/`; Python 3.10+; explicit install helper only |
 | Go | Official V1; V2 preview | Process SDK, `go get github.com/pazti/Rizz-Base/sdk/go`; [Go SDK](https://github.com/Rizzbase/go) |
 | Ruby | V1 | `gem install rizzbase`; whole file in memory, 64 MiB limit |
-| React Native | V1 | `npm install rizzbase-react-native`; native adapter not device tested yet, development build required |
+| React Native | V1 | `npm install rizzbase-react-native`; 0.1.1 on npm, Android device proof passed 22 December 2026, development build required, iOS proof open |
 | Rust | V1 | GitHub install for now; crates.io publish is not live yet |
 | Flutter | V1 | GitHub install; pub.dev publish is not live yet |
 | Blood | Experimental V1 | GitHub only; Blood is pre-alpha, cryptography unaudited, no production claim |
@@ -30,7 +30,7 @@ Python, and Go SDKs share the same engine protocol and offline fixtures in
 ## Release versions
 
 The engine release is `1.3.0`; Node.js and Python package metadata is aligned
-to `1.3.0` in this source tree, but those packages have not been published.
+to `1.3.0`, and Node on npm and Python on PyPI now serve 1.3.0.
 The Go module does not put a version in `go.mod`; Go versions are assigned by
 repository tags using the module subdirectory prefix (for example,
 `sdk/go/v1.3.0`). Version alignment does not replace the shared conformance

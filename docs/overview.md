@@ -66,8 +66,7 @@ exits.
 V1 remains limited to a 64 MiB encoded file. V2 has a theoretical manifest
 boundary of 65,536 pages (4 GiB plaintext), but that is not an end-to-end
 capacity promise: open and mutations still materialize the complete Project.
-Plaintext JSON backups are limited to 64 MiB. Rizzbase has no joins,
-multi-user service, or hosted backups.
+Plaintext JSON backups are limited to 64 MiB. Relations provide constraints, named relations, inner and left joins, and grouped aggregates inside the encrypted project, without a SQL parser. Rizzbase has no multi-user service or hosted backups in the local SDKs.
 
 Optional persistent indexes are stored in an encrypted sidecar, not in the
 Project document: `<project>.rizz.indexes` beside a V1 file, or `indexes.rizz`

@@ -197,10 +197,10 @@ try {
   if (!(error instanceof RizzbaseError) || error.code !== "FILE_NOT_FOUND") throw error;
   await db.create("Personal journal");
 }
-const notes = (await db.listLobbies()).find(lobby => lobby.name === "notes")
-  ?? await db.createLobby("notes");
+const notes = (await db.listCollections()).find(collection => collection.name === "notes")
+  ?? await db.createCollection("notes");
 
-await db.createYap(notes.id, `note-${Date.now()}`, {
+await db.createDocument(notes.id, `note-${Date.now()}`, {
   title: "Hello, local storage",
   text: "This is encrypted in my local Project file.",
   createdAt: new Date().toISOString(),

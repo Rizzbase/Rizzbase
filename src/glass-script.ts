@@ -72,7 +72,7 @@ export function runGlassScript(__glassOn) {
 
   /* ---------- page router ---------- */
   var pageNames = ["home", "studio", "docs", "compare", "pricing", "privacy"];
-  var docNames = ["overview", "installation", "studio", "cli", "go-sdk", "node-sdk", "python-sdk", "events", "format-v1", "format-v2", "project-scaling", "sdks", "security"];
+  var docNames = ["overview", "installation", "studio", "cli", "go-sdk", "node-sdk", "python-sdk", "events", "format-v1", "format-v2", "project-scaling", "benchmarks", "sdks", "security"];
   var navShell = document.getElementById("navShell");
   var navToggle = document.getElementById("navToggle");
 
@@ -426,7 +426,7 @@ export function runGlassScript(__glassOn) {
   addCmdk("Pages", "Compare", "Rizzbase, SQLite and SQLCipher", function(){ showRoute("compare", ""); });
   addCmdk("Pages", "Pricing", "Free local use", function(){ showRoute("pricing", ""); });
   addCmdk("Pages", "Privacy", "Policy in plain words", function(){ showRoute("privacy", ""); });
-  var docTitles = { "overview": "Overview", "installation": "Installation", "studio": "Rizzbase Studio", "cli": "CLI", "go-sdk": "Go SDK", "node-sdk": "Node.js SDK", "python-sdk": "Python SDK", "events": "Append only Events", "format-v1": "V1 storage format", "format-v2": "V2 storage format", "project-scaling": "Project scaling", "sdks": "SDKs in other languages", "security": "Security and limits" };
+  var docTitles = { "overview": "Overview", "installation": "Installation", "studio": "Rizzbase Studio", "cli": "CLI", "go-sdk": "Go SDK", "node-sdk": "Node.js SDK", "python-sdk": "Python SDK", "events": "Append only Events", "format-v1": "V1 storage format", "format-v2": "V2 storage format", "project-scaling": "Project scaling", "benchmarks": "Benchmarks", "sdks": "SDKs in other languages", "security": "Security and limits" };
   docNames.forEach(function(slug){
     addCmdk("Guides", docTitles[slug] || slug, "Guide", function(){ showRoute("docs", slug); });
   });

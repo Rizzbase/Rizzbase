@@ -142,7 +142,9 @@ either architectural change without a concrete application workload,
 acceptable latency target, and a design that addresses whole-file
 decryption.
 
-### SDK reference measurements
+### SDK reference measurements, historical engine 1.2.0 run
+
+These figures are a dated historical run, not current engine 1.3.0 performance. Rerun before quoting them as current.
 
 Measured sequentially on Linux/amd64 with 2 vCPUs (Intel Xeon Platinum 8573C),
 Go engine 1.2.0, Node.js 24.21.0, Python 3.14.2, and three timed calls per

@@ -26,6 +26,7 @@ export function cloudNavItems(active: string): CloudNavItem[] {
     { label: "API Keys", hint: "Keys for your app server", active: active === "keys", onClick: go("/cloud/keys") },
     { label: "Usage", hint: "Limits, sealed proof, export and delete", active: active === "usage", onClick: go("/cloud/usage") },
     { label: "Billing", hint: "Plan, pricing and payment", active: active === "billing", onClick: go("/cloud/billing") },
+    { label: "Domains", hint: "Buy and manage your domain names", active: active === "domains", onClick: go("/cloud/domains") },
     { label: "Log out", hint: "Revoke this dashboard session", onClick: () => { void import("../cloud-api").then((m) => m.logout()) } },
   ]
 }
@@ -46,6 +47,7 @@ const NAV_ICONS: Record<string, string> = {
   "API Keys": "m14 10 7-7M11 13a5 5 0 1 1-7 7 5 5 0 0 1 7-7ZM15 6l3 3M18 3l3 3",
   Usage: "M4 20V10M10 20V4M16 20v-7M22 20H2",
   Billing: "M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18M7 15h4",
+  Domains: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z",
   "Log out": "M9 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3M16 17l5-5-5-5M21 12H9",
 }
 
@@ -63,7 +65,7 @@ function NavIcon({ label }: { label: string }) {
 // the same order inside its group, with the same route and action.
 const NAV_GROUPS: { title: string; labels: string[] }[] = [
   { title: "Workspace", labels: ["Overview", "Data", "Editor", "Migrate"] },
-  { title: "Platform", labels: ["Storage", "Realtime", "Rules"] },
+  { title: "Platform", labels: ["Storage", "Realtime", "Rules", "Domains"] },
   { title: "Access", labels: ["Auth", "Members", "API Keys"] },
   { title: "Account", labels: ["Usage", "Billing"] },
 ]
