@@ -1601,3 +1601,24 @@ html[data-theme="dark"] .glass-loader,html[data-theme="dark"] .glass-dotmatrix,h
   .doc-body thead th,.doc-body tbody td{padding:9px 8px;white-space:nowrap}
   .doc-body td:first-child{font-family:inherit;font-size:12.5px;white-space:normal}
 }
+
+/* Domains inside Cloud. Same liquid glass panels, rows and buttons as
+   every cloud page; only search, form grid and gate spacing are new. */
+.domain-search{display:flex;gap:12px;padding:20px 0 4px}
+.domain-search input{flex:1;min-height:54px;padding:0 18px;border-radius:999px;background:var(--glass-fill-soft,var(--fill));border:1px solid var(--glass-border,var(--line));color:var(--text);font:inherit;font-weight:700;box-sizing:border-box;min-width:0}
+.domain-search input:focus{outline:2px solid var(--teal);outline-offset:2px}
+.domain-search .cloud-btn{min-height:54px;flex:none}
+.domain-results{margin-top:8px}
+.domain-form{padding:20px 0 4px}
+.domain-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.domain-grid label{display:grid;gap:8px}
+.domain-grid label>span{font-size:10px;font-weight:900;letter-spacing:.1em;color:var(--text-faint)}
+.domain-grid input,.domain-grid select,.domain-form textarea{min-height:50px;padding:0 14px;border-radius:14px;background:var(--fill);border:1px solid var(--line);color:var(--text);font:inherit;font-weight:700;width:100%;box-sizing:border-box}
+.domain-form textarea{padding:14px;resize:vertical}
+.domain-subtitle{margin-top:22px}
+.domain-gate .cloud-empty{padding-bottom:6px}
+@media (max-width:640px){
+  .domain-search{flex-direction:column}
+  .domain-search .cloud-btn{width:100%}
+  .domain-grid{grid-template-columns:1fr}
+}

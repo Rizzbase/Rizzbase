@@ -28,3 +28,8 @@ class_name = "ProjectRoom"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["ProjectRoom"]
+
+# Daily domain renewal reminders and Porkbun float alert. The job is
+# inert until domain tables exist and Porkbun keys are configured.
+[triggers]
+crons = ["15 7 * * *"]

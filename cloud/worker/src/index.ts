@@ -17,6 +17,7 @@ import {
   type ProjectRole,
 } from "./roles.ts";
 import {
+  amountsEqual,
   bachsBaseUrl,
   checkoutBody,
   entitlementIsPro,
@@ -97,6 +98,13 @@ import {
   decideObjectPut,
   objectR2Key,
 } from "./storage.ts";
+import {
+  centsText, cleanDnsRecord, cleanDomainName, cleanRegistrant, domainCandidates,
+  domainCheckoutBody, domainGate, domainPaymentFromEvent, floatAlert,
+  parsePorkbunBalance, parsePorkbunCheck, porkbunContact, renewalReminderDue,
+  DOMAIN_FLOAT_MIN_CENTS, DOMAIN_QUOTE_TTL_MS, PORKBUN_BASE,
+  type DomainPayment,
+} from "./domains.ts";
 
 export interface Env {
   PROJECTS: R2Bucket;
@@ -132,6 +140,12 @@ export interface Env {
   // so billing can never half work on a missing secret.
   BACHS_API_KEY?: string;
   BACHS_WEBHOOK_SECRET?: string;
+  // Domain sales gate. All four must be set before search or checkout
+  // opens: DOMAINS_ENABLED=true, Porkbun key pair as secrets, Bachs
+  // secrets above, and a funded Porkbun prepaid float.
+  DOMAINS_ENABLED?: string;
+  PORKBUN_API_KEY?: string;
+  PORKBUN_SECRET_API_KEY?: string;
   // Sentry error reporting for the cloud API only. The DSN is supplied by
   // deployment config and never committed. When unset, reporting is off
   // and the Worker serves exactly as before.
@@ -4599,6 +4613,13 @@ async function bachsWebhook(request: Request, env: Env): Promise<Response> {
   }
 
   if (event.type === "collection.succeeded") {
+    const domainPayment = domainPaymentFromEvent(event);
+    if (domainPayment) {
+      await env.DB.prepare("UPDATE billing_events SET user_id = ? WHERE event_id = ?")
+        .bind(domainPayment.userId, event.id).run().catch(() => {});
+      await fulfilDomainOrder(env, domainPayment);
+      return json({ ok: true });
+    }
     const payment = passPaymentFromEvent(event);
     if (payment && (await userExists(env, payment.userId))) {
       const existing = await loadEntitlement(env, payment.userId);
@@ -7131,6 +7152,488 @@ async function rotateMachineKey(
 }
 
 
+
+// --- Domains ---------------------------------------------------------------
+// Search, quote, Bachs checkout, registration after verified payment,
+// customer ownership contacts, DNS, renewal reminders and admin float
+// alerts. Gated until Porkbun is configured and funded and Paul turns
+// DOMAINS_ENABLED on. Registration never runs from a browser redirect.
+
+function domainGateFor(env: Env) {
+  return domainGate({
+    enabled: env.DOMAINS_ENABLED,
+    porkbunApiKey: env.PORKBUN_API_KEY,
+    porkbunSecretKey: env.PORKBUN_SECRET_API_KEY,
+    bachsApiKey: env.BACHS_API_KEY,
+    bachsWebhookSecret: env.BACHS_WEBHOOK_SECRET,
+  });
+}
+
+async function porkbunCall(
+  env: Env,
+  method: "GET" | "POST",
+  path: string,
+  body?: Record<string, unknown>,
+  idempotencyKey?: string
+): Promise<{ ok: boolean; status: number; payload: Record<string, unknown> }> {
+  const headers: Record<string, string> = {
+    "X-API-Key": env.PORKBUN_API_KEY ?? "",
+    "X-Secret-API-Key": env.PORKBUN_SECRET_API_KEY ?? "",
+    "content-type": "application/json",
+  };
+  if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+  try {
+    const response = await fetch(`${PORKBUN_BASE}${path}`, {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    return { ok: response.ok && payload.status !== "ERROR", status: response.status, payload };
+  } catch {
+    return { ok: false, status: 502, payload: {} };
+  }
+}
+
+async function domainFloatCents(env: Env): Promise<number | null> {
+  if (!env.PORKBUN_API_KEY || !env.PORKBUN_SECRET_API_KEY) return null;
+  const result = await porkbunCall(env, "GET", "/account/balance");
+  return result.ok ? parsePorkbunBalance(result.payload) : null;
+}
+
+async function recordFloatAlert(env: Env, balanceCents: number | null): Promise<void> {
+  if (!floatAlert(balanceCents)) return;
+  const recent = await env.DB.prepare(
+    "SELECT id FROM domain_admin_alerts WHERE kind = 'float_low' AND acknowledged_at IS NULL AND created_at > datetime('now', '-1 day') LIMIT 1"
+  ).first().catch(() => null);
+  if (recent) return;
+  await env.DB.prepare(
+    "INSERT INTO domain_admin_alerts (id, kind, detail, balance_cents) VALUES (?, 'float_low', ?, ?)"
+  ).bind(
+    crypto.randomUUID(),
+    `Porkbun float is $${centsText(balanceCents ?? 0)}. Top up before it falls under $${centsText(DOMAIN_FLOAT_MIN_CENTS)}.`,
+    balanceCents
+  ).run().catch(() => {});
+  await sendDomainEmail(env, superAdminEmails(env)[0] ?? "",
+    "Rizzbase domains: Porkbun float is low",
+    `Porkbun float is $${centsText(balanceCents ?? 0)}. Top up the prepaid balance before new domain sales stall.`);
+}
+
+async function sendDomainEmail(env: Env, to: string, subject: string, text: string): Promise<boolean> {
+  if (!env.RESEND_API_KEY || !to) return false;
+  try {
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: env.AUTH_EMAIL_FROM || "Rizzbase <hello@rizzbase.tech>",
+        to: [to], subject, text,
+      }),
+    });
+    return response.ok;
+  } catch { return false; }
+}
+
+async function domainsStatus(
+  _request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  const gate = domainGateFor(env);
+  const balance = gate.configured ? await domainFloatCents(env) : null;
+  if (balance !== null) await recordFloatAlert(env, balance);
+  const funded = balance !== null && balance >= DOMAIN_FLOAT_MIN_CENTS;
+  const admin = await requireAdmin(env, auth).catch(() => false);
+  return json({
+    enabled: gate.enabled && funded,
+    configured: gate.configured,
+    funded,
+    reasons: [...gate.reasons, ...(gate.configured && !funded ? ["Porkbun float is under the $30 safety floor."] : [])],
+    floatMinCents: DOMAIN_FLOAT_MIN_CENTS,
+    ...(admin ? { floatCents: balance } : {}),
+  });
+}
+
+async function searchDomains(
+  request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  if (!auth?.sessionId) return jsonError(403, "FORBIDDEN", "Sign in to the dashboard to search domains.");
+  const gate = domainGateFor(env);
+  if (!gate.enabled) return jsonError(503, "DOMAINS_UNAVAILABLE", gate.reasons[0] ?? "Domain sales are not switched on yet.");
+  const body = await readJsonBody(request);
+  const candidates = domainCandidates(body?.query);
+  if (candidates.length === 0) return jsonError(400, "VALIDATION_FAILED", "Send a domain name to search.");
+  const balance = await domainFloatCents(env);
+  await recordFloatAlert(env, balance);
+  if (balance === null || balance < DOMAIN_FLOAT_MIN_CENTS) {
+    return jsonError(503, "DOMAINS_UNAVAILABLE", "Domain sales pause while the registrar float is topped up.");
+  }
+  const result = await porkbunCall(env, "POST", "/domain/checkDomain", { domains: candidates });
+  if (!result.ok) return jsonError(502, "REGISTRAR_UNAVAILABLE", "The registrar could not answer. Try again.");
+  const checks = candidates.map((domain) => parsePorkbunCheck(domain, result.payload));
+  const results = [];
+  for (const check of checks) {
+    let quoteId: string | null = null;
+    if (check.available && check.price) {
+      quoteId = crypto.randomUUID();
+      await env.DB.prepare(
+        `INSERT INTO domain_quotes (id, user_id, domain, cost_cents, sell_cents, renewal_cost_cents, renewal_sell_cents, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(quoteId, auth.userId, check.domain, check.price.costCents, check.price.sellCents,
+        check.price.renewalCostCents, check.price.renewalSellCents,
+        new Date(Date.now() + DOMAIN_QUOTE_TTL_MS).toISOString()).run().catch(() => { quoteId = null; });
+    }
+    results.push({
+      domain: check.domain,
+      available: check.available,
+      premium: check.premium,
+      quoteId,
+      price: check.price ? {
+        cost: centsText(check.price.costCents),
+        margin: centsText(check.price.marginCents),
+        feeBuffer: centsText(check.price.feeBufferCents),
+        sell: centsText(check.price.sellCents),
+        renewalSell: centsText(check.price.renewalSellCents),
+        currency: "USD",
+        years: check.minDurationYears,
+      } : null,
+    });
+  }
+  return json({ results, quoteExpiresInMinutes: 15 });
+}
+
+interface DomainOrderRow {
+  id: string; user_id: string; domain: string; status: string;
+  cost_cents: number; sell_cents: number; renewal_cost_cents: number;
+  renewal_sell_cents: number; registrant_json: string; auto_renew: number;
+  bachs_reference: string; failure_reason: string | null;
+  paid_at: string | null; registered_at: string | null; created_at: string;
+}
+
+function domainOrderJson(row: DomainOrderRow) {
+  return {
+    id: row.id, domain: row.domain, status: row.status,
+    sell: centsText(row.sell_cents), renewalSell: centsText(row.renewal_sell_cents),
+    currency: "USD", autoRenew: row.auto_renew === 1,
+    failureReason: row.failure_reason, paidAt: row.paid_at,
+    registeredAt: row.registered_at, createdAt: row.created_at,
+  };
+}
+
+async function createDomainCheckout(
+  request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  if (!auth?.sessionId) return jsonError(403, "FORBIDDEN", "Sign in to the dashboard to buy a domain.");
+  const gate = domainGateFor(env);
+  if (!gate.enabled) return jsonError(503, "DOMAINS_UNAVAILABLE", gate.reasons[0] ?? "Domain sales are not switched on yet.");
+  const body = await readJsonBody(request);
+  const quoteId = typeof body?.quoteId === "string" ? body.quoteId : "";
+  const registrant = cleanRegistrant(body?.registrant);
+  if (!quoteId || !registrant || body?.agreeToTerms !== true) {
+    return jsonError(400, "VALIDATION_FAILED", "Send a live quote, full registrant details and terms agreement.");
+  }
+  const quote = await env.DB.prepare(
+    "SELECT * FROM domain_quotes WHERE id = ? AND user_id = ? AND expires_at > datetime('now')"
+  ).bind(quoteId, auth.userId).first<{
+    domain: string; cost_cents: number; sell_cents: number;
+    renewal_cost_cents: number; renewal_sell_cents: number;
+  }>().catch(() => null);
+  if (!quote) return jsonError(410, "QUOTE_EXPIRED", "That price quote expired. Search again for a fresh price.");
+  // Fresh registrar check and float check before any payment link exists.
+  const balance = await domainFloatCents(env);
+  await recordFloatAlert(env, balance);
+  if (balance === null || balance < quote.cost_cents) {
+    return jsonError(503, "DOMAINS_UNAVAILABLE", "Domain sales pause while the registrar float is topped up.");
+  }
+  const checkResult = await porkbunCall(env, "POST", `/domain/checkDomain/${quote.domain}`, {});
+  const check = parsePorkbunCheck(quote.domain, checkResult.payload);
+  if (!checkResult.ok || !check.available || check.premium || !check.price ||
+      check.price.costCents !== quote.cost_cents) {
+    return jsonError(409, "PRICE_CHANGED", "That name or price just changed. Search again before paying.");
+  }
+  const user = await env.DB.prepare("SELECT id, email FROM users WHERE id = ?")
+    .bind(auth.userId).first<{ id: string; email: string }>();
+  if (!user) return jsonError(404, "NOT_FOUND", "That account no longer exists.");
+  const orderId = crypto.randomUUID();
+  const reference = `rzb_dom_${crypto.randomUUID().replace(/-/g, "")}`;
+  try {
+    await env.DB.prepare(
+      `INSERT INTO domain_orders (id, user_id, domain, status, cost_cents, sell_cents,
+        renewal_cost_cents, renewal_sell_cents, registrant_json, auto_renew, bachs_reference)
+       VALUES (?, ?, ?, 'awaiting_payment', ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(orderId, auth.userId, quote.domain, quote.cost_cents, quote.sell_cents,
+      quote.renewal_cost_cents, quote.renewal_sell_cents, JSON.stringify(registrant),
+      body?.autoRenew === true ? 1 : 0, reference).run();
+  } catch {
+    return jsonError(409, "DOMAIN_ORDER_EXISTS", "That name already has a live order. Check your domains page.");
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${bachsBaseUrl(env.BACHS_API_KEY ?? "")}/v1/checkout-sessions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${env.BACHS_API_KEY}`,
+        "content-type": "application/json",
+        "idempotency-key": reference,
+      },
+      body: JSON.stringify(domainCheckoutBody({
+        domain: quote.domain, sellCents: quote.sell_cents, userId: user.id,
+        email: user.email, reference,
+        appBaseUrl: env.APP_BASE_URL ?? "https://www.rizzbase.tech",
+      })),
+    });
+  } catch {
+    await env.DB.prepare("UPDATE domain_orders SET status = 'cancelled', updated_at = datetime('now') WHERE id = ?")
+      .bind(orderId).run().catch(() => {});
+    return jsonError(502, "BILLING_UNAVAILABLE", "The payment provider could not be reached. Try again.");
+  }
+  const payload = (await response.json().catch(() => null)) as
+    { checkout_url?: unknown; checkout_id?: unknown } | null;
+  if (!response.ok || typeof payload?.checkout_url !== "string") {
+    await env.DB.prepare("UPDATE domain_orders SET status = 'cancelled', updated_at = datetime('now') WHERE id = ?")
+      .bind(orderId).run().catch(() => {});
+    return jsonError(502, "BILLING_UNAVAILABLE", "Checkout could not be created. Try again.");
+  }
+  await env.DB.prepare("UPDATE domain_orders SET bachs_checkout_id = ? WHERE id = ?")
+    .bind(typeof payload.checkout_id === "string" ? payload.checkout_id : null, orderId).run().catch(() => {});
+  await audit(env, null, user.id, "domain.checkout_created", null, quote.domain);
+  return json({ checkoutUrl: payload.checkout_url, orderId, domain: quote.domain, reference });
+}
+
+async function listDomainOrders(
+  _request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  const orders = await env.DB.prepare(
+    "SELECT * FROM domain_orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 100"
+  ).bind(auth!.userId).all<DomainOrderRow>().catch(() => ({ results: [] as DomainOrderRow[] }));
+  const owned = await env.DB.prepare(
+    "SELECT id, domain, status, registrant_email, auto_renew, expires_at, renewal_sell_cents, nameservers_json, contacts_set_at, created_at FROM domains WHERE user_id = ? ORDER BY expires_at ASC LIMIT 100"
+  ).bind(auth!.userId).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+  return json({
+    orders: (orders.results ?? []).map(domainOrderJson),
+    domains: (owned.results ?? []).map((row) => ({
+      id: row.id, domain: row.domain, status: row.status,
+      registrantEmail: row.registrant_email, autoRenew: row.auto_renew === 1,
+      expiresAt: row.expires_at,
+      renewalSell: typeof row.renewal_sell_cents === "number" ? centsText(row.renewal_sell_cents) : null,
+      nameservers: JSON.parse(String(row.nameservers_json ?? "[]")),
+      contactsSetAt: row.contacts_set_at, createdAt: row.created_at,
+    })),
+  });
+}
+
+async function ownedDomain(env: Env, userId: string, domain: string) {
+  return env.DB.prepare("SELECT * FROM domains WHERE user_id = ? AND domain = ?")
+    .bind(userId, domain).first<Record<string, unknown>>().catch(() => null);
+}
+
+async function domainDns(
+  request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  if (!auth?.sessionId) return jsonError(403, "FORBIDDEN", "Sign in to the dashboard to manage DNS.");
+  const domain = cleanDomainName(params.domain);
+  if (!domain || !(await ownedDomain(env, auth.userId, domain))) {
+    return jsonError(404, "NOT_FOUND", "That domain is not on your account.");
+  }
+  if (request.method === "GET") {
+    const result = await porkbunCall(env, "GET", `/dns/retrieve/${domain}`);
+    if (!result.ok) return jsonError(502, "REGISTRAR_UNAVAILABLE", "DNS records could not load. Try again.");
+    const records = Array.isArray(result.payload.records) ? result.payload.records : [];
+    return json({ domain, records });
+  }
+  const body = await readJsonBody(request);
+  if (request.method === "POST") {
+    const record = cleanDnsRecord(body);
+    if (!record) return jsonError(400, "VALIDATION_FAILED", "Send a valid DNS record type, name, content and ttl.");
+    const result = await porkbunCall(env, "POST", `/dns/create/${domain}`, {
+      type: record.type, name: record.name, content: record.content,
+      ttl: record.ttl, ...(record.priority !== null ? { prio: record.priority } : {}),
+    });
+    if (!result.ok) return jsonError(502, "REGISTRAR_UNAVAILABLE", "That DNS record could not be saved.");
+    await audit(env, null, auth.userId, "domain.dns_create", null, `${domain}:${record.type}`);
+    return json({ ok: true, id: result.payload.id ?? null, warnings: result.payload.warnings ?? null }, 201);
+  }
+  const recordId = typeof body?.recordId === "string" ? body.recordId.replace(/\D/g, "") : "";
+  if (!recordId) return jsonError(400, "VALIDATION_FAILED", "Send the DNS record id to delete.");
+  const result = await porkbunCall(env, "POST", `/dns/delete/${domain}/${recordId}`, {});
+  if (!result.ok) return jsonError(502, "REGISTRAR_UNAVAILABLE", "That DNS record could not be deleted.");
+  await audit(env, null, auth.userId, "domain.dns_delete", null, domain);
+  return json({ ok: true });
+}
+
+async function domainNameservers(
+  request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  if (!auth?.sessionId) return jsonError(403, "FORBIDDEN", "Sign in to the dashboard to manage nameservers.");
+  const domain = cleanDomainName(params.domain);
+  if (!domain || !(await ownedDomain(env, auth.userId, domain))) {
+    return jsonError(404, "NOT_FOUND", "That domain is not on your account.");
+  }
+  const body = await readJsonBody(request);
+  const nameservers = Array.isArray(body?.nameservers)
+    ? body.nameservers.map((value: unknown) => cleanDomainName(value)).filter(Boolean) as string[]
+    : [];
+  if (nameservers.length < 2 || nameservers.length > 8) {
+    return jsonError(400, "VALIDATION_FAILED", "Send between two and eight nameserver hostnames.");
+  }
+  const result = await porkbunCall(env, "POST", `/domain/updateNs/${domain}`, { ns: nameservers });
+  if (!result.ok) return jsonError(502, "REGISTRAR_UNAVAILABLE", "Nameservers could not be saved.");
+  await env.DB.prepare(
+    "UPDATE domains SET nameservers_json = ?, updated_at = datetime('now') WHERE user_id = ? AND domain = ?"
+  ).bind(JSON.stringify(nameservers), auth.userId, domain).run().catch(() => {});
+  await audit(env, null, auth.userId, "domain.nameservers", null, domain);
+  return json({ ok: true, domain, nameservers });
+}
+
+async function adminDomainAlerts(
+  _request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  const gate = await adminGate(env, auth);
+  if (gate) return gate;
+  const balance = await domainFloatCents(env);
+  await recordFloatAlert(env, balance);
+  const alerts = await env.DB.prepare(
+    "SELECT id, kind, detail, balance_cents, created_at FROM domain_admin_alerts WHERE acknowledged_at IS NULL ORDER BY created_at DESC LIMIT 50"
+  ).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+  const stuck = await env.DB.prepare(
+    "SELECT * FROM domain_orders WHERE status IN ('paid','registering','registration_failed','refund_due') ORDER BY updated_at ASC LIMIT 50"
+  ).all<DomainOrderRow>().catch(() => ({ results: [] as DomainOrderRow[] }));
+  return json({
+    floatCents: balance,
+    floatMinCents: DOMAIN_FLOAT_MIN_CENTS,
+    gate: domainGateFor(env),
+    alerts: alerts.results ?? [],
+    stuckOrders: (stuck.results ?? []).map(domainOrderJson),
+  });
+}
+
+// Registration after verified Bachs payment. Claim the order first so a
+// repeated webhook can never register twice. Porkbun idempotency key is
+// the order id, so a retry after a timeout replays the same result.
+async function fulfilDomainOrder(env: Env, payment: DomainPayment): Promise<void> {
+  const order = await env.DB.prepare(
+    "SELECT * FROM domain_orders WHERE bachs_reference = ? AND user_id = ? AND domain = ?"
+  ).bind(payment.reference, payment.userId, payment.domain)
+    .first<DomainOrderRow>().catch(() => null);
+  if (!order) return;
+  if (!amountsEqual(payment.amount, centsText(order.sell_cents))) {
+    await env.DB.prepare(
+      "UPDATE domain_orders SET status = 'refund_due', failure_reason = 'Paid amount did not match the order total.', updated_at = datetime('now') WHERE id = ? AND status = 'awaiting_payment'"
+    ).bind(order.id).run().catch(() => {});
+    return;
+  }
+  const claim = await env.DB.prepare(
+    `UPDATE domain_orders SET status = 'registering', paid_at = datetime('now'),
+       bachs_checkout_id = COALESCE(?, bachs_checkout_id), bachs_charge_id = ?,
+       updated_at = datetime('now')
+     WHERE id = ? AND status IN ('awaiting_payment','paid','registration_failed')`
+  ).bind(payment.checkoutId, payment.chargeId, order.id).run().catch(() => ({ meta: { changes: 0 } }));
+  if ((claim.meta.changes ?? 0) === 0) return;
+
+  const fail = async (reason: string) => {
+    await env.DB.prepare(
+      "UPDATE domain_orders SET status = 'registration_failed', failure_reason = ?, updated_at = datetime('now') WHERE id = ?"
+    ).bind(reason, order.id).run().catch(() => {});
+    await env.DB.prepare(
+      "INSERT INTO domain_admin_alerts (id, kind, detail) VALUES (?, 'registration_failed', ?)"
+    ).bind(crypto.randomUUID(), `${order.domain} paid but registration failed: ${reason}`).run().catch(() => {});
+    await sendDomainEmail(env, superAdminEmails(env)[0] ?? "",
+      "Rizzbase domains: paid registration failed",
+      `${order.domain} is paid and registration failed. Reason: ${reason}. Retry or refund from the admin domain alerts.`);
+  };
+
+  const gate = domainGateFor(env);
+  if (!gate.enabled) { await fail("Domain sales gate closed after payment."); return; }
+  const balance = await domainFloatCents(env);
+  await recordFloatAlert(env, balance);
+  if (balance === null || balance < order.cost_cents) {
+    await fail("Porkbun float cannot cover this registration.");
+    return;
+  }
+  // Dry run first: availability, exact price and funds, charging nothing.
+  const dry = await porkbunCall(env, "POST", `/domain/create/${order.domain}`, {
+    cost: order.cost_cents, agreeToTerms: "yes", dryRun: true,
+  });
+  if (!dry.ok || dry.payload.wouldSucceed === false) {
+    await fail("Registrar dry run refused this registration.");
+    return;
+  }
+  const created = await porkbunCall(env, "POST", `/domain/create/${order.domain}`, {
+    cost: order.cost_cents, agreeToTerms: "yes",
+  }, order.id);
+  if (!created.ok) { await fail("Registrar refused this registration."); return; }
+
+  const registrant = cleanRegistrant(JSON.parse(order.registrant_json));
+  let contactsSet = false;
+  if (registrant) {
+    const contact = porkbunContact(registrant);
+    const updated = await porkbunCall(env, "POST", `/domain/updateContacts/${order.domain}`, {
+      contacts: { registrant: contact, admin: contact, tech: contact, billing: contact },
+    });
+    contactsSet = updated.ok;
+  }
+  if (order.auto_renew === 1) {
+    await porkbunCall(env, "POST", `/domain/updateAutoRenew/${order.domain}`, { status: "on" });
+  }
+  const detail = await porkbunCall(env, "GET", `/domain/get/${order.domain}`);
+  const domainInfo = (detail.payload.domain ?? {}) as Record<string, unknown>;
+  const expiresAt = typeof domainInfo.expireDate === "string" ? domainInfo.expireDate : null;
+  const porkbunOrderId = typeof created.payload.orderId === "string" || typeof created.payload.orderId === "number"
+    ? String(created.payload.orderId) : null;
+  await env.DB.prepare(
+    `INSERT INTO domains (id, user_id, order_id, domain, status, registrant_email,
+       auto_renew, expires_at, renewal_sell_cents, contacts_set_at)
+     VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)
+     ON CONFLICT (domain) DO UPDATE SET status = 'active', expires_at = excluded.expires_at,
+       contacts_set_at = excluded.contacts_set_at, updated_at = datetime('now')`
+  ).bind(crypto.randomUUID(), order.user_id, order.id, order.domain,
+    registrant?.email ?? "", order.auto_renew, expiresAt, order.renewal_sell_cents,
+    contactsSet ? new Date().toISOString() : null).run().catch(() => {});
+  await env.DB.prepare(
+    `UPDATE domain_orders SET status = 'registered', porkbun_order_id = ?,
+       registered_at = datetime('now'), failure_reason = ?, updated_at = datetime('now') WHERE id = ?`
+  ).bind(porkbunOrderId,
+    contactsSet ? null : "Registered. Registrant contacts still need setting.",
+    order.id).run().catch(() => {});
+  await audit(env, null, order.user_id, "domain.registered", null, order.domain);
+  const buyer = await env.DB.prepare("SELECT email FROM users WHERE id = ?")
+    .bind(order.user_id).first<{ email: string }>().catch(() => null);
+  if (buyer) {
+    await sendDomainEmail(env, buyer.email, `${order.domain} is yours`,
+      `${order.domain} is registered in your name${expiresAt ? ` until ${expiresAt}` : ""}. Renewal price shown at checkout was $${centsText(order.renewal_sell_cents)} for one year. Manage DNS and nameservers in Rizzbase Cloud under Domains.`);
+  }
+  const after = await domainFloatCents(env);
+  await recordFloatAlert(env, after);
+}
+
+// Daily scheduled job: renewal reminders at 60, 30, 14, 7 and 1 days,
+// plus float alert. Each reminder sends once per expiry date.
+async function runDomainReminders(env: Env): Promise<void> {
+  const balance = await domainFloatCents(env);
+  await recordFloatAlert(env, balance);
+  const rows = await env.DB.prepare(
+    `SELECT d.id, d.user_id, d.domain, d.expires_at, d.renewal_sell_cents, u.email
+       FROM domains d JOIN users u ON u.id = d.user_id
+      WHERE d.status = 'active' AND d.expires_at IS NOT NULL
+        AND d.expires_at > datetime('now') AND d.expires_at < datetime('now', '+61 days')
+      LIMIT 500`
+  ).all<{ id: string; user_id: string; domain: string; expires_at: string; renewal_sell_cents: number | null; email: string }>()
+    .catch(() => ({ results: [] as never[] }));
+  for (const row of rows.results ?? []) {
+    const sent = await env.DB.prepare(
+      "SELECT days_before FROM domain_reminders WHERE domain_id = ? AND expires_at_marker = ? AND sent_at IS NOT NULL"
+    ).bind(row.id, row.expires_at).all<{ days_before: number }>().catch(() => ({ results: [] as { days_before: number }[] }));
+    const due = renewalReminderDue(row.expires_at, (sent.results ?? []).map((item) => item.days_before));
+    if (due === null) continue;
+    const claim = await env.DB.prepare(
+      `INSERT OR IGNORE INTO domain_reminders (id, domain_id, user_id, days_before, expires_at_marker, sent_at)
+       VALUES (?, ?, ?, ?, ?, datetime('now'))`
+    ).bind(crypto.randomUUID(), row.id, row.user_id, due, row.expires_at).run().catch(() => ({ meta: { changes: 0 } }));
+    if ((claim.meta.changes ?? 0) === 0) continue;
+    await sendDomainEmail(env, row.email, `${row.domain} renews in ${due} days`,
+      `${row.domain} expires on ${row.expires_at}. Renewal price quoted at purchase was $${centsText(row.renewal_sell_cents ?? 0)} for one year. Open Rizzbase Cloud Domains to renew or check auto renew. A lapsed domain can be lost, so do not leave this to the last day.`);
+  }
+}
+
+
 const routes: Route[] = [
   { method: "GET", segments: ["health"], requiresAuth: false, handler: health },
   { method: "POST", segments: ["projects"], requiresAuth: true, handler: createProject },
@@ -7254,6 +7757,15 @@ const routes: Route[] = [
   { method: "DELETE", segments: ["projects", ":id", "functions", ":name"], requiresAuth: true, handler: deleteEdgeFunction },
   { method: "POST", segments: ["projects", ":id", "functions", ":name", "invoke"], requiresAuth: true, handler: invokeEdgeFunction },
   { method: "GET", segments: ["billing", "proof"], requiresAuth: true, handler: billingProof },
+  { method: "GET", segments: ["domains", "status"], requiresAuth: true, handler: domainsStatus },
+  { method: "POST", segments: ["domains", "search"], requiresAuth: true, handler: searchDomains },
+  { method: "POST", segments: ["domains", "checkout"], requiresAuth: true, handler: createDomainCheckout },
+  { method: "GET", segments: ["domains"], requiresAuth: true, handler: listDomainOrders },
+  { method: "GET", segments: ["domains", ":domain", "dns"], requiresAuth: true, handler: domainDns },
+  { method: "POST", segments: ["domains", ":domain", "dns"], requiresAuth: true, handler: domainDns },
+  { method: "DELETE", segments: ["domains", ":domain", "dns"], requiresAuth: true, handler: domainDns },
+  { method: "PUT", segments: ["domains", ":domain", "nameservers"], requiresAuth: true, handler: domainNameservers },
+  { method: "GET", segments: ["admin", "domains"], requiresAuth: true, handler: adminDomainAlerts },
 ];
 
 function matchSegments(
@@ -7392,7 +7904,7 @@ async function handleFetch(
             key.includes("/webhooks") || key.includes("/functions") ||
             key.includes("/auth-providers"))) ||
           key.startsWith("admin/") || key === "account" ||
-          key === "billing/checkout" || key.includes("/export") ||
+          key === "billing/checkout" || key.startsWith("domains") || key.includes("/export") ||
           (request.method === "DELETE" && key === "projects/:id") ||
           (request.method === "POST" && key === "projects/:id/site/deploys/:deployId/publish");
         if (sensitive) {
@@ -7512,5 +8024,10 @@ export default {
         corsHeaders(request)
       );
     }
+  },
+  async scheduled(
+    _controller: ScheduledController, env: Env, ctx: ExecutionContext
+  ): Promise<void> {
+    ctx.waitUntil(runDomainReminders(env));
   },
 };
