@@ -1465,3 +1465,138 @@ export async function rotateMachineKey(
   if ("machineKey" in body) return body.machineKey
   return body
 }
+
+// --- Domains ---------------------------------------------------------------
+// Search, quote, checkout and DNS for domains bought inside Cloud.
+// Prices come from the server quote only. The browser never names a
+// price, and registration runs from the Bachs webhook, not this client.
+
+export interface DomainStatus {
+  enabled: boolean
+  configured: boolean
+  funded: boolean
+  reasons: string[]
+  floatMinCents: number
+  floatCents?: number | null
+}
+
+export interface DomainSearchResult {
+  domain: string
+  available: boolean
+  premium: boolean
+  quoteId: string | null
+  price: {
+    cost: string
+    margin: string
+    feeBuffer: string
+    sell: string
+    renewalSell: string
+    currency: string
+    years: number
+  } | null
+}
+
+export interface DomainOrder {
+  id: string
+  domain: string
+  status: string
+  sell: string
+  renewalSell: string
+  currency: string
+  autoRenew: boolean
+  failureReason: string | null
+  paidAt: string | null
+  registeredAt: string | null
+  createdAt: string
+}
+
+export interface OwnedDomain {
+  id: string
+  domain: string
+  status: string
+  registrantEmail: string
+  autoRenew: boolean
+  expiresAt: string | null
+  renewalSell: string | null
+  nameservers: string[]
+  contactsSetAt: string | null
+  createdAt: string
+}
+
+export interface RegistrantInput {
+  name: string
+  email: string
+  phone: string
+  address: string
+  city: string
+  state: string
+  postalCode: string
+  country: string
+}
+
+export async function getDomainStatus(): Promise<DomainStatus> {
+  return request<DomainStatus>("/domains/status")
+}
+
+export async function searchDomains(query: string): Promise<DomainSearchResult[]> {
+  const body = await request<{ results: DomainSearchResult[] }>("/domains/search", {
+    method: "POST",
+    body: { query },
+  })
+  return body.results
+}
+
+export async function createDomainCheckout(input: {
+  quoteId: string
+  registrant: RegistrantInput
+  autoRenew: boolean
+}): Promise<{ checkoutUrl: string; orderId: string; domain: string }> {
+  return request("/domains/checkout", {
+    method: "POST",
+    body: { ...input, agreeToTerms: true },
+  })
+}
+
+export async function listDomains(): Promise<{ orders: DomainOrder[]; domains: OwnedDomain[] }> {
+  return request("/domains")
+}
+
+export interface DomainDnsRecord {
+  id: string
+  name: string
+  type: string
+  content: string
+  ttl: string | number
+  prio?: string | number
+}
+
+export async function listDomainDns(domain: string): Promise<DomainDnsRecord[]> {
+  const body = await request<{ records: DomainDnsRecord[] }>(
+    `/domains/${encodeURIComponent(domain)}/dns`,
+  )
+  return body.records
+}
+
+export async function createDomainDns(
+  domain: string,
+  record: { type: string; name: string; content: string; ttl: number; priority?: number },
+): Promise<void> {
+  await request(`/domains/${encodeURIComponent(domain)}/dns`, {
+    method: "POST",
+    body: record,
+  })
+}
+
+export async function deleteDomainDns(domain: string, recordId: string): Promise<void> {
+  await request(`/domains/${encodeURIComponent(domain)}/dns`, {
+    method: "DELETE",
+    body: { recordId },
+  })
+}
+
+export async function setDomainNameservers(domain: string, nameservers: string[]): Promise<void> {
+  await request(`/domains/${encodeURIComponent(domain)}/nameservers`, {
+    method: "PUT",
+    body: { nameservers },
+  })
+}

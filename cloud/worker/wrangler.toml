@@ -18,6 +18,8 @@ database_id = "3679dc0b-0c10-4eae-9236-438cd983f0db"
 # Nothing secret goes in vars. Secrets belong in: wrangler secret put <NAME>
 [vars]
 ENVIRONMENT = "production"
+# Domain sales stay off until Porkbun keys, float and Bachs proof are ready.
+DOMAINS_ENABLED = "false"
 
 # One live room per project. Rooms forward content free pack notices and
 # presence only. They store no pack bytes and no record content.
@@ -28,3 +30,8 @@ class_name = "ProjectRoom"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["ProjectRoom"]
+
+# Daily domain renewal reminders and Porkbun float alert. The job is
+# inert until domain tables exist and Porkbun keys are configured.
+[triggers]
+crons = ["15 7 * * *"]

@@ -200,3 +200,38 @@ Apply `cloud/migrations/0015_organisations_machine_keys.sql` before deploying th
 4. `PUT /projects/:id/organisation`. Project owner only, with organisation owner or admin rights when attaching. Body carries `organisationId` or null. Organisation role never widens project role, so project routes still require project membership.
 5. `POST /machine-keys`, `GET /machine-keys`, `DELETE /machine-keys/:id`, `POST /machine-keys/:id/rotate`. Dashboard session only. Machine keys carry the `rzb_m2m_` prefix, show once, rest as hashes, expire within one year when an expiry is set, and name at least one allowed project. Scopes are `projects:read`, `records:read`, `records:write`, `records:delete` and `usage:read`. Optional organisation binding requires every allowed project to be attached to that organisation.
 6. Machine keys can call only project list, usage, collection list and sealed record routes named by their scopes and project allowlist. Browser origins are refused. Dashboard, admin, billing, organisation, member and key management routes always refuse machine keys.
+
+## Domains
+
+Apply `cloud/migrations/0017_domains.sql` before deploying these routes.
+Domain sales stay gated until all of these hold: `DOMAINS_ENABLED=true`,
+Porkbun key pair set as Worker secrets `PORKBUN_API_KEY` and
+`PORKBUN_SECRET_API_KEY`, Bachs secrets set, and Porkbun prepaid float at
+or above the $30 safety floor. Until then search and checkout answer 503
+and nothing registers. Customer pays first through Bachs. Registration
+runs only from a verified Bachs webhook, after a Porkbun dry run, with
+the order id as Porkbun idempotency key. The customer is registrant;
+contacts are set to the customer after registration. Premium names are
+refused. Every quote shows registrar cost, margin, fee buffer, sell
+price and renewal sell price. No flat price is promised.
+
+1. `GET /domains/status`. Auth. Gate state, funded state and reasons.
+   Admin callers also see the live Porkbun float.
+2. `POST /domains/search`. Dashboard session only. Body carries `query`.
+   Checks the exact name plus common extensions in one Porkbun batch and
+   stores a 15 minute quote per available name.
+3. `POST /domains/checkout`. Dashboard session only. Body carries
+   `quoteId`, full `registrant` details, `agreeToTerms: true` and
+   optional `autoRenew`. Rechecks availability, exact cost and float,
+   stores the order, then creates a Bachs raw pricing USD checkout.
+4. `GET /domains`. Auth. Own orders and owned domains with expiry and
+   renewal price.
+5. `GET`, `POST`, `DELETE /domains/:domain/dns`. Dashboard session,
+   own domain only. List, create and delete Porkbun DNS records.
+6. `PUT /domains/:domain/nameservers`. Dashboard session, own domain
+   only. Two to eight nameserver hostnames, for example Cloudflare.
+7. `GET /admin/domains`. Admin. Live float, open alerts and stuck paid
+   orders. Float under $30 raises one alert a day and emails the super
+   admin. A paid registration failure alerts at once.
+8. Daily cron `15 7 * * *` UTC sends renewal reminders at 60, 30, 14, 7
+   and 1 days before expiry, once per expiry date, and checks float.
