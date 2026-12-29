@@ -100,6 +100,24 @@ import {
   type MachineKeyScope,
 } from "./machineKeys.ts";
 import {
+  buildPassportToken,
+  cleanPassportClient,
+  cleanPassportExpiryDays,
+  cleanPassportScopes,
+  parsePassportScopes,
+  parsePassportToken,
+  passportContextRules,
+  passportEnabled,
+  passportProofMessage,
+  PASSPORT_CHALLENGE_SECONDS,
+  PASSPORT_MCP_TOOL_SCOPES,
+  PASSPORT_PROTOCOL,
+  PASSPORT_SESSION_MINUTES,
+  type PassportClient,
+  type PassportManifest,
+  type PassportScope,
+} from "./agentPassport.ts";
+import {
   cleanObjectId,
   decideObjectPut,
   objectR2Key,
@@ -150,6 +168,9 @@ export interface Env {
   // opens: DOMAINS_ENABLED=true, Porkbun key pair as secrets, Bachs
   // secrets above, and a funded Porkbun prepaid float.
   DOMAINS_ENABLED?: string;
+  // Agent Passport gate. False keeps creation and handshake closed after
+  // deploy until Paul flips it in wrangler vars.
+  AGENT_PASSPORT_ENABLED?: string;
   PORKBUN_API_KEY?: string;
   PORKBUN_SECRET_API_KEY?: string;
   // Sentry error reporting for the cloud API only. The DSN is supplied by
@@ -176,6 +197,11 @@ interface AuthContext {
   machineScopes?: MachineKeyScope[];
   machineProjectIds?: string[];
   machineOrganisationId?: string | null;
+  passportId?: string;
+  passportSessionId?: string;
+  passportScopes?: PassportScope[];
+  passportProjectIds?: string[];
+  passportClientName?: string;
 }
 
 type Handler = (
@@ -516,6 +542,48 @@ async function authenticate(
       machineScopes: parseMachineKeyScopes(machineKey.scopes),
       machineProjectIds: parseProjectAllowlist(machineKey.project_ids),
       machineOrganisationId: machineKey.organisation_id,
+    };
+  }
+  if (rawKey.startsWith("rzb_passport_v1.")) {
+    return jsonError(
+      403,
+      "PASSPORT_HANDSHAKE_REQUIRED",
+      "An Agent Passport cannot be spent directly. An MCP capable agent client must complete the handshake first."
+    );
+  }
+  if (rawKey.startsWith("rzb_agent_session_")) {
+    if (request.headers.get("Origin")) {
+      return jsonError(403, "PASSPORT_BROWSER_FORBIDDEN",
+        "Agent Passport sessions belong to agent clients, never browsers.");
+    }
+    if (!passportEnabled(env.AGENT_PASSPORT_ENABLED)) {
+      return jsonError(503, "PASSPORT_GATED", "Agent Passport is not enabled on this deploy.");
+    }
+    const session = await env.DB.prepare(
+      `SELECT s.id, s.passport_id, s.user_id, s.scopes, s.project_ids, s.client_name
+         FROM agent_passport_sessions s
+         JOIN agent_passports p ON p.id = s.passport_id
+        WHERE s.token_hash = ? AND s.revoked_at IS NULL
+          AND s.expires_at > datetime('now')
+          AND p.revoked_at IS NULL AND p.expires_at > datetime('now')`
+    ).bind(keyHash).first<{
+      id: string; passport_id: string; user_id: string;
+      scopes: string; project_ids: string; client_name: string;
+    }>().catch(() => null);
+    if (!session) {
+      return jsonError(401, "INVALID_API_KEY", "That Agent Passport session is not active.");
+    }
+    await env.DB.prepare(
+      "UPDATE agent_passport_sessions SET last_used_at = datetime('now') WHERE id = ?"
+    ).bind(session.id).run().catch(() => {});
+    return {
+      userId: session.user_id,
+      keyId: session.id,
+      passportId: session.passport_id,
+      passportSessionId: session.id,
+      passportScopes: parsePassportScopes(session.scopes),
+      passportProjectIds: parseProjectAllowlist(session.project_ids),
+      passportClientName: session.client_name,
     };
   }
   if (rawKey.startsWith("rzb_agent_")) {
@@ -5286,6 +5354,485 @@ async function revokeAgentKey(
   return json({ key: { id: params.id, revoked: true } });
 }
 
+
+// --- Agent Passport -------------------------------------------------------
+// AI only access. The owner issues a self describing passport in the
+// dashboard. An MCP capable agent client decodes the manifest, answers an
+// HMAC challenge with the secret part, and receives a 15 minute session.
+// The passport itself is refused on every API route, browser origins are
+// refused, and writes exist only as owner approved proposals in v1.
+
+interface PassportRow {
+  id: string;
+  user_id: string;
+  name: string;
+  token_prefix: string;
+  scopes: string;
+  project_ids: string;
+  approval_mode: string;
+  expires_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+function passportJson(row: PassportRow): Record<string, unknown> {
+  return {
+    id: row.id,
+    name: row.name,
+    prefix: row.token_prefix,
+    scopes: parsePassportScopes(row.scopes),
+    projectIds: parseProjectAllowlist(row.project_ids),
+    approvalMode: row.approval_mode,
+    expiresAt: row.expires_at,
+    lastUsedAt: row.last_used_at,
+    revokedAt: row.revoked_at,
+    createdAt: row.created_at,
+    protocol: PASSPORT_PROTOCOL,
+    aiOnly: true,
+    sessionMinutes: PASSPORT_SESSION_MINUTES,
+  };
+}
+
+function passportGateError(): Response {
+  return jsonError(503, "PASSPORT_GATED",
+    "Agent Passport is built and gated off on this deploy. The owner enables it in Worker vars.");
+}
+
+async function createAgentPassport(
+  request: Request, env: Env, _params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  if (!passportEnabled(env.AGENT_PASSPORT_ENABLED)) return passportGateError();
+  const body = await readJsonBody(request);
+  const name = body ? cleanName(body.name, 80) : null;
+  const scopes = body ? cleanPassportScopes(body.scopes) : null;
+  const projectIds = body ? cleanProjectAllowlist(body.projectIds) : null;
+  const expiryDays = body ? cleanPassportExpiryDays(body.expiryDays) : null;
+  if (!body || !name || !scopes || !projectIds || expiryDays === null) {
+    return jsonError(400, "VALIDATION_FAILED",
+      "Send a name, passport scopes, optional project ids and expiryDays from 1 to 90.");
+  }
+  for (const projectId of projectIds) {
+    const project = await loadProject(env, auth!.userId, projectId);
+    if (!project) return jsonError(404, "NOT_FOUND", "One allowed project does not exist for this account.");
+  }
+  const id = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + expiryDays * 24 * 60 * 60 * 1000).toISOString();
+  const secretBytes = new Uint8Array(32);
+  crypto.getRandomValues(secretBytes);
+  const secretHex = bytesToHex(secretBytes);
+  const manifest: PassportManifest = {
+    protocol: PASSPORT_PROTOCOL,
+    issuer: "https://api.rizzbase.tech",
+    audience: "rizzbase-agent-passport",
+    passportId: id,
+    name,
+    scopes,
+    projectIds,
+    approval: "owner_approval_for_writes",
+    expiresAt,
+    handshake: {
+      start: "POST https://api.rizzbase.tech/agent-passport/handshake/start",
+      complete: "POST https://api.rizzbase.tech/agent-passport/handshake/complete",
+      proof: "HMAC SHA 256 hex, key is the secret part after the final dot, message lines: protocol, challengeId, nonce, client name, client version, sorted capabilities joined by commas.",
+    },
+    mcp: { endpoint: "https://api.rizzbase.tech/mcp", transport: "streamable http json rpc" },
+    rules: passportContextRules(),
+  };
+  const passport = buildPassportToken(manifest, secretHex);
+  await env.DB.prepare(
+    `INSERT INTO agent_passports
+       (id, user_id, name, token_hash, token_prefix, scopes, project_ids, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(id, auth!.userId, name, await hashApiKey(passport),
+    `rzb_passport_v1.${id.slice(0, 8)}`, JSON.stringify(scopes),
+    JSON.stringify(projectIds), expiresAt).run();
+  const row = await env.DB.prepare(
+    "SELECT id, user_id, name, token_prefix, scopes, project_ids, approval_mode, expires_at, last_used_at, revoked_at, created_at FROM agent_passports WHERE id = ?"
+  ).bind(id).first<PassportRow>();
+  await audit(env, null, auth!.userId, "agent_passport.create", null, scopes.join(","));
+  return json({
+    passport: { ...passportJson(row!), token: passport, manifest },
+    pastePrompt: `You have a Rizzbase Agent Passport. Decode its manifest, complete the MCP handshake, read rizzbase_context and rizzbase_history first, work only inside its scopes and projects, propose writes for owner approval, and cite receipt ids. Passport: ${passport}`,
+  }, 201);
+}
+
+async function listAgentPassports(
+  _request: Request, env: Env, _params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const result = await env.DB.prepare(
+    "SELECT id, user_id, name, token_prefix, scopes, project_ids, approval_mode, expires_at, last_used_at, revoked_at, created_at FROM agent_passports WHERE user_id = ? ORDER BY created_at DESC LIMIT 100"
+  ).bind(auth!.userId).all<PassportRow>().catch(() => ({ results: [] as PassportRow[] }));
+  return json({
+    enabled: passportEnabled(env.AGENT_PASSPORT_ENABLED),
+    protocol: PASSPORT_PROTOCOL,
+    passports: (result.results ?? []).map(passportJson),
+  });
+}
+
+async function revokeAgentPassport(
+  _request: Request, env: Env, params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const result = await env.DB.prepare(
+    "UPDATE agent_passports SET revoked_at = datetime('now') WHERE id = ? AND user_id = ? AND revoked_at IS NULL"
+  ).bind(params.id, auth!.userId).run().catch(() => ({ meta: { changes: 0 } }));
+  if ((result.meta.changes ?? 0) === 0) {
+    const existing = await env.DB.prepare(
+      "SELECT id FROM agent_passports WHERE id = ? AND user_id = ?"
+    ).bind(params.id, auth!.userId).first<{ id: string }>().catch(() => null);
+    if (!existing) return jsonError(404, "NOT_FOUND", "That Agent Passport does not exist.");
+  }
+  await env.DB.prepare(
+    "UPDATE agent_passport_sessions SET revoked_at = datetime('now') WHERE passport_id = ? AND revoked_at IS NULL"
+  ).bind(params.id).run().catch(() => {});
+  await audit(env, null, auth!.userId, "agent_passport.revoke", null, params.id);
+  return json({ passport: { id: params.id, revoked: true, sessionsRevoked: true } });
+}
+
+async function loadPassportByToken(env: Env, token: unknown) {
+  const parsed = parsePassportToken(token);
+  if (!parsed) return null;
+  const row = await env.DB.prepare(
+    `SELECT id, user_id, name, token_prefix, scopes, project_ids, approval_mode,
+            expires_at, last_used_at, revoked_at, created_at
+       FROM agent_passports
+      WHERE id = ? AND token_hash = ? AND revoked_at IS NULL
+        AND expires_at > datetime('now')`
+  ).bind(parsed.manifest.passportId, await hashApiKey(String(token).trim()))
+    .first<PassportRow>().catch(() => null);
+  if (!row) return null;
+  // The manifest is public and self describing, never authority. Scopes
+  // and projects always come from the stored row.
+  return { row, secretHex: parsed.secretHex };
+}
+
+function passportBrowserRefused(request: Request): Response | null {
+  return request.headers.get("Origin")
+    ? jsonError(403, "PASSPORT_BROWSER_FORBIDDEN",
+        "Agent Passport handshake belongs to MCP agent clients, never browsers.")
+    : null;
+}
+
+async function passportHandshakeStart(
+  request: Request, env: Env
+): Promise<Response> {
+  const browser = passportBrowserRefused(request);
+  if (browser) return browser;
+  if (!passportEnabled(env.AGENT_PASSPORT_ENABLED)) return passportGateError();
+  const body = await readJsonBody(request);
+  const client = body ? cleanPassportClient(body.client) : null;
+  const loaded = body ? await loadPassportByToken(env, body.passport) : null;
+  if (!body || !client || !loaded) {
+    return jsonError(401, "PASSPORT_INVALID",
+      "Send a live Agent Passport and an MCP capable client identity with mcp and tools capabilities.");
+  }
+  const nonceBytes = new Uint8Array(32);
+  crypto.getRandomValues(nonceBytes);
+  const nonce = bytesToHex(nonceBytes);
+  const challengeId = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + PASSPORT_CHALLENGE_SECONDS * 1000).toISOString();
+  await env.DB.prepare(
+    `INSERT INTO agent_passport_challenges
+       (id, passport_id, nonce_hash, client_name, client_version, capabilities, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).bind(challengeId, loaded.row.id, await hashApiKey(nonce), client.name,
+    client.version, JSON.stringify(client.capabilities), expiresAt).run();
+  return json({
+    protocol: PASSPORT_PROTOCOL,
+    challengeId,
+    nonce,
+    expiresAt,
+    proof: "HMAC SHA 256 hex with the passport secret part as key over protocol, challengeId, nonce, client name, client version and sorted capabilities, one per line.",
+    complete: "POST /agent-passport/handshake/complete",
+  }, 201);
+}
+
+async function passportHmacHex(secretHex: string, message: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(secretHex),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
+  );
+  const signature = await crypto.subtle.sign(
+    "HMAC", key, new TextEncoder().encode(message)
+  );
+  return bytesToHex(new Uint8Array(signature));
+}
+
+async function passportHandshakeComplete(
+  request: Request, env: Env
+): Promise<Response> {
+  const browser = passportBrowserRefused(request);
+  if (browser) return browser;
+  if (!passportEnabled(env.AGENT_PASSPORT_ENABLED)) return passportGateError();
+  const body = await readJsonBody(request);
+  const client = body ? cleanPassportClient(body.client) : null;
+  const loaded = body ? await loadPassportByToken(env, body.passport) : null;
+  const challengeId = body && typeof body.challengeId === "string" ? body.challengeId : "";
+  const nonce = body && typeof body.nonce === "string" ? body.nonce : "";
+  const proof = body && typeof body.proof === "string" ? body.proof.toLowerCase() : "";
+  if (!body || !client || !loaded || !challengeId || !nonce || !/^[0-9a-f]{64}$/.test(proof)) {
+    return jsonError(401, "PASSPORT_PROOF_FAILED", "That Agent Passport proof failed.");
+  }
+  const challenge = await env.DB.prepare(
+    `SELECT id, client_name, client_version, capabilities FROM agent_passport_challenges
+      WHERE id = ? AND passport_id = ? AND nonce_hash = ?
+        AND used_at IS NULL AND expires_at > datetime('now')`
+  ).bind(challengeId, loaded.row.id, await hashApiKey(nonce))
+    .first<{ id: string; client_name: string; client_version: string; capabilities: string }>()
+    .catch(() => null);
+  if (!challenge || challenge.client_name !== client.name ||
+      challenge.client_version !== client.version) {
+    return jsonError(401, "PASSPORT_PROOF_FAILED", "That Agent Passport proof failed.");
+  }
+  const expected = await passportHmacHex(
+    loaded.secretHex, passportProofMessage(challengeId, nonce, client)
+  );
+  const expectedBytes = hexToBytes(expected);
+  const proofBytes = hexToBytes(proof);
+  if (!expectedBytes || !proofBytes || !constantTimeEqual(expectedBytes, proofBytes)) {
+    return jsonError(401, "PASSPORT_PROOF_FAILED", "That Agent Passport proof failed.");
+  }
+  const claimed = await env.DB.prepare(
+    "UPDATE agent_passport_challenges SET used_at = datetime('now') WHERE id = ? AND used_at IS NULL"
+  ).bind(challengeId).run();
+  if ((claimed.meta.changes ?? 0) === 0) {
+    return jsonError(401, "PASSPORT_PROOF_FAILED", "That Agent Passport proof failed.");
+  }
+  const sessionBytes = new Uint8Array(32);
+  crypto.getRandomValues(sessionBytes);
+  const sessionToken = `rzb_agent_session_${bytesToHex(sessionBytes)}`;
+  const sessionId = crypto.randomUUID();
+  const expiresAt = new Date(
+    Date.now() + PASSPORT_SESSION_MINUTES * 60 * 1000
+  ).toISOString();
+  await env.DB.prepare(
+    `INSERT INTO agent_passport_sessions
+       (id, passport_id, user_id, token_hash, scopes, project_ids, client_name, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(sessionId, loaded.row.id, loaded.row.user_id,
+    await hashApiKey(sessionToken), loaded.row.scopes, loaded.row.project_ids,
+    client.name, expiresAt).run();
+  await env.DB.prepare(
+    "UPDATE agent_passports SET last_used_at = datetime('now') WHERE id = ?"
+  ).bind(loaded.row.id).run().catch(() => {});
+  const auth: AuthContext = {
+    userId: loaded.row.user_id,
+    keyId: sessionId,
+    passportId: loaded.row.id,
+    passportSessionId: sessionId,
+    passportScopes: parsePassportScopes(loaded.row.scopes),
+    passportProjectIds: parseProjectAllowlist(loaded.row.project_ids),
+    passportClientName: client.name,
+  };
+  const receipt = await writePassportReceipt(env, auth, "passport.handshake", null, {
+    client: client.name, version: client.version,
+  });
+  return json({
+    protocol: PASSPORT_PROTOCOL,
+    session: { token: sessionToken, expiresAt, minutes: PASSPORT_SESSION_MINUTES },
+    mcp: { endpoint: "https://api.rizzbase.tech/mcp", authHeader: "X-Api-Key" },
+    scopes: auth.passportScopes,
+    projectIds: auth.passportProjectIds,
+    context: await passportContextPayload(env, auth),
+    receipt,
+  }, 201);
+}
+
+async function passportProjects(env: Env, auth: AuthContext) {
+  const result = await env.DB.prepare(
+    `SELECT p.id, p.user_id, p.name, p.r2_key, p.size_bytes, p.version,
+            p.organisation_id, p.created_at, p.updated_at, m.role AS role
+       FROM projects p JOIN project_members m
+         ON m.project_id = p.id AND m.user_id = ?
+      ORDER BY p.updated_at DESC LIMIT 100`
+  ).bind(auth.userId).all<ProjectRow>().catch(() => ({ results: [] as ProjectRow[] }));
+  const allowed = auth.passportProjectIds ?? [];
+  return (result.results ?? [])
+    .filter((row) => allowed.length === 0 || allowed.includes(row.id));
+}
+
+async function passportHistoryPayload(env: Env, auth: AuthContext, limit = 50) {
+  const projects = await passportProjects(env, auth);
+  const projectIds = new Set(projects.map((project) => project.id));
+  const result = await env.DB.prepare(
+    `SELECT id, project_id, action, detail, created_at FROM audit_events
+      WHERE actor_user_id = ? OR project_id IN (
+        SELECT project_id FROM project_members WHERE user_id = ?
+      )
+      ORDER BY created_at DESC LIMIT 200`
+  ).bind(auth.userId, auth.userId)
+    .all<{ id: string; project_id: string | null; action: string; detail: string | null; created_at: string }>()
+    .catch(() => ({ results: [] as never[] }));
+  return {
+    history: (result.results ?? [])
+      .filter((row) => row.project_id === null || projectIds.has(row.project_id))
+      .slice(0, Math.max(1, Math.min(limit, 100)))
+      .map((row) => ({
+        id: row.id, projectId: row.project_id, action: row.action,
+        detail: row.detail, createdAt: row.created_at,
+      })),
+  };
+}
+
+async function passportContextPayload(env: Env, auth: AuthContext) {
+  const [user, usage, projects, history] = await Promise.all([
+    env.DB.prepare("SELECT email, created_at, email_verified_at FROM users WHERE id = ?")
+      .bind(auth.userId)
+      .first<{ email: string; created_at: string; email_verified_at: string | null }>()
+      .catch(() => null),
+    usagePayload(env, auth.userId),
+    passportProjects(env, auth),
+    passportHistoryPayload(env, auth, 20),
+  ]);
+  return {
+    protocol: PASSPORT_PROTOCOL,
+    account: user ? {
+      email: user.email,
+      createdAt: user.created_at,
+      emailVerified: Boolean(user.email_verified_at),
+    } : null,
+    passport: {
+      id: auth.passportId,
+      client: auth.passportClientName,
+      scopes: auth.passportScopes ?? [],
+      projectIds: auth.passportProjectIds ?? [],
+      approval: "owner_approval_for_writes",
+      sessionMinutes: PASSPORT_SESSION_MINUTES,
+    },
+    usage,
+    projects: projects.map(projectJson),
+    recentHistory: history.history,
+    rules: passportContextRules(),
+    nextActions: [
+      "Read history before proposing a change.",
+      "Check project metadata and collections for the named project.",
+      "Propose writes with rizzbase_action_propose and wait for owner approval.",
+      "Report receipt ids for every tool call you make.",
+    ],
+  };
+}
+
+interface PassportReceiptRow {
+  id: string;
+  passport_id: string;
+  session_id: string | null;
+  action: string;
+  project_id: string | null;
+  detail_hash: string;
+  prev_hash: string;
+  receipt_hash: string;
+  created_at: string;
+}
+
+function passportReceiptJson(row: PassportReceiptRow) {
+  return {
+    id: row.id,
+    passportId: row.passport_id,
+    sessionId: row.session_id,
+    action: row.action,
+    projectId: row.project_id,
+    detailHash: row.detail_hash,
+    prevHash: row.prev_hash,
+    receiptHash: row.receipt_hash,
+    createdAt: row.created_at,
+  };
+}
+
+async function writePassportReceipt(
+  env: Env, auth: AuthContext, action: string,
+  projectId: string | null, detail: unknown
+) {
+  if (!auth.passportId) return null;
+  const previous = await env.DB.prepare(
+    `SELECT receipt_hash FROM agent_passport_receipts
+      WHERE passport_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`
+  ).bind(auth.passportId).first<{ receipt_hash: string }>().catch(() => null);
+  const prevHash = previous?.receipt_hash ?? "genesis";
+  const detailHash = await hashApiKey(JSON.stringify(detail ?? {}));
+  const id = crypto.randomUUID();
+  const receiptHash = await hashApiKey(
+    [prevHash, id, auth.passportId, auth.passportSessionId ?? "", action,
+     projectId ?? "", detailHash].join("\n")
+  );
+  await env.DB.prepare(
+    `INSERT INTO agent_passport_receipts
+       (id, passport_id, session_id, user_id, action, project_id,
+        detail_hash, prev_hash, receipt_hash)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(id, auth.passportId, auth.passportSessionId ?? null, auth.userId,
+    action, projectId, detailHash, prevHash, receiptHash).run().catch(() => {});
+  const row = await env.DB.prepare(
+    `SELECT id, passport_id, session_id, action, project_id, detail_hash,
+            prev_hash, receipt_hash, created_at
+       FROM agent_passport_receipts WHERE id = ?`
+  ).bind(id).first<PassportReceiptRow>().catch(() => null);
+  return row ? passportReceiptJson(row) : {
+    id, passportId: auth.passportId, action, projectId,
+    detailHash, prevHash, receiptHash,
+  };
+}
+
+async function passportReceiptsPayload(env: Env, passportId: string, limit = 50) {
+  const result = await env.DB.prepare(
+    `SELECT id, passport_id, session_id, action, project_id, detail_hash,
+            prev_hash, receipt_hash, created_at
+       FROM agent_passport_receipts WHERE passport_id = ?
+      ORDER BY created_at DESC, rowid DESC LIMIT ?`
+  ).bind(passportId, Math.max(1, Math.min(limit, 100)))
+    .all<PassportReceiptRow>().catch(() => ({ results: [] as PassportReceiptRow[] }));
+  return { receipts: (result.results ?? []).map(passportReceiptJson) };
+}
+
+async function listPassportReceipts(
+  _request: Request, env: Env, params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  const denied = requireDashboardSession(auth!);
+  if (denied) return denied;
+  const passport = await env.DB.prepare(
+    "SELECT id FROM agent_passports WHERE id = ? AND user_id = ?"
+  ).bind(params.id, auth!.userId).first<{ id: string }>().catch(() => null);
+  if (!passport) return jsonError(404, "NOT_FOUND", "That Agent Passport does not exist.");
+  return json(await passportReceiptsPayload(env, params.id, 100));
+}
+
+async function passportContextRoute(
+  _request: Request, env: Env, _params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  if (!auth?.passportId) return forbidden();
+  if (!(auth.passportScopes ?? []).includes("context:read")) return forbidden();
+  return json({ context: await passportContextPayload(env, auth) });
+}
+
+async function passportHistoryRoute(
+  _request: Request, env: Env, _params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  if (!auth?.passportId) return forbidden();
+  if (!(auth.passportScopes ?? []).includes("history:read")) return forbidden();
+  return json(await passportHistoryPayload(env, auth, 100));
+}
+
+async function passportReceiptsRoute(
+  _request: Request, env: Env, _params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
+  if (!auth?.passportId) return forbidden();
+  if (!(auth.passportScopes ?? []).includes("receipts:read")) return forbidden();
+  return json(await passportReceiptsPayload(env, auth.passportId, 100));
+}
+
+
 interface ChangeEventRow {
   seq: number;
   id: string;
@@ -5322,6 +5869,7 @@ function actorKind(auth: AuthContext): string {
   if (auth.appUserId) return "app_user";
   if (auth.projectKeyType) return auth.projectKeyType;
   if (auth.machineKeyId) return "machine";
+  if (auth.passportId) return "agent_passport";
   if (auth.agentKeyId) return "agent";
   if (auth.sessionId) return "dashboard";
   return "account_key";
@@ -6310,6 +6858,10 @@ async function deleteAccount(
     ["DELETE FROM project_members WHERE user_id = ?", [user.id]],
     ["DELETE FROM editor_saved_queries WHERE user_id = ?", [user.id]],
     ["DELETE FROM project_keys WHERE user_id = ?", [user.id]],
+    ["DELETE FROM agent_passport_receipts WHERE user_id = ?", [user.id]],
+    ["DELETE FROM agent_passport_sessions WHERE user_id = ?", [user.id]],
+    ["DELETE FROM agent_passport_challenges WHERE passport_id IN (SELECT id FROM agent_passports WHERE user_id = ?)", [user.id]],
+    ["DELETE FROM agent_passports WHERE user_id = ?", [user.id]],
     ["DELETE FROM agent_keys WHERE user_id = ?", [user.id]],
     ["DELETE FROM machine_keys WHERE user_id = ?", [user.id]],
     ["DELETE FROM organisation_invites WHERE invited_by = ? OR accepted_by = ?", [user.id, user.id]],
@@ -6339,6 +6891,10 @@ async function deleteAccount(
 }
 
 const MCP_TOOLS = [
+  { name: "rizzbase_context", description: "Agent Passport only. Read account context, passport scopes, projects, usage, recent history, rules and next actions. Read this first.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+  { name: "rizzbase_history", description: "Agent Passport only. Read recent account and project audit history inside passport scope. Metadata only.", inputSchema: { type: "object", properties: { limit: { type: "number" } }, additionalProperties: false } },
+  { name: "rizzbase_receipts", description: "Agent Passport only. Read hash chained receipts for this passport.", inputSchema: { type: "object", properties: { limit: { type: "number" } }, additionalProperties: false } },
+  { name: "rizzbase_action_propose", description: "Agent Passport only. Propose one write action for owner approval. Nothing executes from this tool.", inputSchema: { type: "object", properties: { action: { type: "string" }, projectId: { type: "string" }, reason: { type: "string" }, payload: { type: "object" } }, required: ["action", "reason"], additionalProperties: false } },
   { name: "rizzbase_usage", description: "Read plan, project count, sealed storage counts and limits. Metadata only.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   { name: "rizzbase_projects", description: "List projects the account can access with size, version, role and times. Metadata only.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   { name: "rizzbase_project_metadata", description: "Read one project metadata record by project id.", inputSchema: { type: "object", properties: { projectId: { type: "string" } }, required: ["projectId"], additionalProperties: false } },
@@ -6367,9 +6923,53 @@ async function mcpToolCall(env: Env, auth: AuthContext, name: string, args: Reco
   if (auth.agentKeyId && requiredScope && !(auth.agentScopes ?? []).includes(requiredScope)) {
     throw new Error(`FORBIDDEN: this agent key lacks ${requiredScope}.`);
   }
-  const allowedProjects = auth.agentProjectIds ?? [];
+  const passportScope = PASSPORT_MCP_TOOL_SCOPES[name];
+  if (auth.passportId && (!passportScope ||
+      !(auth.passportScopes ?? []).includes(passportScope))) {
+    throw new Error(`FORBIDDEN: this Agent Passport lacks ${passportScope ?? name}.`);
+  }
+  if (!auth.passportId && passportScope && !requiredScope) {
+    throw new Error("FORBIDDEN: that tool needs an Agent Passport session.");
+  }
+  const allowedProjects = auth.passportId
+    ? (auth.passportProjectIds ?? [])
+    : (auth.agentProjectIds ?? []);
+  const scopedCredential = Boolean(auth.agentKeyId || auth.passportId);
   const projectAllowed = (projectId: string) =>
-    !auth.agentKeyId || allowedProjects.length === 0 || allowedProjects.includes(projectId);
+    !scopedCredential || allowedProjects.length === 0 || allowedProjects.includes(projectId);
+  if (name === "rizzbase_context") return passportContextPayload(env, auth);
+  if (name === "rizzbase_history") {
+    return passportHistoryPayload(env, auth,
+      typeof args.limit === "number" ? args.limit : 50);
+  }
+  if (name === "rizzbase_receipts") {
+    return passportReceiptsPayload(env, auth.passportId!,
+      typeof args.limit === "number" ? args.limit : 50);
+  }
+  if (name === "rizzbase_action_propose") {
+    const action = typeof args.action === "string" ? args.action.trim() : "";
+    const reason = typeof args.reason === "string" ? args.reason.trim() : "";
+    const projectId = typeof args.projectId === "string" ? args.projectId : null;
+    if (!action || action.length > 120 || !reason || reason.length > 1000) {
+      throw new Error("Send an action up to 120 characters and a reason up to 1000 characters.");
+    }
+    if (projectId && !projectAllowed(projectId)) {
+      throw new Error("That project is outside this Agent Passport.");
+    }
+    if (projectId && !(await loadProject(env, userId, projectId))) {
+      throw new Error("That project does not exist.");
+    }
+    await audit(env, projectId, userId, "agent_passport.action_proposed", null,
+      `${action}: ${reason}`.slice(0, 500));
+    return {
+      status: "pending_owner_approval",
+      executed: false,
+      action,
+      projectId,
+      reason,
+      message: "Proposal recorded. The owner must approve it in Rizzbase Cloud before anything changes.",
+    };
+  }
   if (name === "rizzbase_usage") return usagePayload(env, userId);
   if (name === "rizzbase_projects") {
     const result = await env.DB.prepare(
@@ -6456,13 +7056,24 @@ async function mcpToolCall(env: Env, auth: AuthContext, name: string, args: Reco
   return null;
 }
 
-async function mcpInfo(): Promise<Response> {
+async function mcpInfo(
+  _request: Request, env: Env, _params: Record<string, string>,
+  auth: AuthContext | null
+): Promise<Response> {
   return json({
-    name: "Rizzbase Cloud read only MCP",
+    name: "Rizzbase Cloud MCP",
     transport: "streamable http json rpc",
     endpoint: "/mcp",
-    readOnly: true,
+    readOnly: !auth?.passportId,
     metadataOnly: true,
+    agentPassport: {
+      protocol: PASSPORT_PROTOCOL,
+      enabled: passportEnabled(env.AGENT_PASSPORT_ENABLED),
+      handshakeStart: "/agent-passport/handshake/start",
+      handshakeComplete: "/agent-passport/handshake/complete",
+      aiOnly: true,
+      writes: "owner approved proposals only",
+    },
     tools: MCP_TOOLS.map((tool) => tool.name),
   });
 }
@@ -6486,12 +7097,22 @@ async function mcpCall(
     return mcpResult(id, {
       protocolVersion: typeof params.protocolVersion === "string" ? params.protocolVersion : "2025-03-26",
       capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: "rizzbase-cloud-read-only", version: "0.1.0" },
-      instructions: "Read only metadata access. Never ask for plain keys, passphrases or record content.",
+      serverInfo: { name: "rizzbase-cloud", version: "0.2.0" },
+      instructions: auth?.passportId
+        ? "Agent Passport session. Read rizzbase_context first, then rizzbase_history. Work inside passport scopes and projects. Writes are owner approved proposals only. Never ask for passwords, passphrases, plain keys or record content. Cite receipt ids."
+        : "Read only metadata access. Never ask for plain keys, passphrases or record content.",
     });
   }
   if (body.method === "ping") return mcpResult(id, {});
-  if (body.method === "tools/list") return mcpResult(id, { tools: MCP_TOOLS });
+  if (body.method === "tools/list") {
+    const tools = auth?.passportId
+      ? MCP_TOOLS.filter((tool) => {
+          const scope = PASSPORT_MCP_TOOL_SCOPES[tool.name];
+          return scope && (auth.passportScopes ?? []).includes(scope);
+        })
+      : MCP_TOOLS;
+    return mcpResult(id, { tools });
+  }
   if (body.method !== "tools/call") {
     return mcpError(id, -32601, "That method is not available on this read only surface.");
   }
@@ -6508,7 +7129,14 @@ async function mcpCall(
   }
   try {
     const value = await mcpToolCall(env, auth!, name, args);
-    return mcpResult(id, mcpToolText(value));
+    const projectId = typeof args.projectId === "string" ? args.projectId : null;
+    const receipt = auth?.passportId
+      ? await writePassportReceipt(env, auth, `mcp.${name}`, projectId, args)
+      : null;
+    const payload = receipt && value && typeof value === "object" && !Array.isArray(value)
+      ? { ...(value as Record<string, unknown>), receipt }
+      : value;
+    return mcpResult(id, mcpToolText(payload));
   } catch (error) {
     return mcpResult(id, {
       isError: true,
@@ -8199,6 +8827,15 @@ const routes: Route[] = [
   { method: "POST", segments: ["agent-keys"], requiresAuth: true, handler: createAgentKey },
   { method: "GET", segments: ["agent-keys"], requiresAuth: true, handler: listAgentKeys },
   { method: "DELETE", segments: ["agent-keys", ":id"], requiresAuth: true, handler: revokeAgentKey },
+  { method: "POST", segments: ["agent-passports"], requiresAuth: true, handler: createAgentPassport },
+  { method: "GET", segments: ["agent-passports"], requiresAuth: true, handler: listAgentPassports },
+  { method: "DELETE", segments: ["agent-passports", ":id"], requiresAuth: true, handler: revokeAgentPassport },
+  { method: "GET", segments: ["agent-passports", ":id", "receipts"], requiresAuth: true, handler: listPassportReceipts },
+  { method: "POST", segments: ["agent-passport", "handshake", "start"], requiresAuth: false, handler: passportHandshakeStart },
+  { method: "POST", segments: ["agent-passport", "handshake", "complete"], requiresAuth: false, handler: passportHandshakeComplete },
+  { method: "GET", segments: ["agent-passport", "context"], requiresAuth: true, handler: passportContextRoute },
+  { method: "GET", segments: ["agent-passport", "history"], requiresAuth: true, handler: passportHistoryRoute },
+  { method: "GET", segments: ["agent-passport", "receipts"], requiresAuth: true, handler: passportReceiptsRoute },
   { method: "POST", segments: ["auth", "signup"], requiresAuth: false, handler: signup },
   { method: "POST", segments: ["auth", "login"], requiresAuth: false, handler: login },
   { method: "POST", segments: ["auth", "logout"], requiresAuth: true, handler: logout },
@@ -8373,7 +9010,7 @@ async function handleFetch(
         }
       }
       if (auth && !auth.sessionId && !auth.agentKeyId && !auth.machineKeyId &&
-          !auth.projectKeyType && !auth.appUserId) {
+          !auth.passportId && !auth.projectKeyType && !auth.appUserId) {
         // A long lived account key does data work only. Key, member,
         // organisation, billing, export and delete actions need a
         // live dashboard session, so one leaked key cannot mint
@@ -8383,6 +9020,7 @@ async function handleFetch(
         const sensitive =
           (mutating && (key.startsWith("keys") || key.includes("/keys") ||
             key.startsWith("machine-keys") || key.startsWith("agent-keys") ||
+            key.startsWith("agent-passports") ||
             key.startsWith("organisations") || key.includes("/members") ||
             key.includes("/webhooks") || key.includes("/functions") ||
             key.includes("/auth-providers"))) ||
@@ -8400,6 +9038,21 @@ async function handleFetch(
         if (key !== "mcp") {
           return withCors(
             jsonError(403, "READ_ONLY", "Agent keys can use read only MCP metadata tools only."),
+            cors
+          );
+        }
+      }
+      if (auth?.passportId) {
+        const key = route.segments.join("/");
+        const passportRoute =
+          key === "mcp" ||
+          key === "agent-passport/context" ||
+          key === "agent-passport/history" ||
+          key === "agent-passport/receipts";
+        if (!passportRoute) {
+          return withCors(
+            jsonError(403, "PASSPORT_SCOPE_FORBIDDEN",
+              "Agent Passport sessions can use MCP and passport context, history and receipts only."),
             cors
           );
         }

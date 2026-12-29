@@ -20,6 +20,8 @@ database_id = "3679dc0b-0c10-4eae-9236-438cd983f0db"
 ENVIRONMENT = "production"
 # Domain sales stay off until Porkbun keys, float and Bachs proof are ready.
 DOMAINS_ENABLED = "false"
+# Agent Passport stays off until Paul flips it after the gated deploy.
+AGENT_PASSPORT_ENABLED = "false"
 
 # One live room per project. Rooms forward content free pack notices and
 # presence only. They store no pack bytes and no record content.
