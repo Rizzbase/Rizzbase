@@ -1269,6 +1269,72 @@ export async function revokeAgentKey(id: string): Promise<void> {
   await request(`/agent-keys/${encodeURIComponent(id)}`, { method: "DELETE" })
 }
 
+export type PassportScope =
+  | "context:read" | "history:read" | "usage:read" | "projects:read"
+  | "collections:read" | "keys:read" | "billing:read" | "limits:read"
+  | "docs:read" | "receipts:read" | "actions:propose"
+
+export interface CloudAgentPassport {
+  id: string
+  name: string
+  prefix: string
+  scopes: PassportScope[]
+  projectIds: string[]
+  approvalMode: string
+  expiresAt: string
+  lastUsedAt: string | null
+  revokedAt: string | null
+  createdAt: string
+  protocol: string
+  aiOnly: true
+  sessionMinutes: number
+}
+
+export interface IssuedAgentPassport extends CloudAgentPassport {
+  token: string
+  manifest: Record<string, unknown>
+}
+
+export interface PassportReceipt {
+  id: string
+  passportId: string
+  sessionId: string | null
+  action: string
+  projectId: string | null
+  detailHash: string
+  prevHash: string
+  receiptHash: string
+  createdAt: string
+}
+
+export async function listAgentPassports(): Promise<{
+  enabled: boolean
+  protocol: string
+  passports: CloudAgentPassport[]
+}> {
+  return request("/agent-passports")
+}
+
+export async function createAgentPassport(input: {
+  name: string
+  scopes: PassportScope[]
+  projectIds: string[]
+  expiryDays: number
+}): Promise<{ passport: IssuedAgentPassport; pastePrompt: string }> {
+  return request("/agent-passports", { method: "POST", body: input })
+}
+
+export async function revokeAgentPassport(id: string): Promise<void> {
+  await request(`/agent-passports/${encodeURIComponent(id)}`, { method: "DELETE" })
+}
+
+export async function listPassportReceipts(id: string): Promise<PassportReceipt[]> {
+  const body = await request<{ receipts: PassportReceipt[] }>(
+    `/agent-passports/${encodeURIComponent(id)}/receipts`,
+  )
+  return body.receipts
+}
+
 export type WebhookEvent =
   | "record.created" | "record.updated" | "record.deleted"
   | "object.created" | "object.updated" | "object.deleted" | "pack.created"

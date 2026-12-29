@@ -167,7 +167,7 @@ test("project delete needs exact name and returns a receipt", async () => {
 test("MCP reads metadata and refuses write tools", async () => {
   const env = fakeEnv();
   const init = await call(env, "POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } }, API_KEY);
-  assert.equal((await init.json()).result.serverInfo.name, "rizzbase-cloud-read-only");
+  assert.equal((await init.json()).result.serverInfo.name, "rizzbase-cloud");
   const list = await call(env, "POST", "/mcp", { jsonrpc: "2.0", id: 2, method: "tools/list" }, API_KEY);
   const tools = (await list.json()).result.tools.map((tool) => tool.name);
   assert.ok(tools.includes("rizzbase_usage"));
@@ -180,6 +180,8 @@ test("MCP reads metadata and refuses write tools", async () => {
   assert.equal(writeBody.result.isError, true);
   assert.equal(writeBody.result.structuredContent.error.code, "READ_ONLY");
   assert.equal(env.state.projects.length, 1);
+  const passportOnly = await call(env, "POST", "/mcp", { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "rizzbase_context", arguments: {} } }, API_KEY);
+  assert.equal((await passportOnly.json()).result.isError, true);
 });
 
 test("account delete needs email and password, then removes owned cloud data", async () => {

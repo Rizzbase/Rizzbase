@@ -246,3 +246,35 @@ price and renewal sell price. No flat price is promised.
    admin. A paid registration failure alerts at once.
 8. Daily cron `15 7 * * *` UTC sends renewal reminders at 60, 30, 14, 7
    and 1 days before expiry, once per expiry date, and checks float.
+
+
+## Agent Passport
+
+Apply `cloud/migrations/0019_agent_passport.sql` before deploying these
+routes. Creation and handshake stay gated until
+`AGENT_PASSPORT_ENABLED=true` on the Worker. Full protocol:
+`docs/cloud-agent-passport.md`.
+
+1. `POST /agent-passports`, `GET /agent-passports`,
+   `DELETE /agent-passports/:id`,
+   `GET /agent-passports/:id/receipts`. Dashboard session only. The plain
+   self describing passport and paste prompt show once. D1 holds hashes
+   only. Scopes are `context:read`, `history:read`, `usage:read`,
+   `projects:read`, `collections:read`, `keys:read`, `billing:read`,
+   `limits:read`, `docs:read`, `receipts:read` and `actions:propose`.
+   Expiry is 1 to 90 days. Revoke kills live sessions at once.
+2. `POST /agent-passport/handshake/start` and
+   `POST /agent-passport/handshake/complete`. Public route, passport
+   proof required. Browser origins are refused. The client must declare
+   `mcp` and `tools` capabilities and answer the HMAC SHA 256 challenge
+   with the passport secret part. Complete returns a 15 minute
+   `rzb_agent_session_` token, account context and the handshake receipt.
+3. The plain passport is refused on every API route with
+   `PASSPORT_HANDSHAKE_REQUIRED`. Passport sessions can use MCP plus
+   `GET /agent-passport/context`, `GET /agent-passport/history` and
+   `GET /agent-passport/receipts` only, inside stored scopes and project
+   allowlist. Manifest edits gain nothing; authority comes from D1.
+4. MCP gains `rizzbase_context`, `rizzbase_history`,
+   `rizzbase_receipts` and `rizzbase_action_propose` for passport
+   sessions. Proposals record owner approval work and execute nothing.
+   Every passport MCP call writes a hash chained receipt and returns it.
