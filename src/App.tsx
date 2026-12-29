@@ -120,6 +120,12 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
+    document.documentElement.style.colorScheme = theme
+    document.documentElement.style.backgroundColor =
+      theme === "dark" ? "#090D0B" : "#FFF7E9"
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute("content", theme === "dark" ? "#090D0B" : "#FFF7E9")
     localStorage.setItem("rizz-theme", theme)
   }, [theme])
 

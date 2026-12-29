@@ -261,6 +261,9 @@ export function runGlassScript(__glassOn) {
     var r = resolvedTheme();
     document.documentElement.setAttribute("data-theme", r);
     document.documentElement.style.colorScheme = r;
+    document.documentElement.style.backgroundColor = r === "dark" ? "#090D0B" : "#FFF7E9";
+    var themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) themeMeta.setAttribute("content", r === "dark" ? "#090D0B" : "#FFF7E9");
     syncThemeControls();
   }
   function setThemePref(pref, ev){

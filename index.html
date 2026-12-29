@@ -23,6 +23,9 @@
         document.documentElement.setAttribute("data-theme", dark ? "dark" : "light")
         document.documentElement.setAttribute("data-theme-pref", p)
         document.documentElement.style.colorScheme = dark ? "dark" : "light"
+        document.documentElement.style.backgroundColor = dark ? "#090D0B" : "#FFF7E9"
+        var themeMeta = document.querySelector('meta[name="theme-color"]')
+        if (themeMeta) themeMeta.setAttribute("content", dark ? "#090D0B" : "#FFF7E9")
       })()
     </script>
     <link rel="canonical" href="https://www.rizzbase.tech/" />
@@ -63,6 +66,8 @@
       }
     </script>
     <style>
+      html{background-color:#FFF7E9;overscroll-behavior-y:none}
+      html[data-theme="dark"]{background-color:#090D0B}
       #boot-skeleton{position:fixed;inset:0;height:100vh;height:100svh;z-index:300;background:linear-gradient(180deg,#FFF8E8 0%,#FBF4E4 28%,#F7F3EA 52%,#F0F5EC 78%,#EEF7F1 100%);padding:22px;box-sizing:border-box;transition:opacity .35s ease}
       [data-theme="dark"] #boot-skeleton{background:linear-gradient(180deg,#0C1410,#090D0B)}
       #boot-skeleton.done{opacity:0;pointer-events:none}
