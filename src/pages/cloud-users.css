@@ -355,3 +355,42 @@ html[data-theme="dark"] .cu-badge.is-invited {
     text-align: left;
   }
 }
+
+/* Compact pass 2026-12-28: slimmer stat and user cards, same glass. */
+.cu-stats { gap: 10px; margin-bottom: 12px; }
+.cu-stat {
+  padding: 14px 16px;
+  border-radius: 18px;
+  background-image: var(--liquid-sheen), var(--glass-fill-soft);
+  background-size: 250% 250%, 100% 100%, 100% 100%, 100% 100%;
+  background-position: 120% 0, 0 0, 0 0, 0 0;
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 10px 20px rgba(255, 255, 255, 0.26),
+    inset 0 -1px 0 rgba(17, 22, 19, 0.04),
+    0 12px 28px rgba(0, 120, 110, 0.13),
+    0 2px 8px rgba(17, 22, 19, 0.05);
+}
+html[data-theme="dark"] .cu-stat {
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 10px 20px rgba(255, 255, 255, 0.04),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.30),
+    0 12px 28px rgba(0, 0, 0, 0.44),
+    0 2px 8px rgba(0, 0, 0, 0.30);
+}
+.cu-stat b { margin-top: 6px; font-size: 24px; }
+.cu-stat small { margin-top: 5px; }
+.cu-privacy { margin-bottom: 12px; }
+.cu-toolbar { gap: 10px; padding: 14px 16px 4px; }
+.cu-filters { gap: 10px; }
+.cu-filters select { min-height: 46px; }
+.cu-user { gap: 10px; padding: 14px 16px; }
+.cu-avatar { width: 40px; height: 40px; font-size: 13px; }
+@media (max-width: 720px) {
+  .cu-stat { padding: 13px 14px; border-radius: 16px; }
+  .cu-toolbar { padding: 12px 14px 2px; }
+  .cu-user { padding: 13px 14px; }
+}
