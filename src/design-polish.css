@@ -1394,3 +1394,37 @@ html[data-theme="dark"] .auth-card {
 .app-shell section {
   padding-top: 0;
 }
+
+/* Themed canvas: the html element itself must carry the page colour.
+   Without it, the cloud topbar top margin collapses through the page
+   and exposes the default white canvas as a bar above the header in
+   dark mode, and mobile overscroll flashes white in both themes. */
+html {
+  background-color: #fff7e9;
+  overscroll-behavior-y: none;
+}
+html[data-theme="dark"] {
+  background-color: #090d0b;
+}
+body {
+  overscroll-behavior-y: none;
+}
+
+/* Header gap as page padding, never a collapsing topbar margin, so
+   the themed page background fills the strip above the header. */
+.cloud-page {
+  padding-top: 12px;
+}
+.cloud-page .cloud-topbar {
+  margin-top: 0;
+}
+@media (min-width: 1180px) {
+  .cloud-page {
+    padding-top: 16px;
+  }
+}
+@media (max-width: 720px) {
+  .cloud-page {
+    padding-top: calc(10px + env(safe-area-inset-top, 0px));
+  }
+}
