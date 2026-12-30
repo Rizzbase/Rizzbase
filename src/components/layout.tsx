@@ -106,6 +106,32 @@ export function Footer({ go }: { go: Go }) {
             height="54"
           />
         </a>
+        <a
+          className="footer-badge footer-badge-greatest"
+          href="https://greateststartups.com/?ref=rizzbase.tech"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <img
+            src="https://greateststartups.com/api/badge/rizzbase.tech"
+            alt="Featured on GreatestStartups"
+            width="220"
+            height="48"
+          />
+        </a>
+        <a
+          className="footer-badge footer-badge-shiporsleep"
+          href="https://shiporsleep.com/"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <img
+            src="https://shiporsleep.com/badges/listed-on-shiporsleep.svg"
+            alt="Listed on ShipOrSleep"
+            width="190"
+            height="56"
+          />
+        </a>
       </div>
     </footer>
   )

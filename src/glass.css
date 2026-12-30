@@ -450,6 +450,10 @@
   [data-theme="dark"] .foot .footer-badge .badge-dark{opacity:1;}
   .foot .footer-badge-startup{display:grid;place-items:center;width:171px;}
   .foot .footer-badge-startup img{position:static;width:171px;height:54px;}
+  .foot .footer-badge-greatest{display:grid;place-items:center;width:220px;height:48px;}
+  .foot .footer-badge-greatest img{position:static;width:220px;height:48px;}
+  .foot .footer-badge-shiporsleep{display:grid;place-items:center;width:190px;height:56px;}
+  .foot .footer-badge-shiporsleep img{position:static;width:190px;height:56px;}
   @media (max-width:860px){ .foot-grid{grid-template-columns:1fr 1fr;} }
   @media (max-width:480px){ .foot-grid{grid-template-columns:1fr;} .foot{padding:24px 22px 18px;} }
 

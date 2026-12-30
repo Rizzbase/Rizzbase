@@ -177,6 +177,10 @@ footer .footer-badge .badge-dark { opacity: 0; }
 [data-theme="dark"] footer .footer-badge .badge-dark { opacity: 1; }
 footer .footer-badge-startup { display: grid; place-items: center; width: 171px; }
 footer .footer-badge-startup img { position: static; width: 171px; height: 54px; }
+footer .footer-badge-greatest { display: grid; place-items: center; width: 220px; height: 48px; }
+footer .footer-badge-greatest img { position: static; width: 220px; height: 48px; }
+footer .footer-badge-shiporsleep { display: grid; place-items: center; width: 190px; height: 56px; }
+footer .footer-badge-shiporsleep img { position: static; width: 190px; height: 56px; }
 
 /* Product app */
 .app-shell { min-height: 100vh; display: grid; grid-template-columns: 252px 1fr; background: var(--paper); }
