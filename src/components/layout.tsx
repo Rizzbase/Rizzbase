@@ -130,6 +130,55 @@ export function Footer({ go }: { go: Go }) {
             alt="Listed on ShipOrSleep"
             width="190"
             height="56"
+            loading="lazy"
+          />
+        </a>
+        <a
+          className="footer-badge footer-badge-boostdomain"
+          href="https://boostdomainrating.com/item/rizzbase.tech?utm_source=badge"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <img
+            className="badge-light"
+            src="https://boostdomainrating.com/api/badge/rizzbase.tech?color=light"
+            alt="Rizzbase - Domain Rating"
+            width="257"
+            height="54"
+            loading="lazy"
+          />
+          <img
+            className="badge-dark"
+            src="https://boostdomainrating.com/api/badge/rizzbase.tech?color=dark"
+            alt=""
+            aria-hidden="true"
+            width="257"
+            height="54"
+            loading="lazy"
+          />
+        </a>
+        <a
+          className="footer-badge footer-badge-findtoolfor"
+          href="https://findtoolfor.com/projects/rizzbase?utm_source=badge"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <img
+            className="badge-light"
+            src="https://findtoolfor.com/findtoolfor/images/badges/featured-on-light.svg"
+            alt="Featured on Find Tool For"
+            width="150"
+            height="44"
+            loading="lazy"
+          />
+          <img
+            className="badge-dark"
+            src="https://findtoolfor.com/findtoolfor/images/badges/featured-on-dark.svg"
+            alt=""
+            aria-hidden="true"
+            width="150"
+            height="44"
+            loading="lazy"
           />
         </a>
       </div>
