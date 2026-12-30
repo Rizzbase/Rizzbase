@@ -24,7 +24,7 @@ npm install rizzbase
 
 AES 256 GCM with PBKDF2 HMAC SHA256 at 600,000 rounds. Wrong passphrase fails closed. There is no recovery back door.
 
-> Version honesty: published Node and Python packages are 1.3.0. Newer main branch features, including relational constraints and encrypted time series, land in the next SDK release and are not promised in 1.3.0 installs.
+> Version honesty: this source tree builds engine 1.4.0 with relational constraints and encrypted time series. Published Node and Python packages are still 1.3.0 until their next registry releases, so those installs do not promise the new methods yet.
 
 > Cloud sync, storage, roles and auth are built and in gated early access. Apply at [rizzbase.tech/apply](https://rizzbase.tech/apply). Local use needs none of it.
 
@@ -381,8 +381,8 @@ npx tsc --noEmit --strict --target ES2022 --module Node16 \
 
 Go 1.24+ and Node.js 20+ are required. The SDK's tests build the local Go CLI
 and exercise it using temporary encrypted projects. Binary releases build six
-OS/architecture variants when a matching version tag is pushed. The latest
-engine release is `v1.3.0`. The published Node.js and Python packages are at
+OS/architecture variants when a matching version tag is pushed. This source
+tree builds engine `v1.4.0`. The published Node.js and Python packages are at
 `1.3.0` on npm and PyPI, matching the source tree package metadata.
 The Go SDK has no `go.mod` version field; its Go module version is assigned
 through version tags.
