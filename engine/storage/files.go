@@ -24,7 +24,11 @@ const MaxFileSize = 64 << 20
 const maxLockMetadataSize = 16 << 10
 
 var (
-	ErrBusy       = errors.New("project is busy")
+	ErrBusy = errors.New("project is busy")
+	// ErrSnapshotChanged means the published project changed after the
+	// caller decoded it, so publishing caller state would overwrite
+	// work the caller never saw.
+	ErrSnapshotChanged = errors.New("project snapshot changed")
 	errLockTamper = errors.New("lock state cannot be recovered safely")
 	EngineVersion = "dev"
 )
@@ -487,6 +491,79 @@ func ModifyWithCommitHook(
 		return replacePagedWithCommitHookAndReuse(path, manifest, passphrase, plaintext, next, writeKey, afterCommit)
 	}
 	envelope, err := writeKey.seal(next)
+	if err != nil {
+		return err
+	}
+	text := append(encoding.EncodeBytes(envelope), '\n')
+	clear(envelope)
+	if len(text) > MaxFileSize {
+		clear(text)
+		return errors.New("project exceeds the V1 file-size limit")
+	}
+	defer clear(text)
+	return writeAtomicallyWithCallbacks(path, text, true, nil, afterCommit)
+}
+
+// PublishWithKey atomically replaces a V1 project with plaintext sealed
+// under a key the caller derived at unlock, reusing the envelope salt.
+// Each seal still draws a fresh random nonce, so no nonce repeats under
+// the session key within any realistic session length. The caller must
+// pass the stamp of the snapshot it decoded: under the project lock the
+// current snapshot must still match that stamp, otherwise the publish
+// refuses with ErrSnapshotChanged instead of overwriting an external
+// write. Durability matches Modify: temp file, fsync, atomic rename,
+// then the optional afterCommit hook while the lock is still held.
+func PublishWithKey(
+	path string,
+	key, salt, plaintext []byte,
+	expected os.FileInfo,
+	afterCommit func() error,
+	lockWait ...time.Duration,
+) (result error) {
+	if err := validatePath(path); err != nil {
+		return err
+	}
+	if len(key) == 0 || len(salt) == 0 || expected == nil {
+		return errors.New("session publish requires key, salt and snapshot stamp")
+	}
+	wait := time.Duration(0)
+	if len(lockWait) > 0 {
+		wait = lockWait[0]
+	}
+	if wait < 0 || wait > time.Minute {
+		return errors.New("lock wait must be between 0 and 1 minute")
+	}
+	metadata, err := newLockMetadata()
+	if err != nil {
+		return err
+	}
+	if _, err := acquireLock(path+".lock", metadata, wait); err != nil {
+		return err
+	}
+	defer func() {
+		if err := removeOwnedLock(path+".lock", metadata.Token); err != nil {
+			result = errors.Join(result, fmt.Errorf("remove project lock: %w", err))
+		}
+	}()
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		return errors.New("session publish supports V1 project files only")
+	}
+	if err := cleanupProjectTempFiles(path, false); err != nil {
+		return err
+	}
+	current, err := SnapshotInfo(path)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(current, expected) || current.Size() != expected.Size() ||
+		!current.ModTime().Equal(expected.ModTime()) {
+		return ErrSnapshotChanged
+	}
+	envelope, err := rizzcrypto.SealWithKeyAndSalt(plaintext, key, salt)
 	if err != nil {
 		return err
 	}

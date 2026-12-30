@@ -52,40 +52,49 @@ func QueryYaps(path, passphrase, lobbyID string, options QueryOptions) ([]Yap, e
 	return page.Yaps, err
 }
 
-func QueryYapPage(path, passphrase, lobbyID string, options QueryOptions) (QueryPage, error) {
+// validateQueryOptions checks query shape and decodes filter values once.
+func validateQueryOptions(options QueryOptions) ([]any, error) {
 	if options.Limit != nil && *options.Limit < 0 {
-		return QueryPage{}, errors.New("query limit must be non-negative")
+		return nil, errors.New("query limit must be non-negative")
 	}
 	if options.OrderBy != nil {
 		if strings.TrimSpace(options.OrderBy.Field) == "" {
-			return QueryPage{}, errors.New("orderBy field must not be empty")
+			return nil, errors.New("orderBy field must not be empty")
 		}
 		for _, part := range strings.Split(options.OrderBy.Field, ".") {
 			if strings.TrimSpace(part) == "" {
-				return QueryPage{}, errors.New("orderBy field must have non-empty path segments")
+				return nil, errors.New("orderBy field must have non-empty path segments")
 			}
 		}
 		if options.OrderBy.Direction != "asc" && options.OrderBy.Direction != "desc" {
-			return QueryPage{}, errors.New("orderBy direction must be asc or desc")
+			return nil, errors.New("orderBy direction must be asc or desc")
 		}
 	}
 	values := make([]any, len(options.Where))
 	for i, filter := range options.Where {
 		for _, part := range strings.Split(filter.Field, ".") {
 			if strings.TrimSpace(part) == "" {
-				return QueryPage{}, errors.New("query field must have non-empty path segments")
+				return nil, errors.New("query field must have non-empty path segments")
 			}
 		}
 		switch filter.Operator {
 		case "==", "!=", ">", ">=", "<", "<=":
 		default:
-			return QueryPage{}, fmt.Errorf("invalid query operator %q; use ==, !=, >, >=, <, or <=", filter.Operator)
+			return nil, fmt.Errorf("invalid query operator %q; use ==, !=, >, >=, <, or <=", filter.Operator)
 		}
 		value, err := decodeValue(filter.Value)
 		if err != nil {
-			return QueryPage{}, errors.New("query filter requires valid JSON value")
+			return nil, errors.New("query filter requires valid JSON value")
 		}
 		values[i] = value
+	}
+	return values, nil
+}
+
+func QueryYapPage(path, passphrase, lobbyID string, options QueryOptions) (QueryPage, error) {
+	values, err := validateQueryOptions(options)
+	if err != nil {
+		return QueryPage{}, err
 	}
 	var cursor queryCursor
 	if options.Cursor != "" {

@@ -7,7 +7,9 @@ import (
 	"sort"
 	"sync"
 
+	rizzcrypto "rizzbase/engine/crypto"
 	"rizzbase/engine/storage"
+	rizzsync "rizzbase/engine/sync"
 )
 
 // ErrSessionClosed is returned by ProjectSession methods after Close.
@@ -28,9 +30,15 @@ type ProjectSession struct {
 	mu         sync.Mutex
 	path       string
 	passphrase []byte
-	project    *Project
-	stamp      os.FileInfo
-	closed     bool
+	// key and salt are the derived V1 envelope key from unlock. Session
+	// writes seal with them and a fresh random nonce, so a write pays no
+	// second PBKDF2 run. Paged projects leave both empty and session
+	// writes take the ordinary path based route.
+	key     []byte
+	salt    []byte
+	project *Project
+	stamp   os.FileInfo
+	closed  bool
 }
 
 // OpenProjectSession unlocks a project once and caches the decoded result.
@@ -54,27 +62,88 @@ func (s *ProjectSession) reload() error {
 		if err != nil {
 			return err
 		}
-		project, err := OpenProject(s.path, string(s.passphrase))
+		project, key, salt, err := s.openSnapshot()
 		if err != nil {
 			return err
 		}
 		after, err := storage.SnapshotInfo(s.path)
 		if err != nil {
 			clearProjectYaps(project)
+			clear(key)
+			clear(salt)
 			return err
 		}
 		if !sameStamp(before, after) {
 			clearProjectYaps(project)
+			clear(key)
+			clear(salt)
 			continue
 		}
 		if s.project != nil {
 			clearProjectYaps(s.project)
 		}
+		clear(s.key)
+		clear(s.salt)
 		s.project = project
+		s.key = key
+		s.salt = salt
 		s.stamp = after
 		return nil
 	}
 	return errors.New("project changed repeatedly while opening the session")
+}
+
+// openSnapshot unlocks the project and, for V1 files, keeps the derived
+// key and salt for session writes. Paged projects return no key.
+func (s *ProjectSession) openSnapshot() (*Project, []byte, []byte, error) {
+	info, err := os.Stat(s.path)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if info.IsDir() {
+		project, err := OpenProject(s.path, string(s.passphrase))
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if err := loadProjectSyncIdentity(project, string(s.passphrase)); err != nil {
+			clearProjectYaps(project)
+			return nil, nil, nil, err
+		}
+		return project, nil, nil, nil
+	}
+	snapshot, err := storage.ReadSnapshot(s.path, string(s.passphrase), false)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	defer clear(snapshot.Plaintext)
+	if len(snapshot.Key) == 0 {
+		// The snapshot read fell back to a plain open and kept no key.
+		// Derive the session key from the public envelope salt once.
+		salt, err := storage.EnvelopeSalt(s.path)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		key, err := rizzcrypto.DeriveKey(string(s.passphrase), salt)
+		if err != nil {
+			clear(salt)
+			return nil, nil, nil, err
+		}
+		snapshot.Key = key
+		snapshot.Salt = salt
+	}
+	project, err := decodeProject(snapshot.Plaintext)
+	if err != nil {
+		clear(snapshot.Key)
+		clear(snapshot.Salt)
+		return nil, nil, nil, err
+	}
+	if err := loadProjectSyncIdentity(project, string(s.passphrase)); err != nil {
+		clearProjectYaps(project)
+		clear(snapshot.Key)
+		clear(snapshot.Salt)
+		return nil, nil, nil, err
+	}
+	return project, snapshot.Key, snapshot.Salt, nil
 }
 
 func sameStamp(a, b os.FileInfo) bool {
@@ -113,7 +182,11 @@ func (s *ProjectSession) Project() (*Project, error) {
 	if err := s.refreshLocked(); err != nil {
 		return nil, err
 	}
-	return cloneProject(s.project), nil
+	clone := cloneProject(s.project)
+	if clone.Sync != nil {
+		clone.Sync.localIdentity = nil
+	}
+	return clone, nil
 }
 
 // GetYap returns one Yap from the cached project.
@@ -214,6 +287,10 @@ func (s *ProjectSession) Close() {
 	}
 	clear(s.passphrase)
 	s.passphrase = nil
+	clear(s.key)
+	s.key = nil
+	clear(s.salt)
+	s.salt = nil
 	s.stamp = nil
 }
 
@@ -246,7 +323,10 @@ func cloneProject(project *Project) *Project {
 	}
 	if project.Sync != nil {
 		syncClone := *project.Sync
-		syncClone.localIdentity = nil
+		syncClone.OwnerPublicKey = append([]byte(nil), project.Sync.OwnerPublicKey...)
+		syncClone.MembershipHistory = append([]rizzsync.MembershipManifest(nil), project.Sync.MembershipHistory...)
+		syncClone.Operations = append([]rizzsync.Operation(nil), project.Sync.Operations...)
+		syncClone.Conflicts = append([]rizzsync.Conflict(nil), project.Sync.Conflicts...)
 		syncClone.identityEnvelope = append([]byte(nil), project.Sync.identityEnvelope...)
 		clone.Sync = &syncClone
 	}
