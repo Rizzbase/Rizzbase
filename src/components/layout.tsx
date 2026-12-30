@@ -83,6 +83,7 @@ export function Footer({ go }: { go: Go }) {
             alt="Featured on Findly.tools"
             width="175"
             height="55"
+            loading="lazy"
           />
           <img
             className="badge-dark"
@@ -91,6 +92,7 @@ export function Footer({ go }: { go: Go }) {
             aria-hidden="true"
             width="175"
             height="55"
+            loading="lazy"
           />
         </a>
         <a
@@ -100,10 +102,21 @@ export function Footer({ go }: { go: Go }) {
           rel="noopener noreferrer"
         >
           <img
-            src="https://startupfa.me/badges/featured-badge.webp"
+            className="badge-light"
+            src="https://startupfa.me/badges/featured-badge-light.webp"
             alt="Rizzbase - Featured on Startup Fame"
             width="171"
             height="54"
+            loading="lazy"
+          />
+          <img
+            className="badge-dark"
+            src="https://startupfa.me/badges/featured-badge-dark.webp"
+            alt=""
+            aria-hidden="true"
+            width="171"
+            height="54"
+            loading="lazy"
           />
         </a>
         <a
@@ -117,6 +130,7 @@ export function Footer({ go }: { go: Go }) {
             alt="Featured on GreatestStartups"
             width="220"
             height="48"
+            loading="lazy"
           />
         </a>
         <a
@@ -130,30 +144,6 @@ export function Footer({ go }: { go: Go }) {
             alt="Listed on ShipOrSleep"
             width="190"
             height="56"
-            loading="lazy"
-          />
-        </a>
-        <a
-          className="footer-badge footer-badge-boostdomain"
-          href="https://boostdomainrating.com/item/rizzbase.tech?utm_source=badge"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <img
-            className="badge-light"
-            src="https://boostdomainrating.com/api/badge/rizzbase.tech?color=light"
-            alt="Rizzbase - Domain Rating"
-            width="257"
-            height="54"
-            loading="lazy"
-          />
-          <img
-            className="badge-dark"
-            src="https://boostdomainrating.com/api/badge/rizzbase.tech?color=dark"
-            alt=""
-            aria-hidden="true"
-            width="257"
-            height="54"
             loading="lazy"
           />
         </a>
