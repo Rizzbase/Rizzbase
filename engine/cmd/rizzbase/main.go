@@ -18,7 +18,7 @@ import (
 
 // version is the engine release this source tree builds. Release builds
 // override it with -ldflags "-X main.version=<semver>".
-var version = "1.3.0"
+var version = "1.4.0"
 
 const projectFormatVersion = 2
 
