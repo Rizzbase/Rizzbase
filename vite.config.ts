@@ -66,8 +66,10 @@ function localStudioFonts(mode: string): Plugin {
             {
               tag: 'link',
               attrs: {
-                rel: 'stylesheet',
+                rel: 'preload',
+                as: 'style',
                 href: 'https://fonts.googleapis.com/css2?family=Archivo+Black&family=Space+Grotesk:wght@400;500;600;700&display=swap',
+                onload: "this.onload=null;this.rel='stylesheet'",
               },
               injectTo: 'head',
             },

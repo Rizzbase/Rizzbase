@@ -1,30 +1,49 @@
-import { useEffect, useRef, useState } from "react"
+import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import type { Page, Theme } from "./types"
 import { docs as docEntries } from "./docs"
-import Landing from "./pages/Landing"
-import { Dashboard, Editor, Events, Lobby } from "./pages/Preview"
-import Login from "./pages/Login"
-import Signup from "./pages/Signup"
-import Cloud from "./pages/Cloud"
-import CloudKeys from "./pages/CloudKeys"
-import CloudMembers from "./pages/CloudMembers"
-import CloudDashboard from "./pages/CloudDashboard"
-import CloudBilling from "./pages/CloudBilling"
-import CloudEditor from "./pages/CloudEditor"
-import CloudUsage from "./pages/CloudUsage"
-import CloudDomains from "./pages/CloudDomains"
-import CloudUsers from "./pages/CloudUsers"
-import type { CloudSection } from "./pages/CloudDashboard"
-import Verify from "./pages/Verify"
-import ResetPassword from "./pages/ResetPassword"
 import GlassSite from "./pages/GlassSite"
-import Apply from "./pages/Apply"
-import Admin from "./pages/Admin"
-import AdminAccept from "./pages/AdminAccept"
-import Studio from "./Studio"
+import type { CloudSection } from "./pages/CloudDashboard"
+
+// Route level code splitting. The homepage only needs GlassSite, so every
+// other surface loads on demand instead of inflating the first bundle.
+const Landing = lazy(() => import("./pages/Landing"))
+const Dashboard = lazy(() =>
+  import("./pages/Preview").then((m) => ({ default: m.Dashboard })),
+)
+const Editor = lazy(() =>
+  import("./pages/Preview").then((m) => ({ default: m.Editor })),
+)
+const Events = lazy(() =>
+  import("./pages/Preview").then((m) => ({ default: m.Events })),
+)
+const Lobby = lazy(() =>
+  import("./pages/Preview").then((m) => ({ default: m.Lobby })),
+)
+const Login = lazy(() => import("./pages/Login"))
+const Signup = lazy(() => import("./pages/Signup"))
+const Cloud = lazy(() => import("./pages/Cloud"))
+const CloudKeys = lazy(() => import("./pages/CloudKeys"))
+const CloudMembers = lazy(() => import("./pages/CloudMembers"))
+const CloudDashboard = lazy(() => import("./pages/CloudDashboard"))
+const CloudBilling = lazy(() => import("./pages/CloudBilling"))
+const CloudEditor = lazy(() => import("./pages/CloudEditor"))
+const CloudUsage = lazy(() => import("./pages/CloudUsage"))
+const CloudDomains = lazy(() => import("./pages/CloudDomains"))
+const CloudUsers = lazy(() => import("./pages/CloudUsers"))
+const Verify = lazy(() => import("./pages/Verify"))
+const ResetPassword = lazy(() => import("./pages/ResetPassword"))
+const Apply = lazy(() => import("./pages/Apply"))
+const Admin = lazy(() => import("./pages/Admin"))
+const AdminAccept = lazy(() => import("./pages/AdminAccept"))
+const Studio = lazy(() => import("./Studio"))
 
 export default function App() {
-  if (import.meta.env.MODE === "studio") return <Studio />
+  if (import.meta.env.MODE === "studio")
+    return (
+      <Suspense fallback={null}>
+        <Studio />
+      </Suspense>
+    )
 
   const routePath = (): string => {
     // Clean paths are canonical (/home, /login, /apply). Old hash links
@@ -228,7 +247,20 @@ export default function App() {
           <a href="/offline.html">Offline page</a>
         </div>
       )}
-      {content}
+      <Suspense
+        fallback={
+          <div className="route-skeleton" aria-hidden="true">
+            <div className="route-skeleton-card">
+              <div className="sk sk-title" />
+              <div className="sk w95" />
+              <div className="sk w85" />
+              <div className="sk w60" />
+            </div>
+          </div>
+        }
+      >
+        {content}
+      </Suspense>
     </>
   )
 }
