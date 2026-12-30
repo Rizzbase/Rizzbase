@@ -119,6 +119,19 @@ export function Footer({ go }: { go: Go }) {
             height="48"
           />
         </a>
+        <a
+          className="footer-badge footer-badge-shiporsleep"
+          href="https://shiporsleep.com/"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <img
+            src="https://shiporsleep.com/badges/listed-on-shiporsleep.svg"
+            alt="Listed on ShipOrSleep"
+            width="190"
+            height="56"
+          />
+        </a>
       </div>
     </footer>
   )
