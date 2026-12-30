@@ -116,7 +116,7 @@ cd sdk
 npm ci
 npm run build
 cd ../engine
-go build -ldflags="-X main.version=1.3.0" -o /tmp/rizzbase ./cmd/rizzbase
+go build -ldflags="-X main.version=1.4.0" -o /tmp/rizzbase ./cmd/rizzbase
 cd ..
 python -m pip install ./python
 export RIZZBASE_BINARY=/tmp/rizzbase
@@ -144,7 +144,7 @@ decryption.
 
 ### SDK reference measurements, historical engine 1.2.0 run
 
-These figures are a dated historical run, not current engine 1.3.0 performance. Rerun before quoting them as current.
+These figures are a dated historical run, not current engine 1.4.0 performance. Rerun before quoting them as current.
 
 Measured sequentially on Linux/amd64 with 2 vCPUs (Intel Xeon Platinum 8573C),
 Go engine 1.2.0, Node.js 24.21.0, Python 3.14.2, and three timed calls per
