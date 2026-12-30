@@ -171,6 +171,30 @@ export function Footer({ go }: { go: Go }) {
             loading="lazy"
           />
         </a>
+        <a
+          className="footer-badge footer-badge-domainrank"
+          href="https://domainrank.app"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <img
+            className="badge-light"
+            src="https://domainrank.app/api/badge/rizzbase.tech?style=normal&theme=light"
+            alt="rizzbase.tech Domain Rating"
+            width="234"
+            height="52"
+            loading="lazy"
+          />
+          <img
+            className="badge-dark"
+            src="https://domainrank.app/api/badge/rizzbase.tech?style=normal&theme=dark"
+            alt=""
+            aria-hidden="true"
+            width="234"
+            height="52"
+            loading="lazy"
+          />
+        </a>
       </div>
     </footer>
   )
