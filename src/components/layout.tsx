@@ -157,6 +157,30 @@ export function Footer({ go }: { go: Go }) {
             loading="lazy"
           />
         </a>
+        <a
+          className="footer-badge footer-badge-findtoolfor"
+          href="https://findtoolfor.com/projects/rizzbase?utm_source=badge"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <img
+            className="badge-light"
+            src="https://findtoolfor.com/findtoolfor/images/badges/featured-on-light.svg"
+            alt="Featured on Find Tool For"
+            width="150"
+            height="44"
+            loading="lazy"
+          />
+          <img
+            className="badge-dark"
+            src="https://findtoolfor.com/findtoolfor/images/badges/featured-on-dark.svg"
+            alt=""
+            aria-hidden="true"
+            width="150"
+            height="44"
+            loading="lazy"
+          />
+        </a>
       </div>
     </footer>
   )

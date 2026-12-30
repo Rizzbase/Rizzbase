@@ -456,6 +456,8 @@
   .foot .footer-badge-shiporsleep img{position:static;width:190px;height:56px;}
   .foot .footer-badge-boostdomain{width:257px;height:54px;}
   .foot .footer-badge-boostdomain img{width:257px;height:54px;}
+  .foot .footer-badge-findtoolfor{width:150px;height:44px;}
+  .foot .footer-badge-findtoolfor img{width:150px;height:44px;}
   @media (max-width:860px){ .foot-grid{grid-template-columns:1fr 1fr;} }
   @media (max-width:480px){ .foot-grid{grid-template-columns:1fr;} .foot{padding:24px 22px 18px;} }
 
