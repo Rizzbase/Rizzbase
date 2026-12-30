@@ -29,8 +29,9 @@ Python, and Go SDKs share the same engine protocol and offline fixtures in
 
 ## Release versions
 
-The engine release is `1.3.0`; Node.js and Python package metadata is aligned
-to `1.3.0`, and Node on npm and Python on PyPI now serve 1.3.0.
+The engine release is `1.4.0` and Node on npm serves `1.4.0` with relational
+schemas, constraints, joins, grouped aggregates and time series. Python on
+PyPI remains `1.3.0` until its next registry release.
 The Go module does not put a version in `go.mod`; Go versions are assigned by
 repository tags using the module subdirectory prefix (for example,
 `sdk/go/v1.3.0`). Version alignment does not replace the shared conformance

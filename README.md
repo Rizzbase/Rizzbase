@@ -24,7 +24,7 @@ npm install rizzbase
 
 AES 256 GCM with PBKDF2 HMAC SHA256 at 600,000 rounds. Wrong passphrase fails closed. There is no recovery back door.
 
-> Version honesty: this source tree builds engine 1.4.0 with relational constraints and encrypted time series. Published Node and Python packages are still 1.3.0 until their next registry releases, so those installs do not promise the new methods yet.
+> Version honesty: engine v1.4.0 is the latest release and Node rizzbase 1.4.0 is live on npm, carrying relational schemas, constraints, joins, grouped aggregates and encrypted time series. Python on PyPI remains 1.3.0 until its next registry release.
 
 > Cloud sync, storage, roles and auth are built and in gated early access. Apply at [rizzbase.tech/apply](https://rizzbase.tech/apply). Local use needs none of it.
 
@@ -49,11 +49,14 @@ Vocabulary in plain words: a Project is your encrypted database, a Collection is
   sidecar next to the Project (see [Indexes](docs/cli.md#indexes)); general
   multi-request transactions are not available. A bounded atomic Collection and Document batch API is available, with Lobby and Yap kept as aliases.
 
-**Positioning:** if you need SQL, joins, or relational constraints, use
-SQLite. If you need SQL with transparent encryption, use SQLCipher. Choose
-Rizzbase for encrypted personal and offline JSON data in one local Project,
-with no account and no server. See the honest
-[comparison with SQLite and SQLCipher](docs/comparison.md).
+**Positioning:** choose SQLite for mature SQL, ad hoc queries, plain local
+speed and decades of tooling. Choose SQLCipher for that same SQL world with
+transparent encryption. Choose Rizzbase when an offline business app needs
+schemas, required and unique fields, foreign keys, named relations, inner
+and left joins and grouped aggregates inside one encrypted file, with no
+account and no server. Queries still decrypt and scan in memory and writes
+still rewrite the file, so plain SQLite wins many plain local query shapes.
+See the honest [comparison with SQLite and SQLCipher](docs/comparison.md).
 
 The Go engine and CLI, official TypeScript/Node.js, Python, and Go SDKs support
 V1 Projects and V2 paged-storage preview, including migration and streaming
@@ -394,8 +397,9 @@ npx tsc --noEmit --strict --target ES2022 --module Node16 \
 Go 1.24+ and Node.js 20+ are required. The SDK's tests build the local Go CLI
 and exercise it using temporary encrypted projects. Binary releases build six
 OS/architecture variants when a matching version tag is pushed. This source
-tree builds engine `v1.4.0`. The published Node.js and Python packages are at
-`1.3.0` on npm and PyPI, matching the source tree package metadata.
+tree builds engine `v1.4.0`. The published Node.js package is at `1.4.0` on
+npm. The published Python package remains at `1.3.0` on PyPI until its next
+registry release.
 The Go SDK has no `go.mod` version field; its Go module version is assigned
 through version tags.
 See the [conformance snapshot](conformance/README.md#recorded-v2-conformance-snapshot)
