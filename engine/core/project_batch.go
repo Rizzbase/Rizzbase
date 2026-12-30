@@ -33,79 +33,85 @@ func ApplyProjectBatch(path, passphrase string, mutations []BatchMutation, lockW
 		}
 	}
 	return modifyProject(path, passphrase, func(project *Project) error {
-		for _, mutation := range mutations {
-			switch mutation.Operation {
-			case "lobby.create":
-				if _, exists := project.Lobbies[mutation.LobbyID]; exists {
-					return ErrLobbyExists
-				}
-				lobby := Lobby{
-					ID: mutation.LobbyID, Name: strings.TrimSpace(mutation.Name),
-					CreatedAt: time.Now().UTC(), Yaps: map[string]json.RawMessage{},
-				}
-				project.Lobbies[lobby.ID] = lobby
-				if err := recordProjectSyncMutation(project, lobbyOperationKey(lobby.ID), lobbyMetadata(lobby), false); err != nil {
-					return err
-				}
-			case "lobby.update":
-				lobby, exists := project.Lobbies[mutation.LobbyID]
-				if !exists {
-					return ErrLobbyNotFound
-				}
-				lobby.Name = strings.TrimSpace(mutation.Name)
-				project.Lobbies[lobby.ID] = lobby
-				if err := recordProjectSyncMutation(project, lobbyOperationKey(lobby.ID), lobbyMetadata(lobby), false); err != nil {
-					return err
-				}
-			case "lobby.delete":
-				lobby, exists := project.Lobbies[mutation.LobbyID]
-				if !exists {
-					return ErrLobbyNotFound
-				}
-				if isRelationalLobby(lobby) {
-					return ErrConstraintViolation
-				}
-				delete(project.Lobbies, mutation.LobbyID)
-				if err := recordProjectSyncMutation(project, lobbyOperationKey(mutation.LobbyID), nil, true); err != nil {
-					return err
-				}
-			case "yap.create", "yap.update", "yap.delete":
-				lobby, exists := project.Lobbies[mutation.LobbyID]
-				if !exists {
-					return ErrLobbyNotFound
-				}
-				_, yapExists := lobby.Yaps[mutation.YapID]
-				switch mutation.Operation {
-				case "yap.create":
-					if yapExists {
-						return ErrYapExists
-					}
-					lobby.Yaps[mutation.YapID] = append(json.RawMessage(nil), mutation.Data...)
-					if err := recordProjectSyncMutation(project, yapOperationKey(mutation.LobbyID, mutation.YapID), mutation.Data, false); err != nil {
-						return err
-					}
-				case "yap.update":
-					if !yapExists {
-						return ErrYapNotFound
-					}
-					lobby.Yaps[mutation.YapID] = append(json.RawMessage(nil), mutation.Data...)
-					if err := recordProjectSyncMutation(project, yapOperationKey(mutation.LobbyID, mutation.YapID), mutation.Data, false); err != nil {
-						return err
-					}
-				case "yap.delete":
-					if !yapExists {
-						return ErrYapNotFound
-					}
-					delete(lobby.Yaps, mutation.YapID)
-					if err := recordProjectSyncMutation(project, yapOperationKey(mutation.LobbyID, mutation.YapID), nil, true); err != nil {
-						return err
-					}
-				}
-				project.Lobbies[mutation.LobbyID] = lobby
-			}
-		}
-		return nil
+		return applyBatchMutations(project, mutations)
 	}, lockWait...)
+}
+
+// applyBatchMutations applies validated mutations to one project state.
+// Path and session batches share it.
+func applyBatchMutations(project *Project, mutations []BatchMutation) error {
+	for _, mutation := range mutations {
+		switch mutation.Operation {
+		case "lobby.create":
+			if _, exists := project.Lobbies[mutation.LobbyID]; exists {
+				return ErrLobbyExists
+			}
+			lobby := Lobby{
+				ID: mutation.LobbyID, Name: strings.TrimSpace(mutation.Name),
+				CreatedAt: time.Now().UTC(), Yaps: map[string]json.RawMessage{},
+			}
+			project.Lobbies[lobby.ID] = lobby
+			if err := recordProjectSyncMutation(project, lobbyOperationKey(lobby.ID), lobbyMetadata(lobby), false); err != nil {
+				return err
+			}
+		case "lobby.update":
+			lobby, exists := project.Lobbies[mutation.LobbyID]
+			if !exists {
+				return ErrLobbyNotFound
+			}
+			lobby.Name = strings.TrimSpace(mutation.Name)
+			project.Lobbies[lobby.ID] = lobby
+			if err := recordProjectSyncMutation(project, lobbyOperationKey(lobby.ID), lobbyMetadata(lobby), false); err != nil {
+				return err
+			}
+		case "lobby.delete":
+			lobby, exists := project.Lobbies[mutation.LobbyID]
+			if !exists {
+				return ErrLobbyNotFound
+			}
+			if isRelationalLobby(lobby) {
+				return ErrConstraintViolation
+			}
+			delete(project.Lobbies, mutation.LobbyID)
+			if err := recordProjectSyncMutation(project, lobbyOperationKey(mutation.LobbyID), nil, true); err != nil {
+				return err
+			}
+		case "yap.create", "yap.update", "yap.delete":
+			lobby, exists := project.Lobbies[mutation.LobbyID]
+			if !exists {
+				return ErrLobbyNotFound
+			}
+			_, yapExists := lobby.Yaps[mutation.YapID]
+			switch mutation.Operation {
+			case "yap.create":
+				if yapExists {
+					return ErrYapExists
+				}
+				lobby.Yaps[mutation.YapID] = append(json.RawMessage(nil), mutation.Data...)
+				if err := recordProjectSyncMutation(project, yapOperationKey(mutation.LobbyID, mutation.YapID), mutation.Data, false); err != nil {
+					return err
+				}
+			case "yap.update":
+				if !yapExists {
+					return ErrYapNotFound
+				}
+				lobby.Yaps[mutation.YapID] = append(json.RawMessage(nil), mutation.Data...)
+				if err := recordProjectSyncMutation(project, yapOperationKey(mutation.LobbyID, mutation.YapID), mutation.Data, false); err != nil {
+					return err
+				}
+			case "yap.delete":
+				if !yapExists {
+					return ErrYapNotFound
+				}
+				delete(lobby.Yaps, mutation.YapID)
+				if err := recordProjectSyncMutation(project, yapOperationKey(mutation.LobbyID, mutation.YapID), nil, true); err != nil {
+					return err
+				}
+			}
+			project.Lobbies[mutation.LobbyID] = lobby
+		}
+	}
+	return nil
 }
 
 func validateBatchMutation(mutation BatchMutation) error {

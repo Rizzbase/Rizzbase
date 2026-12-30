@@ -39,6 +39,16 @@ func QueryEvents(path, passphrase string, options EventQueryOptions) (EventPage,
 	if err != nil {
 		return EventPage{}, err
 	}
+	return queryEventsFrom(events, path, options)
+}
+
+func queryEventsFrom(events []Event, path string, options EventQueryOptions) (EventPage, error) {
+	if options.Limit != nil && *options.Limit < 0 {
+		return EventPage{}, errors.New("event query limit must be non-negative")
+	}
+	if len(options.Kind) > 256 || len(options.Source) > 256 {
+		return EventPage{}, errors.New("event filters must be at most 256 bytes")
+	}
 	queryHash, err := eventQueryHash(path, options.Kind, options.Source)
 	if err != nil {
 		return EventPage{}, err

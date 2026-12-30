@@ -359,6 +359,18 @@ the imported project before switching applications. See the
   4 GiB, but full-project open and mutations materialize the Project; it is not
   a 4 GiB practical-capacity guarantee. See
   [Project size scaling](docs/project-size-scaling.md).
+- Session mode is explicit opt in. The engine `session` command speaks
+  newline delimited JSON over stdin and stdout: `session.hello`, one
+  `session.unlock` carrying path and passphrase through the pipe only,
+  then ordinary operations without path or passphrase, serially, for one
+  project. Reads serve from the resident project after a snapshot stamp
+  check. V1 writes publish durably before acknowledgement, sealed with
+  the unlock key and a fresh random nonce; format, crypto envelope and
+  the 600,000 round PBKDF2 unlock are unchanged. Idle expiry clears key
+  material and exits. A resident unlocked session raises the value of a
+  compromised application process, so close it when work ends. Doctor,
+  index, sync, import and migrate operations keep the ordinary path
+  based route inside the session process.
 - Performance depends on encrypted Project size; see the
   [measured engine benchmarks](docs/benchmarks.md) before choosing a Lobby
   capacity.
