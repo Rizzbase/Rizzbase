@@ -458,6 +458,8 @@
   .foot .footer-badge-shiporsleep img{width:190px;height:56px;}
   .foot .footer-badge-findtoolfor{width:170px;}
   .foot .footer-badge-findtoolfor img{width:150px;height:44px;}
+  .foot .footer-badge-domainrank{width:254px;}
+  .foot .footer-badge-domainrank img{width:234px;height:52px;}
   @media (max-width:640px){ .foot .footer-badges{gap:14px;margin:28px auto 10px;padding:20px 14px;} .foot .footer-badge{max-width:100%;} }
   @media (max-width:860px){ .proof{grid-template-columns:1fr 1fr;} }
   @media (max-width:460px){ .proof{grid-template-columns:1fr;} }
