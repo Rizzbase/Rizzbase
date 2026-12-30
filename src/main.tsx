@@ -1,27 +1,50 @@
-import './instrument'
-import React from 'react'
+import React, { lazy, Suspense } from 'react'
 import ReactDOM from 'react-dom/client'
-import { Analytics } from '@vercel/analytics/react'
-import { SpeedInsights } from '@vercel/speed-insights/react'
 import App from './App'
-import { captureWebsiteError } from './sentry'
 import './index.css'
 import './glass.css'
 import './design-polish.css'
 import './micro-interactions.css'
 
+// Telemetry loads after first paint so it never competes with LCP.
+const Analytics = lazy(() =>
+  import('@vercel/analytics/react').then((m) => ({ default: m.Analytics })),
+)
+const SpeedInsights = lazy(() =>
+  import('@vercel/speed-insights/react').then((m) => ({
+    default: m.SpeedInsights,
+  })),
+)
+
+function captureLater(error: unknown, source: string) {
+  void import('./sentry')
+    .then((m) => m.captureWebsiteError(error, source))
+    .catch(() => {})
+}
+
+if (import.meta.env.MODE !== 'studio') {
+  const startTelemetry = () => {
+    void import('./instrument').catch(() => {})
+  }
+  if ('requestIdleCallback' in window) {
+    window.requestIdleCallback(startTelemetry, { timeout: 4000 })
+  } else {
+    window.setTimeout(startTelemetry, 2000)
+  }
+}
+
 ReactDOM.createRoot(document.getElementById('root')!, {
-  onUncaughtError: (error) => {
-    void captureWebsiteError(error, 'react-uncaught').catch(() => {})
-  },
-  onRecoverableError: (error) => {
-    void captureWebsiteError(error, 'react-recoverable').catch(() => {})
-  },
+  onUncaughtError: (error) => captureLater(error, 'react-uncaught'),
+  onRecoverableError: (error) => captureLater(error, 'react-recoverable'),
 }).render(
   <React.StrictMode>
     <App />
-    {import.meta.env.MODE !== 'studio' && <Analytics />}
-    {import.meta.env.MODE !== 'studio' && <SpeedInsights />}
+    {import.meta.env.MODE !== 'studio' && (
+      <Suspense fallback={null}>
+        <Analytics />
+        <SpeedInsights />
+      </Suspense>
+    )}
   </React.StrictMode>,
 )
 
