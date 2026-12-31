@@ -240,6 +240,19 @@ CREATE TABLE billing_pass_payments (
 CREATE INDEX idx_billing_pass_payments_user
   ON billing_pass_payments (user_id, created_at);
 
+-- Per account limit overrides (migration 0014). Null means the plan
+-- limit stands. This table was missing from schema.sql while
+-- loadEntitlement joined it, so a database built from this file read
+-- every account as Free.
+CREATE TABLE account_limit_overrides (
+  user_id TEXT PRIMARY KEY REFERENCES users (id),
+  project_limit INTEGER,
+  storage_limit_bytes INTEGER,
+  reason TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- Project scoped direct link keys and sealed records (migration 0010).
 -- Plain publishable and secret keys show once. D1 holds hashes only.
 -- Record rows hold sealed envelopes and routing facts only.

@@ -140,6 +140,11 @@ export interface EntitlementRow {
   updated_at: string;
   override_project_limit?: number | null;
   override_storage_limit_bytes?: number | null;
+  // Latest Nigeria pass expiry from billing_pass_payments. A pass is
+  // paid time in its own right: it keeps Pro on even when the single
+  // entitlement row currently holds subscription state, so one kind
+  // of payment can never overwrite the other kind's paid time.
+  pass_granted_until?: string | null;
 }
 
 // Access follows the stored state, read at request time. A lapsed plan
@@ -150,6 +155,10 @@ export function entitlementIsPro(
   now: Date = new Date()
 ): boolean {
   if (!row) return false;
+  if (row.pass_granted_until) {
+    const passEnd = Date.parse(row.pass_granted_until);
+    if (!Number.isNaN(passEnd) && passEnd > now.getTime()) return true;
+  }
   if (row.kind === "pass") {
     return (
       row.status === "active" &&
@@ -157,16 +166,20 @@ export function entitlementIsPro(
       Date.parse(row.current_period_end) > now.getTime()
     );
   }
-  // Subscription. Trialing and active hold Pro. Past due keeps Pro while
-  // Bachs retries the card, bounded by the paid period end plus a seven
-  // day grace, so a dead card cannot hold Pro forever. Canceled keeps
-  // Pro only until the paid period ends. Everything else is Free.
+  // Subscription. Trialing and active hold Pro: Bachs renewals send
+  // invoice.paid with no subscription update, so status, not the
+  // stored period end, decides access while a subscription lives.
+  // Past due keeps Pro while Bachs retries the card at 1, 3 and 5 day
+  // gaps, bounded by the paid period end plus ten days, so the last
+  // retry lands before access drops and a dead card cannot hold Pro
+  // forever. Canceled keeps Pro only until the paid period ends.
+  // Everything else, unpaid and paused included, is Free.
   if (row.status === "trialing" || row.status === "active") return true;
   if (!row.current_period_end) return false;
   const end = Date.parse(row.current_period_end);
   if (Number.isNaN(end)) return false;
   if (row.status === "past_due") {
-    return end + 7 * 24 * 60 * 60 * 1000 > now.getTime();
+    return end + 10 * 24 * 60 * 60 * 1000 > now.getTime();
   }
   if (row.status === "canceled") return end > now.getTime();
   return false;
@@ -235,9 +248,17 @@ export async function verifyBachsSignature(
   signatureV2: string | null,
   secret: string,
   nowSeconds: number = Math.floor(Date.now() / 1000),
-  toleranceSeconds = 300
+  toleranceSeconds = 300,
+  v1Headers?: { timestamp: string | null; signature: string | null }
 ): Promise<boolean> {
-  if (!signatureV2 || !secret) return false;
+  if (!secret) return false;
+  // V2 is preferred. The V1 pair carries the same digest with the
+  // timestamp in its own header, so it verifies under exactly the
+  // same secret and freshness rules when V2 is absent.
+  if (!signatureV2 && v1Headers?.timestamp && v1Headers?.signature) {
+    signatureV2 = `t=${v1Headers.timestamp},v1=${v1Headers.signature}`;
+  }
+  if (!signatureV2) return false;
   let timestamp: string | null = null;
   const signatures: string[] = [];
   for (const part of signatureV2.split(",")) {
@@ -349,11 +370,20 @@ export function subscriptionStateFromEvent(
   const product = data.product as Record<string, unknown> | undefined;
   const items = Array.isArray(data.items) ? data.items : [];
   const firstItem = (items[0] ?? {}) as Record<string, unknown>;
-  const plan =
-    planByCode(metadata.plan_code) ??
-    planByProductId(product?.id ?? product?.product_id) ??
-    planByProductId(firstItem.product_id);
+  const productId = str(product?.id) ?? str(product?.product_id) ??
+    str(firstItem.product_id);
+  // The product Bachs is actually billing decides the plan. Metadata
+  // is our own label from checkout and only fills in when the event
+  // carries no product. A subscription for some other product in the
+  // same Bachs account grants nothing here, whatever its metadata
+  // says. Amount is not checked: existing subscribers keep the price
+  // they signed up with when catalog prices change.
+  const plan = productId
+    ? planByProductId(productId)
+    : planByCode(metadata.plan_code);
   if (!plan || plan.kind !== "subscription") return null;
+  const currency = str(data.currency);
+  if (currency && currency !== plan.currency) return null;
 
   const customer = data.customer as Record<string, unknown> | undefined;
   return {
@@ -388,6 +418,38 @@ export interface PassPayment {
 export function passPaymentFromEvent(event: BachsEvent): PassPayment | null {
   if (event.type !== "collection.succeeded") return null;
   const data = event.data;
+  // Bachs charge states on this event are SUCCEEDED, ACCEPTED and
+  // OVERPAID. Anything else named here did not collect the money.
+  const chargeStatus = str(data.status);
+  if (
+    chargeStatus &&
+    !["SUCCEEDED", "ACCEPTED", "OVERPAID"].includes(chargeStatus)
+  ) {
+    return null;
+  }
+  return passPaymentCore(event, data);
+}
+
+// checkout.completed is the second fulfilment signal for a paid
+// checkout. Either event can arrive first and the checkout reference
+// claim grants once, so handling both only covers a missed delivery.
+// Only a paid, one time checkout counts: a free checkout and a
+// subscription checkout grant no pass here.
+export function passPaymentFromCheckoutEvent(
+  event: BachsEvent
+): PassPayment | null {
+  if (event.type !== "checkout.completed") return null;
+  const data = event.data;
+  if (str(data.payment_status) !== "paid") return null;
+  const mode = str(data.mode);
+  if (mode && mode !== "payment") return null;
+  return passPaymentCore(event, data);
+}
+
+function passPaymentCore(
+  event: BachsEvent,
+  data: Record<string, unknown>
+): PassPayment | null {
   const metadata = metadataOf(data);
   const userId = str(metadata.rizzbase_user_id);
   const reference = str(data.reference);
@@ -412,14 +474,18 @@ export function passPaymentFromEvent(event: BachsEvent): PassPayment | null {
     return null;
   }
   if (currency !== plan.currency) return null;
-  if (!amountsEqual(amount, plan.amount)) return null;
+  // At least the plan price. An overpayment is still a payment; an
+  // underpayment, accepted or not, grants nothing.
+  if (!amountsAtLeast(amount, plan.amount)) return null;
 
   const customer = data.customer as Record<string, unknown> | undefined;
   return {
     userId,
     plan,
     reference,
-    checkoutId: str(data.checkout_id),
+    checkoutId:
+      str(data.checkout_id) ??
+      (event.type === "checkout.completed" ? str(data.id) : null),
     chargeId: str(data.charge_id),
     customerId: str(customer?.id) ?? str(customer?.customer_id),
     amount,
@@ -428,8 +494,59 @@ export function passPaymentFromEvent(event: BachsEvent): PassPayment | null {
   };
 }
 
-// Decimal string comparison without floats: "7500", "7500.0" and
-// "7500.00" are the same money.
+export interface InvoicePaidState {
+  subscriptionId: string;
+  periodEnd: string | null;
+  eventAt: string;
+}
+
+// A renewal sends invoice.paid and no subscription update, so this
+// event is what moves the stored period end and brings a past due
+// subscription back to active. It is matched to the account by the
+// stored Bachs subscription id, never by metadata alone.
+export function invoicePaidFromEvent(
+  event: BachsEvent
+): InvoicePaidState | null {
+  if (event.type !== "invoice.paid") return null;
+  const data = event.data;
+  const subscription =
+    data.subscription && typeof data.subscription === "object"
+      ? (data.subscription as Record<string, unknown>)
+      : {};
+  const subscriptionId =
+    str(data.subscription_id) ?? str(subscription.id) ??
+    str(subscription.subscription_id);
+  if (!subscriptionId) return null;
+  const periodEnd =
+    str(data.period_end) ?? str(data.billing_period_end) ??
+    str(data.current_period_end) ?? str(subscription.current_period_end);
+  return {
+    subscriptionId,
+    periodEnd:
+      periodEnd && !Number.isNaN(Date.parse(periodEnd)) ? periodEnd : null,
+    eventAt: event.created_at,
+  };
+}
+
+// Decimal string comparison without floats, for at least checks:
+// "7500", "7500.0" and "7500.00" are the same money.
+export function amountsAtLeast(a: string, b: string): boolean {
+  const parts = (value: string): [string, string] | null => {
+    const match = /^(\d+)(?:\.(\d+))?$/.exec(value.trim());
+    if (!match) return null;
+    return [match[1].replace(/^0+(?=\d)/, ""), match[2] ?? ""];
+  };
+  const left = parts(a);
+  const right = parts(b);
+  if (!left || !right) return false;
+  if (left[0].length !== right[0].length) {
+    return left[0].length > right[0].length;
+  }
+  if (left[0] !== right[0]) return left[0] > right[0];
+  const width = Math.max(left[1].length, right[1].length);
+  return left[1].padEnd(width, "0") >= right[1].padEnd(width, "0");
+}
+
 export function amountsEqual(a: string, b: string): boolean {
   const norm = (value: string): string | null => {
     const match = /^(\d+)(?:\.(\d+))?$/.exec(value.trim());

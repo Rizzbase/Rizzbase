@@ -884,6 +884,8 @@ export interface BillingEntitlement {
 
 export interface BillingStatus {
   plan: "free" | "pro"
+  proViaPass?: boolean
+  passEndsAt?: string | null
   entitlement: BillingEntitlement | null
 }
 
