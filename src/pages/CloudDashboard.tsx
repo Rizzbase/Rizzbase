@@ -36,6 +36,35 @@ function errText(err: unknown, fallback: string): string {
   return err instanceof CloudApiError ? err.message : fallback
 }
 
+// Setting up two factor sign in means leaving for the authenticator
+// app, and phones often kill or reload the browser tab meanwhile.
+// The pending setup key and freshly issued recovery codes therefore
+// survive in sessionStorage until confirmed, dismissed or the tab
+// closes, instead of vanishing with React state on reload. They are
+// never written to localStorage and never leave this browser tab.
+const MFA_SETUP_KEY = "rizzbase-mfa-setup"
+const MFA_RECOVERY_KEY = "rizzbase-mfa-recovery"
+
+function readSession<T>(key: string): T | null {
+  try {
+    const raw = sessionStorage.getItem(key)
+    return raw ? (JSON.parse(raw) as T) : null
+  } catch {
+    return null
+  }
+}
+
+function writeSession(key: string, value: unknown) {
+  try {
+    if (value === null) sessionStorage.removeItem(key)
+    else sessionStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    // Storage can be unavailable in private modes. Setup still works.
+  }
+}
+
+type SavedMfaSetup = { secret: string; uri: string }
+
 const ACTIONS = [
   ["read", "Read project file, packs and objects"],
   ["write", "Push file, packs and objects, delete objects"],
@@ -73,9 +102,14 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
   const [mfaStatus, setMfaStatus] = useState<CloudMfaStatus | null>(null)
   const [mfaPassword, setMfaPassword] = useState("")
   const [mfaCode, setMfaCode] = useState("")
-  const [mfaSecret, setMfaSecret] = useState("")
-  const [mfaUri, setMfaUri] = useState("")
-  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([])
+  const [savedSetup] = useState<SavedMfaSetup | null>(() =>
+    readSession<SavedMfaSetup>(MFA_SETUP_KEY),
+  )
+  const [mfaSecret, setMfaSecret] = useState(savedSetup?.secret ?? "")
+  const [mfaUri, setMfaUri] = useState(savedSetup?.uri ?? "")
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>(
+    () => readSession<string[]>(MFA_RECOVERY_KEY) ?? [],
+  )
 
   const project = projects.find((p) => p.id === projectId) ?? projects[0] ?? null
 
@@ -132,7 +166,10 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
 
   useEffect(() => {
     if (section !== "realtime" || !project) return
-    const timer = window.setInterval(() => { void loadSection(project.id).catch(() => {}) }, 10000)
+    const timer = window.setInterval(() => {
+      if (document.hidden) return
+      void loadSection(project.id).catch(() => {})
+    }, 10000)
     return () => window.clearInterval(timer)
   }, [section, project, loadSection])
 
@@ -498,7 +535,9 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
                     <div className="cloud-actions">
                       <a className="cloud-btn accent" href={mfaUri}>OPEN AUTHENTICATOR</a>
                       <button className="cloud-btn" type="button" onClick={() => { void navigator.clipboard?.writeText(mfaSecret); setNotice("Setup key copied.") }}>COPY KEY</button>
+                      <button className="cloud-btn" type="button" onClick={() => { setMfaSecret(""); setMfaUri(""); setMfaCode(""); writeSession(MFA_SETUP_KEY, null); setNotice("Setup cancelled. Start again when ready.") }}>CANCEL SETUP</button>
                     </div>
+                    <p className="cloud-empty">Switching apps is safe. This setup stays on this tab until you confirm or cancel, even if the page reloads.</p>
                   </>
                 ) : null}
                 {recoveryCodes.length > 0 ? (
@@ -507,6 +546,7 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
                     <p className="cloud-empty" style={{ whiteSpace: "pre-wrap", wordBreak: "break-all" }}><code>{recoveryCodes.join("\n")}</code></p>
                     <div className="cloud-actions">
                       <button className="cloud-btn" type="button" onClick={() => { void navigator.clipboard?.writeText(recoveryCodes.join("\n")); setNotice("Recovery codes copied.") }}>COPY RECOVERY CODES</button>
+                      <button className="cloud-btn accent" type="button" onClick={() => { setRecoveryCodes([]); writeSession(MFA_RECOVERY_KEY, null); setNotice("Recovery codes hidden. Keep your saved copy safe.") }}>I SAVED THEM</button>
                     </div>
                   </>
                 ) : null}
@@ -515,16 +555,18 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
                   setBusy("mfa")
                   const action = mfaSecret
                     ? confirmMfa(mfaCode.trim()).then((r) => {
-                        setRecoveryCodes(r.recoveryCodes); setMfaSecret(""); setMfaUri("")
+                        setRecoveryCodes(r.recoveryCodes); writeSession(MFA_RECOVERY_KEY, r.recoveryCodes)
+                        setMfaSecret(""); setMfaUri(""); writeSession(MFA_SETUP_KEY, null)
                         setMfaCode(""); setMfaPassword(""); setNotice("Two factor sign in is on. Save your recovery codes.")
                       })
                     : mfaStatus?.enabled
                       ? disableMfa(mfaPassword, mfaCode.trim()).then(() => {
-                          setMfaCode(""); setMfaPassword(""); setRecoveryCodes([])
+                          setMfaCode(""); setMfaPassword(""); setRecoveryCodes([]); writeSession(MFA_RECOVERY_KEY, null)
                           setNotice("Two factor sign in is off.")
                         })
                       : enrollMfa(mfaPassword).then((r) => {
                           setMfaSecret(r.secret); setMfaUri(r.otpauthUri); setMfaPassword("")
+                          writeSession(MFA_SETUP_KEY, { secret: r.secret, uri: r.otpauthUri })
                           setNotice("Setup key ready. Add it to your authenticator, then confirm with a code.")
                         })
                   void action
@@ -548,7 +590,8 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
                     setBusy("mfa-recovery")
                     void regenerateMfaRecovery(mfaPassword, mfaCode.trim())
                       .then(async (r) => {
-                        setRecoveryCodes(r.recoveryCodes); setMfaPassword(""); setMfaCode("")
+                        setRecoveryCodes(r.recoveryCodes); writeSession(MFA_RECOVERY_KEY, r.recoveryCodes)
+                        setMfaPassword(""); setMfaCode("")
                         setNotice("New recovery codes ready. Old codes no longer work.")
                         setMfaStatus(await getMfaStatus().catch(() => mfaStatus))
                       })
