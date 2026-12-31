@@ -108,6 +108,7 @@ export default function Admin({ theme, toggle, go }: PageProps) {
   }, [load])
 
   const review = async (id: string, status: "approved" | "rejected") => {
+    if (status === "rejected" && !window.confirm("Reject this application? The applicant will not get access.")) return
     setBusy(id)
     try {
       const result = await reviewApplication(id, status)
@@ -205,6 +206,10 @@ export default function Admin({ theme, toggle, go }: PageProps) {
           <div className="cloud-heading">
             <h1>Access <span>denied</span></h1>
             <p>This account is not an admin. Sign in with an admin account to open the portal.</p>
+            <div className="cloud-actions">
+              <button className="cloud-btn accent" type="button" onClick={() => window.location.assign("/cloud")}>OPEN DASHBOARD</button>
+              <button className="cloud-btn" type="button" onClick={() => void logout()}>LOG OUT AND SWITCH ACCOUNT</button>
+            </div>
           </div>
         </div>
       </main>
@@ -232,7 +237,16 @@ export default function Admin({ theme, toggle, go }: PageProps) {
         </div>
 
         <Feedback message={error} kind="error" />
+        {error ? (
+          <button className="cloud-btn" type="button" onClick={() => void load()}>TRY AGAIN</button>
+        ) : null}
         <Feedback message={reviewNotice} kind="notice" />
+        {reviewNotice ? (
+          <div className="cloud-actions">
+            <button className="cloud-btn" type="button" onClick={() => { void navigator.clipboard?.writeText(reviewNotice) }}>COPY NOTICE</button>
+            <button className="cloud-btn" type="button" onClick={() => setReviewNotice("")}>DISMISS</button>
+          </div>
+        ) : null}
         {loading ? <p className="cloud-empty">Loading the portal…</p> : null}
 
         {overview || mustChange ? (
@@ -254,6 +268,9 @@ export default function Admin({ theme, toggle, go }: PageProps) {
             <span>SEARCH</span>
             <input value={query} onChange={(e) => setQuery(e.target.value)}
               placeholder="Name, email or project" />
+            {query ? (
+              <button className="cloud-btn" type="button" onClick={() => setQuery("")}>CLEAR SEARCH</button>
+            ) : null}
           </label>
         ) : null}
 
@@ -471,7 +488,7 @@ export default function Admin({ theme, toggle, go }: PageProps) {
                   </div>
                   <div className="cloud-project-actions">
                     <button type="button" className="cloud-btn danger"
-                      onClick={() => void removeAdminMember(m.userId).then(load)}>
+                      onClick={() => { if (window.confirm("Remove this admin? They will lose portal access at once.")) void removeAdminMember(m.userId).then(load) }}>
                       Remove
                     </button>
                   </div>
@@ -485,7 +502,7 @@ export default function Admin({ theme, toggle, go }: PageProps) {
                   </div>
                   <div className="cloud-project-actions">
                     <button type="button" className="cloud-btn danger"
-                      onClick={() => void revokeAdminInvite(i.id).then(load)}>
+                      onClick={() => { if (window.confirm("Revoke this invite? The link and temporary password will stop working.")) void revokeAdminInvite(i.id).then(load) }}>
                       Revoke invite
                     </button>
                   </div>

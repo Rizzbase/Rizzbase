@@ -56,7 +56,9 @@ export default function App() {
     return window.location.pathname
   }
   const getPage = (): Page => {
-    const root = routePath().replace(/^\//, "").split("/")[0] as Page
+    const parts = routePath().replace(/^\//, "").split("/")
+    if (parts[0] === "admin" && parts[1] === "accept") return "admin-accept"
+    const root = parts[0] as Page
     return [
       "home",
       "dashboard",
@@ -166,6 +168,25 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isPublic])
+
+  useEffect(() => {
+    const cloudTitles: Record<string, string> = {
+      main: "Cloud overview", data: "Data", editor: "Editor", migrate: "Migrate",
+      storage: "Storage", realtime: "Realtime", rules: "Rules", domains: "Domains",
+      auth: "Account auth", members: "Members", users: "Users", keys: "API keys",
+      usage: "Usage", billing: "Billing",
+    }
+    const titles: Record<string, string> = {
+      apply: "Apply for early access", login: "Log in", signup: "Sign up",
+      verify: "Verify email", "reset-password": "Reset password",
+      admin: "Admin portal", "admin-accept": "Accept admin invite",
+    }
+    document.title = page === "cloud"
+      ? `${cloudTitles[cloudView] ?? "Cloud"} | Rizzbase Cloud`
+      : titles[page]
+        ? `${titles[page]} | Rizzbase Cloud`
+        : "Rizzbase | Local Encrypted Document Database SDKs"
+  }, [page, cloudView])
 
   const go = (next: Page) => {
     window.history.pushState(null, "", next === "docs" ? "/docs/overview" : `/${next}`)

@@ -1,4 +1,5 @@
-import React, { lazy, Suspense } from 'react'
+import React, { Component, lazy, Suspense } from 'react'
+import type { ReactNode } from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App'
 import './index.css'
@@ -33,12 +34,37 @@ if (import.meta.env.MODE !== 'studio') {
   }
 }
 
+
+class AppErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  componentDidCatch(error: unknown) { captureLater(error, 'react-boundary') }
+  render() {
+    if (!this.state.failed) return this.props.children
+    return (
+      <main className="auth-page">
+        <section className="auth-card" role="alert">
+          <div className="auth-badge">RIZZBASE CLOUD</div>
+          <h1>THIS PAGE<br /><span>COULD NOT LOAD.</span></h1>
+          <p>Something broke while opening this page. Reloading usually fixes it, especially right after an update. Your encrypted files are safe.</p>
+          <button className="btn" type="button" onClick={() => window.location.reload()}>RELOAD PAGE</button>
+          <p className="auth-switch">
+            <button type="button" className="auth-inline-link" onClick={() => window.location.assign('/cloud')}>Open dashboard</button>
+            {' · '}
+            <button type="button" className="auth-inline-link" onClick={() => window.location.assign('/login')}>Log in</button>
+          </p>
+        </section>
+      </main>
+    )
+  }
+}
+
 ReactDOM.createRoot(document.getElementById('root')!, {
   onUncaughtError: (error) => captureLater(error, 'react-uncaught'),
   onRecoverableError: (error) => captureLater(error, 'react-recoverable'),
 }).render(
   <React.StrictMode>
-    <App />
+    <AppErrorBoundary><App /></AppErrorBoundary>
     {import.meta.env.MODE !== 'studio' && (
       <Suspense fallback={null}>
         <Analytics />
