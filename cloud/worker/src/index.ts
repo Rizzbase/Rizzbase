@@ -295,6 +295,9 @@ function json(body: unknown, status = 200): Response {
       // Nothing here may sit in a shared or browser cache.
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
+      "strict-transport-security": "max-age=31536000; includeSubDomains",
+      "x-frame-options": "DENY",
+      "referrer-policy": "no-referrer",
     },
   });
 }
@@ -415,8 +418,11 @@ async function authenticate(
     .map((part) => part.trim())
     .find((part) => part.startsWith("rzb_session="))
     ?.slice("rzb_session=".length);
-  const rawKey = request.headers.get("X-Api-Key") ||
-    (cookieToken ? decodeURIComponent(cookieToken) : null);
+  let cookieKey: string | null = null;
+  if (cookieToken) {
+    try { cookieKey = decodeURIComponent(cookieToken); } catch { cookieKey = null; }
+  }
+  const rawKey = request.headers.get("X-Api-Key") || cookieKey;
   // Cookie auth is ambient, so a mutating call must come from a named
   // dashboard origin. Header key auth is not ambient and needs no such
   // check. SameSite Lax already blocks cross site posts; this is the
@@ -1739,7 +1745,11 @@ async function liveRoom(
   } else {
     const result = await authenticate(request, env);
     if (result instanceof Response) return result;
-    if (result.agentKeyId || result.appUserId || result.projectKeyType) return forbidden();
+    // Scoped credentials never join a room by owner id alone: a machine
+    // key or passport allowlisted to other projects must not reach this
+    // project notices through the requiresAuth false live route.
+    if (result.agentKeyId || result.appUserId || result.projectKeyType ||
+        result.machineKeyId || result.passportId) return forbidden();
     const caller = await env.DB.prepare(
       "SELECT email, must_change_password FROM users WHERE id = ?"
     ).bind(result.userId).first<{ email: string; must_change_password: number }>();
@@ -2252,7 +2262,12 @@ async function bucketRateLimited(
     request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ??
     "unknown";
   const bucketHash = await hashApiKey(`${bucket}:${address}`);
-  const windowStart = Math.floor(Date.now() / (windowSeconds * 1000));
+  // window_start is always a minute epoch, aligned down to the bucket
+  // window, so every bucket shares one unit and the cleanup below can
+  // never wipe a live hour or day bucket while pruning minute buckets.
+  const windowMinutes = Math.max(1, Math.floor(windowSeconds / 60));
+  const windowStart =
+    Math.floor(Date.now() / 60000 / windowMinutes) * windowMinutes;
   await env.DB.prepare(
     "INSERT INTO direct_rate_limits (bucket_hash, window_start, request_count) VALUES (?, ?, 1) ON CONFLICT (bucket_hash, window_start) DO UPDATE SET request_count = request_count + 1"
   )
@@ -2717,6 +2732,14 @@ async function appAuthLogin(
   const password = body && typeof body.password === "string" ? body.password : null;
   if (!email || !password) {
     return jsonError(400, "VALIDATION_FAILED", "Send email and password.");
+  }
+  // The publishable key is public, so the per key bucket alone cannot
+  // stop credential stuffing against one app account. Bound the caller
+  // address and the target account the same way dashboard login does.
+  if (await bucketRateLimited(request, env, "app-auth:login:ip", 30, 900) ||
+      await bucketRateLimited(request, env, "app-auth:login:email", 10, 900,
+        `${project.id}:${email}`)) {
+    return jsonError(429, "RATE_LIMITED", "Too many sign in attempts. Wait a few minutes and try again.");
   }
   const user = await env.DB.prepare(
     `SELECT ${APP_USER_COLUMNS} FROM app_users WHERE project_id = ? AND email = ?`
@@ -3855,9 +3878,12 @@ async function consumeAuthToken(
     "SELECT id, user_id FROM auth_tokens WHERE token_hash = ? AND purpose = ? AND used_at IS NULL AND expires_at > datetime('now')"
   ).bind(await hashApiKey(plain), purpose).first<{ id: string; user_id: string }>();
   if (!row) return null;
-  await env.DB.prepare(
+  const claimed = await env.DB.prepare(
     "UPDATE auth_tokens SET used_at = datetime('now') WHERE id = ? AND used_at IS NULL"
   ).bind(row.id).run();
+  // One token, one winner. A concurrent replay of the same reset or
+  // verify link loses here instead of both sides succeeding.
+  if ((claimed.meta.changes ?? 0) === 0) return null;
   return row.user_id;
 }
 
@@ -4288,10 +4314,11 @@ async function verifyMfaCode(
     const step = await verifyTotp(secret, totp);
     if (step === null) return false;
     if (row.last_used_step !== null && step <= row.last_used_step) return false;
-    await env.DB.prepare(
-      "UPDATE user_mfa SET last_used_step = ?, updated_at = datetime('now') WHERE user_id = ?"
-    ).bind(step, row.user_id).run();
-    return true;
+    const claimed = await env.DB.prepare(
+      "UPDATE user_mfa SET last_used_step = ?, updated_at = datetime('now') WHERE user_id = ? AND (last_used_step IS NULL OR last_used_step < ?)"
+    ).bind(step, row.user_id, step).run();
+    // Concurrent replay of the same code loses the claim.
+    return (claimed.meta.changes ?? 0) > 0;
   }
   const recovery = cleanRecoveryCode(rawCode);
   if (!recovery) return false;
@@ -4300,10 +4327,10 @@ async function verifyMfaCode(
     "SELECT id FROM mfa_recovery_codes WHERE user_id = ? AND code_hash = ? AND used_at IS NULL"
   ).bind(row.user_id, hash).first<{ id: string }>();
   if (!found) return false;
-  await env.DB.prepare(
+  const claimed = await env.DB.prepare(
     "UPDATE mfa_recovery_codes SET used_at = datetime('now') WHERE id = ? AND used_at IS NULL"
   ).bind(found.id).run();
-  return true;
+  return (claimed.meta.changes ?? 0) > 0;
 }
 
 async function mfaStatus(
@@ -4428,15 +4455,17 @@ async function mfaLogin(
       challenge.attempts >= 5) {
     return invalid();
   }
-  await env.DB.prepare(
-    "UPDATE mfa_challenges SET attempts = attempts + 1 WHERE id = ?"
+  const attempt = await env.DB.prepare(
+    "UPDATE mfa_challenges SET attempts = attempts + 1 WHERE id = ? AND used_at IS NULL AND attempts < 5"
   ).bind(challenge.id).run();
+  if ((attempt.meta.changes ?? 0) === 0) return invalid();
   const row = await mfaRow(env, challenge.user_id);
   if (!row || row.status !== "enabled") return invalid();
   if (!(await verifyMfaCode(env, row, body?.code))) return invalid();
-  await env.DB.prepare(
-    "UPDATE mfa_challenges SET used_at = datetime('now') WHERE id = ?"
+  const claimed = await env.DB.prepare(
+    "UPDATE mfa_challenges SET used_at = datetime('now') WHERE id = ? AND used_at IS NULL"
   ).bind(challenge.id).run();
+  if ((claimed.meta.changes ?? 0) === 0) return invalid();
   const user = await env.DB.prepare(
     "SELECT id, email, password_hash, created_at, email_verified_at, must_change_password FROM users WHERE id = ?"
   ).bind(challenge.user_id).first<UserRow>();
@@ -4587,7 +4616,8 @@ async function resetPassword(
   await env.DB.prepare(
     "UPDATE sessions SET revoked_at = datetime('now') WHERE user_id = ? AND revoked_at IS NULL"
   ).bind(userId).run();
-  for (const table of ["api_keys", "project_keys", "machine_keys", "agent_keys"]) {
+  for (const table of ["api_keys", "project_keys", "machine_keys", "agent_keys",
+      "agent_passports", "agent_passport_sessions"]) {
     await env.DB.prepare(
       `UPDATE ${table} SET revoked_at = datetime('now') WHERE user_id = ? AND revoked_at IS NULL`
     ).bind(userId).run().catch(() => {});
@@ -4595,6 +4625,9 @@ async function resetPassword(
   await env.DB.prepare(
     "UPDATE auth_tokens SET used_at = datetime('now') WHERE user_id = ? AND used_at IS NULL"
   ).bind(userId).run();
+  await env.DB.prepare(
+    "UPDATE mfa_challenges SET used_at = datetime('now') WHERE user_id = ? AND used_at IS NULL"
+  ).bind(userId).run().catch(() => {});
   return json({ ok: true });
 }
 
@@ -5837,6 +5870,9 @@ async function passportHandshakeStart(
   const browser = passportBrowserRefused(request);
   if (browser) return browser;
   if (!passportEnabled(env.AGENT_PASSPORT_ENABLED)) return passportGateError();
+  if (await bucketRateLimited(request, env, "passport:handshake:ip", 30, 900)) {
+    return rateLimited();
+  }
   const body = await readJsonBody(request);
   const client = body ? cleanPassportClient(body.client) : null;
   const loaded = body ? await loadPassportByToken(env, body.passport) : null;
@@ -5882,6 +5918,9 @@ async function passportHandshakeComplete(
   const browser = passportBrowserRefused(request);
   if (browser) return browser;
   if (!passportEnabled(env.AGENT_PASSPORT_ENABLED)) return passportGateError();
+  if (await bucketRateLimited(request, env, "passport:handshake:ip", 30, 900)) {
+    return rateLimited();
+  }
   const body = await readJsonBody(request);
   const client = body ? cleanPassportClient(body.client) : null;
   const loaded = body ? await loadPassportByToken(env, body.passport) : null;
@@ -8279,7 +8318,7 @@ async function acceptOrganisationInvite(
     .first<{ role: OrganisationRole }>();
   if (!existing) {
     await env.DB.prepare(
-      "INSERT INTO organisation_members (organisation_id, user_id, role, invited_by) VALUES (?, ?, ?, ?)"
+      "INSERT OR IGNORE INTO organisation_members (organisation_id, user_id, role, invited_by) VALUES (?, ?, ?, ?)"
     ).bind(
       invite.organisation_id, auth!.userId, invite.role, invite.invited_by
     ).run();
