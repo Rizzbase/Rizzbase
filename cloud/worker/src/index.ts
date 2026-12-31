@@ -32,7 +32,7 @@ import {
   verifyBachsSignature,
   type EntitlementRow,
 } from "./billing.ts";
-import { captureSentryError } from "./sentry.ts";
+import { captureSentryError, isExpectedGatedResponse } from "./sentry.ts";
 import {
   cleanAllowedOrigins,
   cleanKeyExpiry,
@@ -9105,7 +9105,7 @@ async function handleFetch(
         }
       }
       const response = await route.handler(request, env, params, auth);
-      if (response.status >= 500) {
+      if (response.status >= 500 && !(await isExpectedGatedResponse(response))) {
         const routePattern = route.segments.join("/");
         ctx.waitUntil(captureSentryError(
           {

@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   buildSentryEvent,
   captureSentryError,
+  isExpectedGatedResponse,
   parseSentryDsn,
   sanitizeSentryPath,
   scrubSentryText,
@@ -94,4 +95,22 @@ test("Sentry capture posts one scrubbed envelope and never throws", async () => 
     status: null,
     eventId: null,
   });
+});
+
+test("Expected gated 503 is recognised and real 5xx still reports", async () => {
+  const gated = new Response(
+    JSON.stringify({ error: { code: "PASSPORT_GATED" } }),
+    { status: 503, headers: { "content-type": "application/json" } }
+  );
+  assert.equal(await isExpectedGatedResponse(gated), true);
+  assert.equal((await gated.json()).error.code, "PASSPORT_GATED");
+  const real = new Response(
+    JSON.stringify({ error: { code: "INTERNAL_ERROR" } }),
+    { status: 503, headers: { "content-type": "application/json" } }
+  );
+  assert.equal(await isExpectedGatedResponse(real), false);
+  assert.equal(
+    await isExpectedGatedResponse(new Response("nope", { status: 500 })),
+    false
+  );
 });
