@@ -35,6 +35,144 @@ export function Header({ theme, toggle, go }: PageProps) {
   )
 }
 
+function BadgeSet({ duplicate = false }: { duplicate?: boolean }) {
+  return (
+    <div className="footer-badges-group" aria-hidden={duplicate || undefined}>
+        <a
+          className="footer-badge"
+          href="https://findly.tools/rizzbase?utm_source=rizzbase&utm_medium=badge"
+          target="_blank"
+          tabIndex={duplicate ? -1 : undefined}
+          rel="noopener noreferrer"
+        >
+          <img
+            className="badge-light"
+            src="https://findly.tools/badges/findly-tools-badge-light.svg"
+            alt="Featured on Findly.tools"
+            width="175"
+            height="55"
+            loading="lazy"
+          />
+          <img
+            className="badge-dark"
+            src="https://findly.tools/badges/findly-tools-badge-dark.svg"
+            alt=""
+            aria-hidden="true"
+            width="175"
+            height="55"
+            loading="lazy"
+          />
+        </a>
+        <a
+          className="footer-badge footer-badge-startup"
+          href="https://startupfa.me/s/rizzbase?utm_source=rizzbase.tech"
+          target="_blank"
+          tabIndex={duplicate ? -1 : undefined}
+          rel="noopener noreferrer"
+        >
+          <img
+            className="badge-light"
+            src="https://startupfa.me/badges/featured-badge-light.webp"
+            alt="Rizzbase - Featured on Startup Fame"
+            width="171"
+            height="54"
+            loading="lazy"
+          />
+          <img
+            className="badge-dark"
+            src="https://startupfa.me/badges/featured-badge-dark.webp"
+            alt=""
+            aria-hidden="true"
+            width="171"
+            height="54"
+            loading="lazy"
+          />
+        </a>
+        <a
+          className="footer-badge footer-badge-greatest"
+          href="https://greateststartups.com/?ref=rizzbase.tech"
+          target="_blank"
+          tabIndex={duplicate ? -1 : undefined}
+          rel="noopener noreferrer"
+        >
+          <img
+            src="https://greateststartups.com/api/badge/rizzbase.tech"
+            alt="Featured on GreatestStartups"
+            width="220"
+            height="48"
+            loading="lazy"
+          />
+        </a>
+        <a
+          className="footer-badge footer-badge-shiporsleep"
+          href="https://shiporsleep.com/"
+          target="_blank"
+          tabIndex={duplicate ? -1 : undefined}
+          rel="noopener noreferrer"
+        >
+          <img
+            src="https://shiporsleep.com/badges/listed-on-shiporsleep.svg"
+            alt="Listed on ShipOrSleep"
+            width="190"
+            height="56"
+            loading="lazy"
+          />
+        </a>
+        <a
+          className="footer-badge footer-badge-findtoolfor"
+          href="https://findtoolfor.com/projects/rizzbase?utm_source=badge"
+          target="_blank"
+          tabIndex={duplicate ? -1 : undefined}
+          rel="noopener noreferrer"
+        >
+          <img
+            className="badge-light"
+            src="https://findtoolfor.com/findtoolfor/images/badges/featured-on-light.svg"
+            alt="Featured on Find Tool For"
+            width="150"
+            height="44"
+            loading="lazy"
+          />
+          <img
+            className="badge-dark"
+            src="https://findtoolfor.com/findtoolfor/images/badges/featured-on-dark.svg"
+            alt=""
+            aria-hidden="true"
+            width="150"
+            height="44"
+            loading="lazy"
+          />
+        </a>
+        <a
+          className="footer-badge footer-badge-domainrank"
+          href="https://domainrank.app"
+          target="_blank"
+          tabIndex={duplicate ? -1 : undefined}
+          rel="noopener noreferrer"
+        >
+          <img
+            className="badge-light"
+            src="https://domainrank.app/api/badge/rizzbase.tech?style=normal&theme=light"
+            alt="rizzbase.tech Domain Rating"
+            width="234"
+            height="52"
+            loading="lazy"
+          />
+          <img
+            className="badge-dark"
+            src="https://domainrank.app/api/badge/rizzbase.tech?style=normal&theme=dark"
+            alt=""
+            aria-hidden="true"
+            width="234"
+            height="52"
+            loading="lazy"
+          />
+        </a>
+      
+    </div>
+  )
+}
+
 export function Footer({ go }: { go: Go }) {
   return (
     <footer>
@@ -71,130 +209,10 @@ export function Footer({ go }: { go: Go }) {
         <span>LOCAL V1</span>
       </div>
       <div className="footer-badges" aria-label="Featured on">
-        <a
-          className="footer-badge"
-          href="https://findly.tools/rizzbase?utm_source=rizzbase&utm_medium=badge"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <img
-            className="badge-light"
-            src="https://findly.tools/badges/findly-tools-badge-light.svg"
-            alt="Featured on Findly.tools"
-            width="175"
-            height="55"
-            loading="lazy"
-          />
-          <img
-            className="badge-dark"
-            src="https://findly.tools/badges/findly-tools-badge-dark.svg"
-            alt=""
-            aria-hidden="true"
-            width="175"
-            height="55"
-            loading="lazy"
-          />
-        </a>
-        <a
-          className="footer-badge footer-badge-startup"
-          href="https://startupfa.me/s/rizzbase?utm_source=rizzbase.tech"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <img
-            className="badge-light"
-            src="https://startupfa.me/badges/featured-badge-light.webp"
-            alt="Rizzbase - Featured on Startup Fame"
-            width="171"
-            height="54"
-            loading="lazy"
-          />
-          <img
-            className="badge-dark"
-            src="https://startupfa.me/badges/featured-badge-dark.webp"
-            alt=""
-            aria-hidden="true"
-            width="171"
-            height="54"
-            loading="lazy"
-          />
-        </a>
-        <a
-          className="footer-badge footer-badge-greatest"
-          href="https://greateststartups.com/?ref=rizzbase.tech"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <img
-            src="https://greateststartups.com/api/badge/rizzbase.tech"
-            alt="Featured on GreatestStartups"
-            width="220"
-            height="48"
-            loading="lazy"
-          />
-        </a>
-        <a
-          className="footer-badge footer-badge-shiporsleep"
-          href="https://shiporsleep.com/"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <img
-            src="https://shiporsleep.com/badges/listed-on-shiporsleep.svg"
-            alt="Listed on ShipOrSleep"
-            width="190"
-            height="56"
-            loading="lazy"
-          />
-        </a>
-        <a
-          className="footer-badge footer-badge-findtoolfor"
-          href="https://findtoolfor.com/projects/rizzbase?utm_source=badge"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <img
-            className="badge-light"
-            src="https://findtoolfor.com/findtoolfor/images/badges/featured-on-light.svg"
-            alt="Featured on Find Tool For"
-            width="150"
-            height="44"
-            loading="lazy"
-          />
-          <img
-            className="badge-dark"
-            src="https://findtoolfor.com/findtoolfor/images/badges/featured-on-dark.svg"
-            alt=""
-            aria-hidden="true"
-            width="150"
-            height="44"
-            loading="lazy"
-          />
-        </a>
-        <a
-          className="footer-badge footer-badge-domainrank"
-          href="https://domainrank.app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <img
-            className="badge-light"
-            src="https://domainrank.app/api/badge/rizzbase.tech?style=normal&theme=light"
-            alt="rizzbase.tech Domain Rating"
-            width="234"
-            height="52"
-            loading="lazy"
-          />
-          <img
-            className="badge-dark"
-            src="https://domainrank.app/api/badge/rizzbase.tech?style=normal&theme=dark"
-            alt=""
-            aria-hidden="true"
-            width="234"
-            height="52"
-            loading="lazy"
-          />
-        </a>
+        <div className="footer-badges-track">
+          <BadgeSet />
+          <BadgeSet duplicate />
+        </div>
       </div>
     </footer>
   )
