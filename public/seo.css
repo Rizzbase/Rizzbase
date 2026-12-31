@@ -25,3 +25,5 @@ input:focus,textarea:focus,select:focus,button:focus-visible,a:focus-visible{out
 @media(max-width:860px){.nav a.link{display:none}.nav-toggle{display:inline-flex}.hero{padding-top:138px}}
 @media(max-width:460px){.nav{padding-left:12px;gap:8px}.nav .cta{padding:10px 13px}.nav-toggle{padding:10px 14px}.mobile-menu a{padding:13px 12px}.mobile-menu a span{font-size:13px}h1{font-size:44px}.sub{font-size:16.5px}}
 @media(max-width:460px){.nav{gap:6px;padding:6px 6px 6px 10px}.brand{gap:6px}.brand img{width:32px;height:32px}.nav .cta,.nav-toggle{padding:9px 12px;font-size:13px;white-space:nowrap}}
+
+.article h3{font-size:20px;margin:28px 0 8px}.article ol,.article ul{padding-left:22px}@media(max-width:760px){.article table{display:block;overflow-x:auto}}
