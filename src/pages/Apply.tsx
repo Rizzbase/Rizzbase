@@ -1,5 +1,5 @@
 import { Feedback, SuccessCheck } from "../components/Micro"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import type { FormEvent } from "react"
 import type { PageProps } from "../types"
 import { Logo, ThemeToggle } from "../components/ui"
@@ -8,8 +8,29 @@ import { CloudApiError, applyEarlyAccess } from "../cloud-api"
 // Public early access application for Rizzbase Cloud (/apply).
 // Applications are stored server side and reviewed by hand. Approval
 // arrives by email. Login and cloud stay unlisted until launch.
+const DRAFT_KEY = "rizzbase-apply-draft"
+const EMPTY_FORM = { name: "", email: "", company: "", github: "", useCase: "", reason: "" }
+
+function readDraft() {
+  try {
+    const raw = sessionStorage.getItem(DRAFT_KEY)
+    return raw ? { ...EMPTY_FORM, ...(JSON.parse(raw) as typeof EMPTY_FORM) } : EMPTY_FORM
+  } catch {
+    return EMPTY_FORM
+  }
+}
+
 export default function Apply({ theme, toggle, go }: PageProps) {
-  const [form, setForm] = useState({ name: "", email: "", company: "", github: "", useCase: "", reason: "" })
+  // Draft survives the tab being killed or reloaded on a phone while
+  // switching apps. Cleared once the application is received.
+  const [form, setForm] = useState(readDraft)
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(DRAFT_KEY, JSON.stringify(form))
+    } catch {
+      // Storage can be unavailable in private modes.
+    }
+  }, [form])
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
@@ -23,6 +44,11 @@ export default function Apply({ theme, toggle, go }: PageProps) {
     setBusy(true)
     try {
       await applyEarlyAccess(form)
+      try {
+        sessionStorage.removeItem(DRAFT_KEY)
+      } catch {
+        // Nothing to clear.
+      }
       setDone(true)
     } catch (err) {
       setError(err instanceof CloudApiError ? err.message : "Application failed. Check your connection and try again.")

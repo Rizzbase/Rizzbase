@@ -17,13 +17,33 @@ const SpeedInsights = lazy(() =>
   })),
 )
 
+// Phones with little memory feel every blur and infinite animation,
+// and Android may kill the tab while the user is in another app.
+// Lite mode trims glass blur, ambient motion and telemetry on weak
+// devices or data saver, and every animation pauses while hidden.
+type NavigatorHints = Navigator & {
+  deviceMemory?: number
+  connection?: { saveData?: boolean; effectiveType?: string }
+}
+const hints = navigator as NavigatorHints
+const liteMode =
+  hints.connection?.saveData === true ||
+  (typeof hints.deviceMemory === "number" && hints.deviceMemory <= 4) ||
+  (typeof navigator.hardwareConcurrency === "number" &&
+    navigator.hardwareConcurrency <= 4)
+if (liteMode) document.documentElement.classList.add("lite")
+
+document.addEventListener("visibilitychange", () => {
+  document.documentElement.classList.toggle("tab-hidden", document.hidden)
+})
+
 function captureLater(error: unknown, source: string) {
   void import('./sentry')
     .then((m) => m.captureWebsiteError(error, source))
     .catch(() => {})
 }
 
-if (import.meta.env.MODE !== 'studio') {
+if (import.meta.env.MODE !== 'studio' && !liteMode) {
   const startTelemetry = () => {
     void import('./instrument').catch(() => {})
   }
@@ -65,7 +85,7 @@ ReactDOM.createRoot(document.getElementById('root')!, {
 }).render(
   <React.StrictMode>
     <AppErrorBoundary><App /></AppErrorBoundary>
-    {import.meta.env.MODE !== 'studio' && (
+    {import.meta.env.MODE !== 'studio' && !liteMode && (
       <Suspense fallback={null}>
         <Analytics />
         <SpeedInsights />

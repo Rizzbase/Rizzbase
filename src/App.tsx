@@ -1,11 +1,20 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import type { Page, Theme } from "./types"
-import { docs as docEntries } from "./docs"
-import GlassSite from "./pages/GlassSite"
+
+// Slugs only. Importing ./docs here pulled every markdown file and
+// the marked parser into the main bundle for every route, including
+// login on a phone. Keep this list in sync with src/docs.ts.
+const DOC_SLUGS = [
+  "overview", "installation", "studio", "cli", "go-sdk", "node-sdk",
+  "python-sdk", "events", "format-v1", "format-v2", "project-scaling",
+  "benchmarks", "sdks", "security",
+]
 import type { CloudSection } from "./pages/CloudDashboard"
 
-// Route level code splitting. The homepage only needs GlassSite, so every
-// other surface loads on demand instead of inflating the first bundle.
+// Route level code splitting. GlassSite carries the full homepage
+// markup and script, so it loads on demand too. Login and cloud on
+// a phone no longer download or parse the homepage first.
+const GlassSite = lazy(() => import("./pages/GlassSite"))
 const Landing = lazy(() => import("./pages/Landing"))
 const Dashboard = lazy(() =>
   import("./pages/Preview").then((m) => ({ default: m.Dashboard })),
@@ -85,7 +94,7 @@ export default function App() {
   const getDocSlug = (): string => {
     const parts = routePath().replace(/^\//, "").split("/")
     const slug = parts[1] ?? ""
-    return docEntries.some((d) => d.slug === slug) ? slug : "overview"
+    return DOC_SLUGS.includes(slug) ? slug : "overview"
   }
   const getCloudView = (): string => {
     const parts = routePath().replace(/^\//, "").split("/")

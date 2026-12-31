@@ -438,3 +438,12 @@
 @media (prefers-reduced-motion: reduce) {
   .mascot-img, .mascot-chip-file, .mascot-chip-seal, .mascot-beam-dot { animation: none; }
 }
+
+/* Mobile smooth pass: mascot keeps its gentle float, the spinning
+   ring, sparkles and drifting aurora rest on small screens and
+   lite devices instead of repainting large blurred layers. */
+@media (max-width:820px){
+  .mascot-ring,.mascot-spark,.mascot-aurora{animation:none !important}
+  .mascot-img{animation-duration:9s,900ms}
+}
+html.lite .mascot-ring,html.lite .mascot-spark,html.lite .mascot-aurora{animation:none !important}
