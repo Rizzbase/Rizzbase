@@ -3,7 +3,7 @@ import { useState } from "react"
 import type { FormEvent } from "react"
 import type { PageProps } from "../types"
 import { Icon, Logo, ThemeToggle } from "../components/ui"
-import { CloudApiError, login, storeCloudSession } from "../cloud-api"
+import { CloudApiError, login, loginMfa, storeCloudSession } from "../cloud-api"
 
 // Rizzbase Cloud log in. Reached by direct link only (/login): nothing on
 // the public site links here. On success the returned Dashboard key is
@@ -13,6 +13,8 @@ export default function Login({ theme, toggle, go }: PageProps) {
   const [password, setPassword] = useState("")
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
+  const [challengeToken, setChallengeToken] = useState("")
+  const [mfaCode, setMfaCode] = useState("")
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -20,7 +22,14 @@ export default function Login({ theme, toggle, go }: PageProps) {
     setError("")
     setBusy(true)
     try {
-      const result = await login(email, password)
+      const result = challengeToken
+        ? await loginMfa(challengeToken, mfaCode.trim())
+        : await login(email, password)
+      if ("mfaRequired" in result) {
+        setChallengeToken(result.challengeToken)
+        setPassword("")
+        return
+      }
       storeCloudSession(result.user.email, result.key.apiKey)
       window.location.assign("/cloud")
     } catch (err) {
@@ -83,9 +92,24 @@ export default function Login({ theme, toggle, go }: PageProps) {
               placeholder="Your account password"
             />
           </label>
+          {challengeToken ? (
+            <label>
+              <span>TWO FACTOR CODE</span>
+              <input
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                autoFocus
+                required
+                value={mfaCode}
+                onChange={(event) => setMfaCode(event.target.value)}
+                placeholder="6 digit code or recovery code"
+              />
+            </label>
+          ) : null}
           <Feedback message={error} kind="error" />
           <button className={`btn${busy ? " micro-progress" : ""}`} type="submit" disabled={busy}>
-            {busy ? "LOGGING IN…" : "LOG IN"} <Icon name="arrow" />
+            {busy ? "LOGGING IN…" : challengeToken ? "VERIFY CODE" : "LOG IN"} <Icon name="arrow" />
           </button>
         </form>
         <p className="auth-switch">
@@ -99,7 +123,9 @@ export default function Login({ theme, toggle, go }: PageProps) {
             Reset it by email
           </button>
         </p>
-        <small>Log in rotates one dashboard session for this browser. It never creates an API key.</small>
+        <small>{challengeToken
+          ? "Password accepted. Enter the code from your authenticator app, or one recovery code. This attempt expires in 10 minutes."
+          : "Log in rotates one dashboard session for this browser. It never creates an API key."}</small>
       </section>
       <div className="auth-quote">
         “local files. encrypted. cloud in sync.”

@@ -78,11 +78,13 @@ Daily until launch, then weekly:
 
 ## Known remaining risks
 
-1. MFA is not live. TOTP stays held until Paul sets the Worker
-   secret himself; no plain TOTP secret storage was added. Admin
-   accounts should use a long unique password until then, and the
-   cloud admin password rotation advised on 16 December 2026 is
-   still unconfirmed.
+1. TOTP MFA is built: enrollment, confirm, login challenge, disable
+   and recovery codes, with the TOTP secret sealed by AES 256 GCM
+   under a key derived from the MFA_ENCRYPTION_KEY Worker secret and
+   recovery codes hashed. Enrollment stays closed with 503 until
+   that secret is present on the Worker at 32 characters or more,
+   and an MFA enabled account fails closed if it disappears. Admin
+   accounts should enroll once the secret is set.
 2. A public hostname can still resolve to a private address in
    theory. Literal checks, standard port only, manual redirects and
    timeouts narrow this; full DNS pinning is not available in the

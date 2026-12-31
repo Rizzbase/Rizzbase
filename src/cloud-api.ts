@@ -12,6 +12,7 @@ export interface CloudUser {
   emailVerifiedAt?: string | null
   mustChangePassword?: boolean
   adminRole?: AdminRole | null
+  mfaEnabled?: boolean
 }
 
 export type CloudRole = "owner" | "editor" | "viewer"
@@ -102,6 +103,19 @@ export interface CloudUsage {
 export interface CloudAuthResult {
   user: CloudUser
   key: IssuedCloudKey
+}
+
+export interface CloudMfaChallenge {
+  mfaRequired: true
+  challengeToken: string
+}
+
+export interface CloudMfaStatus {
+  enabled: boolean
+  pending: boolean
+  configured: boolean
+  recoveryCodesRemaining: number
+  enabledAt: string | null
 }
 
 export class CloudApiError extends Error {
@@ -227,11 +241,58 @@ export async function signup(
 export async function login(
   email: string,
   password: string,
-): Promise<CloudAuthResult> {
-  return request<CloudAuthResult>("/auth/login", {
+): Promise<CloudAuthResult | CloudMfaChallenge> {
+  return request<CloudAuthResult | CloudMfaChallenge>("/auth/login", {
     method: "POST",
     body: { email, password },
     auth: false,
+  })
+}
+
+export async function loginMfa(
+  challengeToken: string,
+  code: string,
+): Promise<CloudAuthResult> {
+  return request<CloudAuthResult>("/auth/mfa/login", {
+    method: "POST",
+    body: { challengeToken, code },
+    auth: false,
+  })
+}
+
+export async function getMfaStatus(): Promise<CloudMfaStatus> {
+  return request<CloudMfaStatus>("/auth/mfa/status")
+}
+
+export async function enrollMfa(
+  password: string,
+): Promise<{ secret: string; otpauthUri: string }> {
+  return request("/auth/mfa/enroll", { method: "POST", body: { password } })
+}
+
+export async function confirmMfa(
+  code: string,
+): Promise<{ ok: boolean; enabled: boolean; recoveryCodes: string[] }> {
+  return request("/auth/mfa/confirm", { method: "POST", body: { code } })
+}
+
+export async function disableMfa(
+  password: string,
+  code: string,
+): Promise<{ ok: boolean; enabled: boolean }> {
+  return request("/auth/mfa/disable", {
+    method: "POST",
+    body: { password, code },
+  })
+}
+
+export async function regenerateMfaRecovery(
+  password: string,
+  code: string,
+): Promise<{ ok: boolean; recoveryCodes: string[] }> {
+  return request("/auth/mfa/recovery/regenerate", {
+    method: "POST",
+    body: { password, code },
   })
 }
 
