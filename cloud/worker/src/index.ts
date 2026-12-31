@@ -22,10 +22,11 @@ import {
   checkoutBody,
   entitlementIsPro,
   eventIsStale,
+  invoicePaidFromEvent,
   limitsFor,
   PLAN_LIMIT_TABLE,
   parseBachsEvent,
-  passExpiry,
+  passPaymentFromCheckoutEvent,
   passPaymentFromEvent,
   planByCode,
   subscriptionStateFromEvent,
@@ -131,6 +132,7 @@ import {
 import {
   cleanObjectId,
   decideObjectPut,
+  MAX_OBJECT_BYTES,
   objectR2Key,
 } from "./storage.ts";
 import {
@@ -445,7 +447,7 @@ async function authenticate(
   // sessions table, never in api_keys, so logins cannot pile up keys.
   if (rawKey.startsWith("rzb_sess_")) {
     const session = await env.DB.prepare(
-      "SELECT id, user_id FROM sessions WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > datetime('now')"
+      "SELECT id, user_id FROM sessions WHERE token_hash = ? AND revoked_at IS NULL AND datetime(expires_at) > datetime('now')"
     )
       .bind(keyHash)
       .first<{ id: string; user_id: string }>();
@@ -456,7 +458,7 @@ async function authenticate(
   }
   if (rawKey.startsWith("rzb_app_")) {
     const appSession = await env.DB.prepare(
-      "SELECT s.id AS session_id, s.project_id, s.app_user_id, p.user_id AS owner_user_id FROM app_sessions s JOIN app_users u ON u.id = s.app_user_id JOIN projects p ON p.id = s.project_id WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > datetime('now') AND u.status = 'active'"
+      "SELECT s.id AS session_id, s.project_id, s.app_user_id, p.user_id AS owner_user_id FROM app_sessions s JOIN app_users u ON u.id = s.app_user_id JOIN projects p ON p.id = s.project_id WHERE s.token_hash = ? AND s.revoked_at IS NULL AND datetime(s.expires_at) > datetime('now') AND u.status = 'active'"
     )
       .bind(keyHash)
       .first<{
@@ -484,7 +486,7 @@ async function authenticate(
   }
   if (rawKey.startsWith("rzb_pk_") || rawKey.startsWith("rzb_sk_")) {
     const projectKey = await env.DB.prepare(
-      "SELECT id, user_id, project_id, key_type, scopes, allowed_origins FROM project_keys WHERE key_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > datetime('now'))"
+      "SELECT id, user_id, project_id, key_type, scopes, allowed_origins FROM project_keys WHERE key_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))"
     )
       .bind(keyHash)
       .first<{
@@ -540,7 +542,7 @@ async function authenticate(
       );
     }
     const machineKey = await env.DB.prepare(
-      "SELECT id, user_id, organisation_id, scopes, project_ids FROM machine_keys WHERE key_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > datetime('now'))"
+      "SELECT id, user_id, organisation_id, scopes, project_ids FROM machine_keys WHERE key_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))"
     )
       .bind(keyHash)
       .first<{
@@ -586,8 +588,8 @@ async function authenticate(
          FROM agent_passport_sessions s
          JOIN agent_passports p ON p.id = s.passport_id
         WHERE s.token_hash = ? AND s.revoked_at IS NULL
-          AND s.expires_at > datetime('now')
-          AND p.revoked_at IS NULL AND p.expires_at > datetime('now')`
+          AND datetime(s.expires_at) > datetime('now')
+          AND p.revoked_at IS NULL AND datetime(p.expires_at) > datetime('now')`
     ).bind(keyHash).first<{
       id: string; passport_id: string; user_id: string;
       scopes: string; project_ids: string; client_name: string;
@@ -610,7 +612,7 @@ async function authenticate(
   }
   if (rawKey.startsWith("rzb_agent_")) {
     const agentKey = await env.DB.prepare(
-      "SELECT id, user_id, scopes, project_ids FROM agent_keys WHERE key_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > datetime('now'))"
+      "SELECT id, user_id, scopes, project_ids FROM agent_keys WHERE key_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))"
     )
       .bind(keyHash)
       .first<{ id: string; user_id: string; scopes: string; project_ids: string }>()
@@ -630,7 +632,7 @@ async function authenticate(
     };
   }
   const row = await env.DB.prepare(
-    "SELECT id, user_id FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > datetime('now'))"
+    "SELECT id, user_id FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))"
   ).bind(keyHash).first<{ id: string; user_id: string }>().catch(async () =>
     // Before migration 0016 the column is absent; fall back once.
     env.DB.prepare(
@@ -762,29 +764,27 @@ async function createProject(
     );
   }
 
-  const countRow = await env.DB.prepare(
-    "SELECT COUNT(*) AS n FROM projects WHERE user_id = ?"
-  )
-    .bind(userId)
-    .first<{ n: number }>();
   const limits = limitsFor(await loadEntitlement(env, userId));
-  if ((countRow?.n ?? 0) >= limits.projectLimit) {
+  const id = crypto.randomUUID();
+  const fileName = `${id}.rizz`;
+  const r2Key = `${userId}/${id}/${fileName}`;
+
+  // One conditional insert, so parallel creates cannot all pass a
+  // read then write count check and land past the plan limit.
+  const inserted = await env.DB.prepare(
+    `INSERT INTO projects (id, user_id, name, r2_key)
+     SELECT ?, ?, ?, ?
+     WHERE (SELECT COUNT(*) FROM projects WHERE user_id = ?) < ?`
+  )
+    .bind(id, userId, name, r2Key, userId, limits.projectLimit)
+    .run();
+  if ((inserted.meta.changes ?? 0) === 0) {
     return jsonError(
       403,
       "PROJECT_LIMIT_REACHED",
       "This account already holds the most projects its plan allows."
     );
   }
-
-  const id = crypto.randomUUID();
-  const fileName = `${id}.rizz`;
-  const r2Key = `${userId}/${id}/${fileName}`;
-
-  await env.DB.prepare(
-    "INSERT INTO projects (id, user_id, name, r2_key) VALUES (?, ?, ?, ?)"
-  )
-    .bind(id, userId, name, r2Key)
-    .run();
 
   await env.DB.prepare(
     "INSERT OR IGNORE INTO project_members (project_id, user_id, role) VALUES (?, ?, 'owner')"
@@ -886,6 +886,21 @@ async function uploadProjectFile(
     );
   }
 
+  const ownerLimits = limitsFor(await loadEntitlement(env, row.user_id));
+  // One file can never exceed the whole account allowance. Refuse a
+  // declared oversize body before reading it into memory.
+  const declaredLength = Number(request.headers.get("content-length"));
+  if (
+    Number.isFinite(declaredLength) &&
+    declaredLength > ownerLimits.storageLimitBytes
+  ) {
+    return jsonError(
+      403,
+      "STORAGE_LIMIT_REACHED",
+      "This push would take the account past its storage allowance."
+    );
+  }
+
   // Version one moves whole files, and the Free cap keeps them small, so the
   // bytes are read in one pass. Streaming lands when larger projects do.
   const bytes = await request.arrayBuffer();
@@ -897,7 +912,6 @@ async function uploadProjectFile(
     );
   }
 
-  const ownerLimits = limitsFor(await loadEntitlement(env, row.user_id));
   const reservation = await reserveStorage(
     env, row.user_id, bytes.byteLength - row.size_bytes,
     ownerLimits.storageLimitBytes);
@@ -909,30 +923,32 @@ async function uploadProjectFile(
     );
   }
 
-  // Claim the version bump first, guarded by the version just read. If a
-  // second writer won the race, this update touches no row and nothing is
-  // written to storage, so a stale copy can never overwrite fresh work.
-  const claim = await env.DB.prepare(
-    "UPDATE projects SET version = version + 1, updated_at = datetime('now') WHERE id = ? AND version = ?"
-  )
-    .bind(row.id, row.version)
-    .run();
-  if ((claim.meta.changes ?? 0) === 0) {
-    await releaseStorage(env, reservation);
-    return jsonError(
-      409,
-      "VERSION_CONFLICT",
-      "The project changed since you pulled it. Pull the fresh copy and push again."
-    );
-  }
+  try {
+    // Claim the version bump first, guarded by the version just read. If a
+    // second writer won the race, this update touches no row and nothing is
+    // written to storage, so a stale copy can never overwrite fresh work.
+    const claim = await env.DB.prepare(
+      "UPDATE projects SET version = version + 1, updated_at = datetime('now') WHERE id = ? AND version = ?"
+    )
+      .bind(row.id, row.version)
+      .run();
+    if ((claim.meta.changes ?? 0) === 0) {
+      return jsonError(
+        409,
+        "VERSION_CONFLICT",
+        "The project changed since you pulled it. Pull the fresh copy and push again."
+      );
+    }
 
-  await env.PROJECTS.put(row.r2_key, bytes);
-  await env.DB.prepare(
-    "UPDATE projects SET size_bytes = ? WHERE id = ?"
-  )
-    .bind(bytes.byteLength, row.id)
-    .run();
-  await releaseStorage(env, reservation);
+    await env.PROJECTS.put(row.r2_key, bytes);
+    await env.DB.prepare(
+      "UPDATE projects SET size_bytes = ? WHERE id = ?"
+    )
+      .bind(bytes.byteLength, row.id)
+      .run();
+  } finally {
+    await releaseStorage(env, reservation);
+  }
 
   return json({
     project: {
@@ -1061,40 +1077,41 @@ async function uploadPack(
   const packId = crypto.randomUUID();
   const r2Key = packR2Key(row.id, decision.version, packId);
 
-  // Store the ciphertext first under its own key. If the version claim
-  // below loses a race, the object is removed and no reader ever saw it.
-  await env.PROJECTS.put(r2Key, bytes);
-  const claim = await env.DB.prepare(
-    "UPDATE projects SET version = version + 1, updated_at = datetime('now') WHERE id = ? AND version = ?"
-  )
-    .bind(row.id, row.version)
-    .run();
-  if ((claim.meta.changes ?? 0) === 0) {
-    await releaseStorage(env, reservation);
-    await env.PROJECTS.delete(r2Key).catch(() => {});
-    return jsonError(
-      409,
-      "VERSION_CONFLICT",
-      "The project changed since you pulled it. Your pack was not stored. Pull the fresh packs, reapply, then push again."
-    );
-  }
-
-  await env.DB.prepare(
-    "INSERT INTO change_packs (id, project_id, user_id, base_version, version, device_id, r2_key, size_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-  )
-    .bind(
-      packId,
-      row.id,
-      userId,
-      row.version,
-      decision.version,
-      deviceId,
-      r2Key,
-      bytes.byteLength
+  try {
+    // Store the ciphertext first under its own key. If the version claim
+    // below loses a race, the object is removed and no reader ever saw it.
+    await env.PROJECTS.put(r2Key, bytes);
+    const claim = await env.DB.prepare(
+      "UPDATE projects SET version = version + 1, updated_at = datetime('now') WHERE id = ? AND version = ?"
     )
-    .run();
+      .bind(row.id, row.version)
+      .run();
+    if ((claim.meta.changes ?? 0) === 0) {
+      await env.PROJECTS.delete(r2Key).catch(() => {});
+      return jsonError(
+        409,
+        "VERSION_CONFLICT",
+        "The project changed since you pulled it. Your pack was not stored. Pull the fresh packs, reapply, then push again."
+      );
+    }
 
-  await releaseStorage(env, reservation);
+    await env.DB.prepare(
+      "INSERT INTO change_packs (id, project_id, user_id, base_version, version, device_id, r2_key, size_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+      .bind(
+        packId,
+        row.id,
+        userId,
+        row.version,
+        decision.version,
+        deviceId,
+        r2Key,
+        bytes.byteLength
+      )
+      .run();
+  } finally {
+    await releaseStorage(env, reservation);
+  }
   await emitChangeEvent(env, auth!, {
     projectId: row.id,
     type: "pack.created",
@@ -1262,7 +1279,7 @@ async function storageUsedBytes(env: Env, userId: string): Promise<number> {
     sum("SELECT COALESCE(SUM(r.size_bytes), 0) AS total FROM project_records r JOIN projects p ON p.id = r.project_id WHERE p.user_id = ?"),
     sum("SELECT COALESCE(SUM(c.size_bytes), 0) AS total FROM change_packs c JOIN projects p ON p.id = c.project_id WHERE p.user_id = ?"),
     sum("SELECT COALESCE(SUM(d.total_bytes), 0) AS total FROM site_deploys d JOIN projects p ON p.id = d.project_id WHERE p.user_id = ?"),
-    sum("SELECT COALESCE(SUM(size_bytes), 0) AS total FROM storage_reservations WHERE user_id = ? AND expires_at > datetime('now')"),
+    sum("SELECT COALESCE(SUM(size_bytes), 0) AS total FROM storage_reservations WHERE user_id = ? AND datetime(expires_at) > datetime('now')"),
   ]);
   return files + objects + records + packs + sites + reserved;
 }
@@ -1290,15 +1307,20 @@ async function reserveStorage(
          (SELECT COALESCE(SUM(r.size_bytes), 0) FROM project_records r JOIN projects p ON p.id = r.project_id WHERE p.user_id = ?) +
          (SELECT COALESCE(SUM(c.size_bytes), 0) FROM change_packs c JOIN projects p ON p.id = c.project_id WHERE p.user_id = ?) +
          (SELECT COALESCE(SUM(d.total_bytes), 0) FROM site_deploys d JOIN projects p ON p.id = d.project_id WHERE p.user_id = ?) +
-         (SELECT COALESCE(SUM(size_bytes), 0) FROM storage_reservations WHERE user_id = ? AND expires_at > datetime('now')) +
+         (SELECT COALESCE(SUM(size_bytes), 0) FROM storage_reservations WHERE user_id = ? AND datetime(expires_at) > datetime('now')) +
          ?
        ) <= ?`
     ).bind(id, ownerId, deltaBytes, expiresAt,
       ownerId, ownerId, ownerId, ownerId, ownerId, ownerId,
       deltaBytes, limitBytes).run();
     return (result.meta.changes ?? 0) > 0 ? id : null;
-  } catch {
-    return "none";
+  } catch (error) {
+    // Before migration 0016 the table is absent and the caller read
+    // check is the only guard. Any other database failure fails
+    // closed: a quota that cannot be checked is not a quota granted.
+    const message = error instanceof Error ? error.message : String(error);
+    if (/no such table: storage_reservations/i.test(message)) return "none";
+    throw error;
   }
 }
 
@@ -1328,6 +1350,14 @@ async function putObject(
       "Send an opaque object id of letters, digits, dots, underscores or dashes, never a plain file name."
     );
   }
+  const declaredLength = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_OBJECT_BYTES) {
+    return jsonError(
+      400,
+      "VALIDATION_FAILED",
+      "One storage object holds at most 25 MB in this version."
+    );
+  }
   const bytes = await request.arrayBuffer();
   const existing = await loadObject(env, userId, project.id, objectId);
   const ifMatch = request.headers.get("If-Match")?.replace(/^"|"$/g, "");
@@ -1353,14 +1383,18 @@ async function putObject(
       "This object would take the account past its storage allowance.");
   }
   const r2Key = objectR2Key(project.user_id, project.id, objectId);
-  await env.PROJECTS.put(r2Key, bytes);
-  await env.DB.prepare(
-    "INSERT INTO storage_objects (object_id, project_id, user_id, r2_key, size_bytes, version, sha256) VALUES (?, ?, ?, ?, ?, 1, ?) ON CONFLICT (project_id, object_id) DO UPDATE SET size_bytes = excluded.size_bytes, version = storage_objects.version + 1, sha256 = excluded.sha256, updated_at = datetime('now')"
-  )
-    .bind(objectId, project.id, project.user_id, r2Key, bytes.byteLength, sha256)
-    .run();
-  const row = await loadObject(env, userId, project.id, objectId);
-  await releaseStorage(env, reservation);
+  let row: ObjectRow | null;
+  try {
+    await env.PROJECTS.put(r2Key, bytes);
+    await env.DB.prepare(
+      "INSERT INTO storage_objects (object_id, project_id, user_id, r2_key, size_bytes, version, sha256) VALUES (?, ?, ?, ?, ?, 1, ?) ON CONFLICT (project_id, object_id) DO UPDATE SET size_bytes = excluded.size_bytes, version = storage_objects.version + 1, sha256 = excluded.sha256, updated_at = datetime('now')"
+    )
+      .bind(objectId, project.id, project.user_id, r2Key, bytes.byteLength, sha256)
+      .run();
+    row = await loadObject(env, userId, project.id, objectId);
+  } finally {
+    await releaseStorage(env, reservation);
+  }
   await emitChangeEvent(env, auth!, {
     projectId: project.id,
     type: existing ? "object.updated" : "object.created",
@@ -1734,7 +1768,7 @@ async function liveRoom(
   let projectId: string | null = null;
   if (ticket) {
     const row = await env.DB.prepare(
-      "SELECT id, project_id FROM live_tickets WHERE token_hash = ? AND project_id = ? AND used_at IS NULL AND expires_at > datetime('now')"
+      "SELECT id, project_id FROM live_tickets WHERE token_hash = ? AND project_id = ? AND used_at IS NULL AND datetime(expires_at) > datetime('now')"
     ).bind(await hashApiKey(ticket), params.id).first<{ id: string; project_id: string }>().catch(() => null);
     if (!row) return jsonError(401, "INVALID_API_KEY", "That live ticket is not active.");
     const claim = await env.DB.prepare(
@@ -1787,8 +1821,9 @@ interface IssuedKey {
 async function issueApiKey(
   env: Env,
   userId: string,
-  name: string
-): Promise<IssuedKey> {
+  name: string,
+  activeCap?: number
+): Promise<IssuedKey | null> {
   const rawBytes = new Uint8Array(32);
   crypto.getRandomValues(rawBytes);
   const plainKey = "rzb_" + bytesToHex(rawBytes);
@@ -1796,12 +1831,25 @@ async function issueApiKey(
   const id = crypto.randomUUID();
 
   const expiresAt = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString();
-  await env.DB.prepare(
-    "INSERT INTO api_keys (id, user_id, key_hash, name, expires_at) VALUES (?, ?, ?, ?, ?)"
-  ).bind(id, userId, keyHash, name, expiresAt).run().catch(async () =>
-    env.DB.prepare(
-      "INSERT INTO api_keys (id, user_id, key_hash, name) VALUES (?, ?, ?, ?)"
-    ).bind(id, userId, keyHash, name).run());
+  if (activeCap !== undefined) {
+    // One conditional insert: parallel creates cannot pass the cap,
+    // and an expired key no longer holds a slot it cannot use.
+    const inserted = await env.DB.prepare(
+      `INSERT INTO api_keys (id, user_id, key_hash, name, expires_at)
+       SELECT ?, ?, ?, ?, ?
+       WHERE (SELECT COUNT(*) FROM api_keys
+              WHERE user_id = ? AND revoked_at IS NULL
+                AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))) < ?`
+    ).bind(id, userId, keyHash, name, expiresAt, userId, activeCap).run();
+    if ((inserted.meta.changes ?? 0) === 0) return null;
+  } else {
+    await env.DB.prepare(
+      "INSERT INTO api_keys (id, user_id, key_hash, name, expires_at) VALUES (?, ?, ?, ?, ?)"
+    ).bind(id, userId, keyHash, name, expiresAt).run().catch(async () =>
+      env.DB.prepare(
+        "INSERT INTO api_keys (id, user_id, key_hash, name) VALUES (?, ?, ?, ?)"
+      ).bind(id, userId, keyHash, name).run());
+  }
 
   const row = await env.DB.prepare(
     "SELECT created_at FROM api_keys WHERE id = ?"
@@ -1824,12 +1872,6 @@ async function createApiKey(
   if (!auth!.sessionId) {
     return jsonError(403, "FORBIDDEN", "Sign in to the dashboard to create API keys.");
   }
-  const active = await env.DB.prepare(
-    "SELECT COUNT(*) AS n FROM api_keys WHERE user_id = ? AND revoked_at IS NULL"
-  ).bind(userId).first<{ n: number }>();
-  if ((active?.n ?? 0) >= 10) {
-    return jsonError(403, "KEY_LIMIT_REACHED", "Revoke an old API key before creating another. The limit is 10 active keys.");
-  }
   const body = await readJsonBody(request);
   let name = "Untitled key";
   if (body && body.name !== undefined) {
@@ -1844,7 +1886,10 @@ async function createApiKey(
     name = cleaned;
   }
 
-  const issued = await issueApiKey(env, userId, name);
+  const issued = await issueApiKey(env, userId, name, 10);
+  if (!issued) {
+    return jsonError(403, "KEY_LIMIT_REACHED", "Revoke an old API key before creating another. The limit is 10 active keys.");
+  }
 
   // The plain key is shown in this response only. It is never stored and can
   // never be shown again.
@@ -2290,17 +2335,6 @@ function rateLimited(): Response {
   return jsonError(429, "RATE_LIMITED", "Too many attempts. Wait a few minutes and try again.");
 }
 
-async function recordQuotaAllows(
-  env: Env,
-  project: ProjectRow,
-  nextSize: number,
-  existingSize: number
-): Promise<boolean> {
-  const used = await storageUsedBytes(env, project.user_id);
-  const limits = limitsFor(await loadEntitlement(env, project.user_id));
-  return used - existingSize + nextSize <= limits.storageLimitBytes;
-}
-
 async function createRecord(
   request: Request,
   env: Env,
@@ -2398,25 +2432,32 @@ async function putRecord(
   if (reservation === null) {
     return jsonError(403, "STORAGE_LIMIT_REACHED", "This record would take the account past its storage allowance.");
   }
-  if (!existing) {
-    const id = crypto.randomUUID();
-    await env.DB.prepare(
-      "INSERT INTO project_records (id, project_id, collection, record_id, sealed, size_bytes, created_by_key_id, owner_app_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-    )
-      .bind(id, project.id, collection, recordId, sealed, sizeBytes, auth!.projectKeyType ? auth!.keyId : null, auth!.appUserId ?? null)
-      .run();
-  } else {
-    const result = await env.DB.prepare(
-      "UPDATE project_records SET sealed = ?, size_bytes = ?, version = version + 1, updated_at = datetime('now') WHERE id = ? AND version = ?"
-    )
-      .bind(sealed, sizeBytes, existing.id, existing.version)
-      .run();
-    if ((result.meta.changes ?? 0) === 0) {
-      await releaseStorage(env, reservation);
-      return jsonError(409, "VERSION_CONFLICT", "The record changed since you pulled it.");
+  try {
+    if (!existing) {
+      const id = crypto.randomUUID();
+      try {
+        await env.DB.prepare(
+          "INSERT INTO project_records (id, project_id, collection, record_id, sealed, size_bytes, created_by_key_id, owner_app_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+        )
+          .bind(id, project.id, collection, recordId, sealed, sizeBytes, auth!.projectKeyType ? auth!.keyId : null, auth!.appUserId ?? null)
+          .run();
+      } catch {
+        // A parallel writer created this record first.
+        return jsonError(409, "VERSION_CONFLICT", "The record changed since you pulled it.");
+      }
+    } else {
+      const result = await env.DB.prepare(
+        "UPDATE project_records SET sealed = ?, size_bytes = ?, version = version + 1, updated_at = datetime('now') WHERE id = ? AND version = ?"
+      )
+        .bind(sealed, sizeBytes, existing.id, existing.version)
+        .run();
+      if ((result.meta.changes ?? 0) === 0) {
+        return jsonError(409, "VERSION_CONFLICT", "The record changed since you pulled it.");
+      }
     }
+  } finally {
+    await releaseStorage(env, reservation);
   }
-  await releaseStorage(env, reservation);
   const row = await env.DB.prepare(
     "SELECT id, project_id, collection, record_id, sealed, size_bytes, version, owner_app_user_id, created_at, updated_at FROM project_records WHERE project_id = ? AND collection = ? AND record_id = ?"
   )
@@ -2867,7 +2908,7 @@ async function appAuthPasswordReset(
     );
   }
   const row = await env.DB.prepare(
-    "SELECT id, app_user_id FROM app_auth_tokens WHERE project_id = ? AND purpose = 'reset' AND token_hash = ? AND used_at IS NULL AND expires_at > datetime('now')"
+    "SELECT id, app_user_id FROM app_auth_tokens WHERE project_id = ? AND purpose = 'reset' AND token_hash = ? AND used_at IS NULL AND datetime(expires_at) > datetime('now')"
   )
     .bind(project.id, await hashApiKey(token))
     .first<{ id: string; app_user_id: string }>();
@@ -2994,7 +3035,7 @@ async function appUserSummary(env: Env, projectId: string) {
     .first<Record<string, number>>()
     .catch(() => null);
   const sessions = await env.DB.prepare(
-    "SELECT COUNT(*) AS n FROM app_sessions WHERE project_id = ? AND revoked_at IS NULL AND expires_at > datetime('now')"
+    "SELECT COUNT(*) AS n FROM app_sessions WHERE project_id = ? AND revoked_at IS NULL AND datetime(expires_at) > datetime('now')"
   )
     .bind(projectId)
     .first<{ n: number }>()
@@ -3031,7 +3072,7 @@ async function listAppUsers(
             u.created_at, u.updated_at, u.last_login_at,
             (SELECT COUNT(*) FROM app_sessions s
               WHERE s.app_user_id = u.id AND s.revoked_at IS NULL
-                AND s.expires_at > datetime('now')) AS active_sessions
+                AND datetime(s.expires_at) > datetime('now')) AS active_sessions
      FROM app_users u WHERE ${where.sql}
      ORDER BY u.created_at DESC, u.id DESC LIMIT ? OFFSET ?`
   )
@@ -3064,7 +3105,7 @@ async function exportAppUsers(
             u.created_at, u.updated_at, u.last_login_at,
             (SELECT COUNT(*) FROM app_sessions s
               WHERE s.app_user_id = u.id AND s.revoked_at IS NULL
-                AND s.expires_at > datetime('now')) AS active_sessions
+                AND datetime(s.expires_at) > datetime('now')) AS active_sessions
      FROM app_users u WHERE ${where.sql}
      ORDER BY u.created_at DESC, u.id DESC LIMIT 10000`
   )
@@ -3239,7 +3280,7 @@ async function projectHealth(
     one(
       `SELECT COUNT(*) AS total,
               SUM(CASE WHEN expires_at IS NOT NULL
-                        AND expires_at <= datetime('now', '+30 days')
+                        AND datetime(expires_at) <= datetime('now', '+30 days')
                        THEN 1 ELSE 0 END) AS expiring,
               MIN(expires_at) AS next_expiry
        FROM domains WHERE user_id = ?`,
@@ -3875,7 +3916,7 @@ async function consumeAuthToken(
 ): Promise<string | null> {
   if (typeof plain !== "string" || plain.length < 20 || plain.length > 200) return null;
   const row = await env.DB.prepare(
-    "SELECT id, user_id FROM auth_tokens WHERE token_hash = ? AND purpose = ? AND used_at IS NULL AND expires_at > datetime('now')"
+    "SELECT id, user_id FROM auth_tokens WHERE token_hash = ? AND purpose = ? AND used_at IS NULL AND datetime(expires_at) > datetime('now')"
   ).bind(await hashApiKey(plain), purpose).first<{ id: string; user_id: string }>();
   if (!row) return null;
   const claimed = await env.DB.prepare(
@@ -4731,7 +4772,7 @@ async function resolveAdmin(env: Env, auth: AuthContext | null): Promise<AdminCa
      JOIN sessions s ON s.user_id = u.id
      LEFT JOIN admin_members m ON m.user_id = u.id
      WHERE u.id = ? AND s.id = ? AND s.revoked_at IS NULL
-       AND s.expires_at > datetime('now')
+       AND datetime(s.expires_at) > datetime('now')
        AND s.created_at > datetime('now', '-12 hours')`
   ).bind(auth.userId, auth.sessionId)
     .first<{ email: string; email_verified_at: string | null; must_change_password: number; member_role: AdminRole | null }>();
@@ -4950,7 +4991,7 @@ async function adminOverview(
       (SELECT COALESCE(SUM(size_bytes), 0) FROM change_packs) AS pack_bytes,
       (SELECT COUNT(*) FROM project_members) AS members,
       (SELECT COUNT(*) FROM api_keys WHERE revoked_at IS NULL) AS active_keys,
-      (SELECT COUNT(*) FROM sessions WHERE revoked_at IS NULL AND expires_at > datetime('now')) AS active_sessions,
+      (SELECT COUNT(*) FROM sessions WHERE revoked_at IS NULL AND datetime(expires_at) > datetime('now')) AS active_sessions,
       (SELECT COUNT(*) FROM early_access_applications WHERE status = 'pending') AS applications_pending,
       (SELECT COUNT(*) FROM early_access_applications WHERE status = 'approved') AS applications_approved,
       (SELECT COUNT(*) FROM early_access_applications WHERE status = 'rejected') AS applications_rejected,
@@ -5121,7 +5162,7 @@ async function listAdmins(
   ).all<{ user_id: string; email: string; role: string; created_at: string }>();
   const invites = await env.DB.prepare(
     `SELECT id, email, role, created_at, expires_at FROM admin_invites
-     WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > datetime('now')
+     WHERE used_at IS NULL AND revoked_at IS NULL AND datetime(expires_at) > datetime('now')
      ORDER BY created_at DESC LIMIT 200`
   ).all<{ id: string; email: string; role: string; created_at: string; expires_at: string }>();
   return json({
@@ -5241,7 +5282,7 @@ async function acceptAdminInvite(
     `SELECT id, email, role, temp_password_hash, created_by, expires_at
      FROM admin_invites
      WHERE token_hash = ? AND used_at IS NULL AND revoked_at IS NULL
-       AND expires_at > datetime('now')`
+       AND datetime(expires_at) > datetime('now')`
   ).bind(await hashApiKey(token)).first<{
     id: string; email: string; role: AdminRole;
     temp_password_hash: string; created_by: string; expires_at: string;
@@ -5306,7 +5347,9 @@ async function loadEntitlement(
               b.bachs_customer_id, b.bachs_subscription_id, b.last_event_at,
               COALESCE(b.updated_at, u.created_at) AS updated_at,
               o.project_limit AS override_project_limit,
-              o.storage_limit_bytes AS override_storage_limit_bytes
+              o.storage_limit_bytes AS override_storage_limit_bytes,
+              (SELECT MAX(granted_until) FROM billing_pass_payments
+                WHERE user_id = u.id) AS pass_granted_until
          FROM users u
          LEFT JOIN billing_entitlements b ON b.user_id = u.id
          LEFT JOIN account_limit_overrides o ON o.user_id = u.id
@@ -5336,17 +5379,29 @@ async function billingStatus(
 ): Promise<Response> {
   const row = await loadEntitlement(env, auth!.userId);
   const pro = entitlementIsPro(row);
+  const passEndsAt = row?.pass_granted_until ?? null;
+  const proViaPass = Boolean(
+    passEndsAt && Date.parse(passEndsAt) > Date.now()
+  );
+  // No billing row means Free with no entitlement to describe. The
+  // joined defaults exist for limit checks, not for display.
+  const stored = row && row.plan_code !== "free" ? row : null;
   return json({
     plan: pro ? "pro" : "free",
-    entitlement: row
+    proViaPass,
+    passEndsAt: proViaPass ? passEndsAt : null,
+    entitlement: stored
       ? {
-          planCode: row.plan_code,
-          kind: row.kind,
-          status: row.status,
-          currency: row.currency,
-          currentPeriodEnd: row.current_period_end,
-          cancelAtPeriodEnd: row.cancel_at_period_end === 1,
-          renewsAutomatically: row.kind === "subscription",
+          planCode: stored.plan_code,
+          kind: stored.kind,
+          status: stored.status,
+          currency: stored.currency,
+          currentPeriodEnd: stored.current_period_end,
+          cancelAtPeriodEnd: stored.cancel_at_period_end === 1,
+          renewsAutomatically:
+            stored.kind === "subscription" &&
+            stored.status !== "canceled" &&
+            stored.status !== "unpaid",
         }
       : null,
   });
@@ -5377,12 +5432,36 @@ async function createBillingCheckout(
     .first<{ id: string; email: string }>();
   if (!user) return jsonError(404, "NOT_FOUND", "That account no longer exists.");
 
+  // A second subscription would charge twice for one Pro. A Nigeria
+  // pass may stack on pass time already paid for, and nothing else:
+  // buying across kinds while Pro only overlaps paid time.
+  const current = await loadEntitlement(env, user.id);
+  if (entitlementIsPro(current)) {
+    const passOnly =
+      current?.kind === "pass" ||
+      Boolean(
+        current?.pass_granted_until &&
+          Date.parse(current.pass_granted_until) > Date.now() &&
+          !entitlementIsPro(
+            current ? { ...current, pass_granted_until: null } : null
+          )
+      );
+    if (!(plan.kind === "pass" && passOnly)) {
+      return jsonError(
+        409,
+        "ALREADY_PRO",
+        "Pro is already active on this account. Checkout opens again when it lapses, and a Nigeria pass can stack on pass time left."
+      );
+    }
+  }
+
   const reference = `rzb_${crypto.randomUUID().replace(/-/g, "")}`;
   const appBaseUrl = env.APP_BASE_URL ?? "https://www.rizzbase.tech";
   let response: Response;
   try {
     response = await fetch(`${bachsBaseUrl(env.BACHS_API_KEY)}/v1/checkout-sessions`, {
       method: "POST",
+      signal: AbortSignal.timeout(15_000),
       headers: {
         authorization: `Bearer ${env.BACHS_API_KEY}`,
         "content-type": "application/json",
@@ -5404,7 +5483,11 @@ async function createBillingCheckout(
   const payload = (await response.json().catch(() => null)) as
     | { checkout_url?: unknown; checkout_id?: unknown }
     | null;
-  if (!response.ok || typeof payload?.checkout_url !== "string") {
+  if (
+    !response.ok ||
+    typeof payload?.checkout_url !== "string" ||
+    !payload.checkout_url.startsWith("https://")
+  ) {
     return jsonError(502, "BILLING_UNAVAILABLE", "Checkout could not be created. Try again.");
   }
   await audit(env, null, user.id, "billing.checkout_created", null, plan.code);
@@ -5416,15 +5499,134 @@ async function createBillingCheckout(
   });
 }
 
+async function recordBillingEvent(
+  env: Env,
+  eventId: string,
+  eventType: string,
+  userId: string | null
+): Promise<void> {
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO billing_events (event_id, event_type, user_id) VALUES (?, ?, ?)"
+  )
+    .bind(eventId, eventType, userId)
+    .run();
+}
+
+// Grants one Nigeria pass from a verified payment. The reference
+// claim computes the stacked expiry inside the same statement that
+// claims the payment, so two passes paid at once stack in some order
+// instead of both extending from the same base and losing one. The
+// payment row itself carries the paid time: even if the display row
+// below cannot be written, loadEntitlement reads Pro from it.
+async function grantPass(
+  env: Env,
+  payment: NonNullable<ReturnType<typeof passPaymentFromEvent>>
+): Promise<void> {
+  const claim = await env.DB.prepare(
+    `INSERT OR IGNORE INTO billing_pass_payments
+       (reference, user_id, plan_code, checkout_id, charge_id, amount,
+        currency, granted_until)
+     SELECT ?, ?, ?, ?, ?, ?, ?,
+       strftime('%Y-%m-%dT%H:%M:%SZ',
+         MAX(datetime('now'),
+           COALESCE((SELECT MAX(datetime(granted_until))
+                     FROM billing_pass_payments WHERE user_id = ?),
+                    datetime('now')),
+           COALESCE((SELECT datetime(current_period_end)
+                     FROM billing_entitlements
+                     WHERE user_id = ? AND kind = 'pass'),
+                    datetime('now'))),
+         '+' || ? || ' days')`
+  )
+    .bind(
+      payment.reference,
+      payment.userId,
+      payment.plan.code,
+      payment.checkoutId,
+      payment.chargeId,
+      payment.amount,
+      payment.currency,
+      payment.userId,
+      payment.userId,
+      payment.plan.passDays ?? 30
+    )
+    .run();
+  const stored = await env.DB.prepare(
+    "SELECT granted_until FROM billing_pass_payments WHERE reference = ?"
+  )
+    .bind(payment.reference)
+    .first<{ granted_until: string }>();
+  if (!stored) {
+    // The claim neither landed nor exists. Fail the delivery so
+    // Bachs retries it instead of acknowledging a lost payment.
+    throw new Error("pass payment claim did not persist");
+  }
+  const grantedUntil = stored.granted_until;
+
+  // Keep the display row in step unless it holds a live subscription.
+  // A subscription row is never overwritten by a pass, and a pass row
+  // is never the only copy of pass time.
+  const existing = await loadEntitlement(env, payment.userId);
+  const subscriptionHoldsRow =
+    existing?.kind === "subscription" &&
+    entitlementIsPro({ ...existing, pass_granted_until: null });
+  if (!subscriptionHoldsRow) {
+    await env.DB.prepare(
+      `INSERT INTO billing_entitlements
+         (user_id, plan_code, kind, status, currency, current_period_end,
+          cancel_at_period_end, bachs_customer_id, bachs_subscription_id,
+          last_event_at, updated_at)
+       VALUES (?, ?, 'pass', 'active', ?, ?, 0, ?, NULL, ?, datetime('now'))
+       ON CONFLICT (user_id) DO UPDATE SET
+         plan_code = excluded.plan_code,
+         kind = 'pass',
+         status = 'active',
+         currency = excluded.currency,
+         current_period_end = excluded.current_period_end,
+         cancel_at_period_end = 0,
+         bachs_customer_id = excluded.bachs_customer_id,
+         bachs_subscription_id = NULL,
+         last_event_at = MAX(COALESCE(billing_entitlements.last_event_at, excluded.last_event_at), excluded.last_event_at),
+         updated_at = datetime('now')`
+    )
+      .bind(
+        payment.userId,
+        payment.plan.code,
+        payment.plan.currency,
+        grantedUntil,
+        payment.customerId,
+        payment.eventAt
+      )
+      .run();
+  }
+  if ((claim.meta.changes ?? 0) > 0) {
+    await audit(env, null, payment.userId, "billing.pass_granted", null,
+      `${payment.plan.code}:${grantedUntil}`);
+  }
+}
+
 async function bachsWebhook(request: Request, env: Env): Promise<Response> {
   if (!env.BACHS_WEBHOOK_SECRET) {
     return jsonError(503, "BILLING_UNAVAILABLE", "Billing is not switched on yet.");
   }
+  const declaredLength = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declaredLength) && declaredLength > 1024 * 1024) {
+    return jsonError(413, "PAYLOAD_TOO_LARGE", "That delivery is too large.");
+  }
   const rawBody = await request.text();
+  if (rawBody.length > 1024 * 1024) {
+    return jsonError(413, "PAYLOAD_TOO_LARGE", "That delivery is too large.");
+  }
   const verified = await verifyBachsSignature(
     rawBody,
     request.headers.get("X-Bachs-Signature-V2"),
-    env.BACHS_WEBHOOK_SECRET
+    env.BACHS_WEBHOOK_SECRET,
+    undefined,
+    300,
+    {
+      timestamp: request.headers.get("X-Bachs-Timestamp"),
+      signature: request.headers.get("X-Bachs-Signature"),
+    }
   );
   if (!verified) {
     return jsonError(400, "INVALID_SIGNATURE", "That delivery did not verify.");
@@ -5434,14 +5636,17 @@ async function bachsWebhook(request: Request, env: Env): Promise<Response> {
     return jsonError(400, "VALIDATION_FAILED", "That delivery could not be read.");
   }
 
-  // Replay guard first. The event id primary key admits each delivery
-  // once; a repeat answers 200 and changes nothing.
+  // An event id is recorded only after it has been processed. A
+  // failure below answers 5xx with nothing recorded, so the Bachs
+  // retry reprocesses the payment instead of meeting a duplicate
+  // answer for work that never landed. Every branch is idempotent,
+  // so two deliveries racing each other still grant once.
   const seen = await env.DB.prepare(
-    "INSERT OR IGNORE INTO billing_events (event_id, event_type) VALUES (?, ?)"
+    "SELECT event_id FROM billing_events WHERE event_id = ?"
   )
-    .bind(event.id, event.type)
-    .run();
-  if ((seen.meta.changes ?? 0) === 0) {
+    .bind(event.id)
+    .first<{ event_id: string }>();
+  if (seen) {
     return json({ ok: true, duplicate: true });
   }
 
@@ -5470,7 +5675,9 @@ async function bachsWebhook(request: Request, env: Env): Promise<Response> {
              bachs_customer_id = excluded.bachs_customer_id,
              bachs_subscription_id = excluded.bachs_subscription_id,
              last_event_at = excluded.last_event_at,
-             updated_at = datetime('now')`
+             updated_at = datetime('now')
+           WHERE billing_entitlements.last_event_at IS NULL
+              OR excluded.last_event_at >= billing_entitlements.last_event_at`
         )
           .bind(
             state.userId,
@@ -5484,95 +5691,128 @@ async function bachsWebhook(request: Request, env: Env): Promise<Response> {
             state.eventAt
           )
           .run();
-        await env.DB.prepare(
-          "UPDATE billing_events SET user_id = ? WHERE event_id = ?"
-        )
-          .bind(state.userId, event.id)
-          .run();
         await audit(env, null, state.userId, "billing.subscription", null,
           `${state.plan.code}:${state.status}`);
       }
+      await recordBillingEvent(env, event.id, event.type, state.userId);
+    } else {
+      // No account this event can be trusted to name. The recorded
+      // event row is the trail a human reconciles from.
+      await recordBillingEvent(env, event.id, event.type, null);
     }
     return json({ ok: true });
   }
 
-  if (event.type === "collection.succeeded") {
-    const domainPayment = domainPaymentFromEvent(event);
-    if (domainPayment) {
-      await env.DB.prepare("UPDATE billing_events SET user_id = ? WHERE event_id = ?")
-        .bind(domainPayment.userId, event.id).run().catch(() => {});
-      await fulfilDomainOrder(env, domainPayment);
-      return json({ ok: true });
-    }
-    const payment = passPaymentFromEvent(event);
-    if (payment && (await userExists(env, payment.userId))) {
-      const existing = await loadEntitlement(env, payment.userId);
-      const grantedUntil = passExpiry(
-        existing?.kind === "pass" ? existing.current_period_end : null,
-        payment.plan.passDays ?? 30
-      );
-      // Fulfil once per checkout reference. The insert claims the
-      // payment; only the claim winner extends the pass.
-      const claim = await env.DB.prepare(
-        `INSERT OR IGNORE INTO billing_pass_payments
-           (reference, user_id, plan_code, checkout_id, charge_id, amount,
-            currency, granted_until)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  if (event.type === "invoice.paid") {
+    const invoice = invoicePaidFromEvent(event);
+    let userId: string | null = null;
+    if (invoice) {
+      const row = await env.DB.prepare(
+        "SELECT user_id, current_period_end, last_event_at FROM billing_entitlements WHERE bachs_subscription_id = ? AND kind = 'subscription'"
       )
-        .bind(
-          payment.reference,
-          payment.userId,
-          payment.plan.code,
-          payment.checkoutId,
-          payment.chargeId,
-          payment.amount,
-          payment.currency,
-          grantedUntil
-        )
-        .run();
-      if ((claim.meta.changes ?? 0) > 0) {
-        await env.DB.prepare(
-          `INSERT INTO billing_entitlements
-             (user_id, plan_code, kind, status, currency, current_period_end,
-              cancel_at_period_end, bachs_customer_id, bachs_subscription_id,
-              last_event_at, updated_at)
-           VALUES (?, ?, 'pass', 'active', ?, ?, 0, ?, NULL, ?, datetime('now'))
-           ON CONFLICT (user_id) DO UPDATE SET
-             plan_code = excluded.plan_code,
-             kind = 'pass',
-             status = 'active',
-             currency = excluded.currency,
-             current_period_end = excluded.current_period_end,
-             cancel_at_period_end = 0,
-             bachs_customer_id = excluded.bachs_customer_id,
-             bachs_subscription_id = NULL,
-             last_event_at = excluded.last_event_at,
-             updated_at = datetime('now')`
-        )
-          .bind(
-            payment.userId,
-            payment.plan.code,
-            payment.plan.currency,
-            grantedUntil,
-            payment.customerId,
-            payment.eventAt
+        .bind(invoice.subscriptionId)
+        .first<{
+          user_id: string;
+          current_period_end: string | null;
+          last_event_at: string | null;
+        }>();
+      if (row) {
+        userId = row.user_id;
+        if (!eventIsStale(invoice.eventAt, row.last_event_at)) {
+          const periodEnd =
+            invoice.periodEnd &&
+            (!row.current_period_end ||
+              Date.parse(invoice.periodEnd) >
+                Date.parse(row.current_period_end))
+              ? invoice.periodEnd
+              : row.current_period_end;
+          await env.DB.prepare(
+            `UPDATE billing_entitlements
+             SET status = 'active', current_period_end = ?,
+                 last_event_at = ?, updated_at = datetime('now')
+             WHERE user_id = ? AND kind = 'subscription'
+               AND status IN ('active', 'past_due', 'trialing')`
           )
-          .run();
-        await env.DB.prepare(
-          "UPDATE billing_events SET user_id = ? WHERE event_id = ?"
-        )
-          .bind(payment.userId, event.id)
-          .run();
-        await audit(env, null, payment.userId, "billing.pass_granted", null,
-          `${payment.plan.code}:${grantedUntil}`);
+            .bind(periodEnd, invoice.eventAt, row.user_id)
+            .run();
+          await audit(env, null, row.user_id, "billing.invoice_paid", null,
+            periodEnd ?? "period unchanged");
+        }
       }
     }
+    await recordBillingEvent(env, event.id, event.type, userId);
     return json({ ok: true });
   }
 
-  // Every other verified event is recorded above and acknowledged.
-  // Invoice and failure events need no state change of their own;
-  // subscription events carry the status that decides access.
+  if (event.type === "collection.succeeded" || event.type === "checkout.completed") {
+    if (event.type === "collection.succeeded") {
+      const domainPayment = domainPaymentFromEvent(event);
+      if (domainPayment) {
+        await fulfilDomainOrder(env, domainPayment);
+        await recordBillingEvent(env, event.id, event.type, domainPayment.userId);
+        return json({ ok: true });
+      }
+    }
+    const payment =
+      event.type === "collection.succeeded"
+        ? passPaymentFromEvent(event)
+        : passPaymentFromCheckoutEvent(event);
+    if (payment && (await userExists(env, payment.userId))) {
+      await grantPass(env, payment);
+      await recordBillingEvent(env, event.id, event.type, payment.userId);
+      return json({ ok: true });
+    }
+    // Money moved and nothing here granted on it. That is either a
+    // subscription collection, which subscription events own, or a
+    // payment that failed a check and needs a human. Audit it either
+    // way so a paid customer is never silently ungranted.
+    const metadata =
+      event.data.metadata && typeof event.data.metadata === "object"
+        ? (event.data.metadata as Record<string, unknown>)
+        : {};
+    const namedUser =
+      typeof metadata.rizzbase_user_id === "string"
+        ? metadata.rizzbase_user_id
+        : null;
+    if (namedUser && (await userExists(env, namedUser))) {
+      await audit(env, null, namedUser, "billing.collection_unmatched", null,
+        `${event.type}:${String(event.data.reference ?? "no-reference")}`);
+      await recordBillingEvent(env, event.id, event.type, namedUser);
+    } else {
+      await recordBillingEvent(env, event.id, event.type, null);
+    }
+    return json({ ok: true });
+  }
+
+  if (
+    event.type.startsWith("refund.") ||
+    event.type.startsWith("dispute.") ||
+    event.type === "collection.underpaid" ||
+    event.type === "invoice.payment_failed"
+  ) {
+    // Recorded and audited for a human. No entitlement changes on a
+    // refund or dispute until the paid state is confirmed with Bachs,
+    // because these payloads do not name the pass or subscription
+    // they reverse in a shape this code can trust yet.
+    const metadata =
+      event.data.metadata && typeof event.data.metadata === "object"
+        ? (event.data.metadata as Record<string, unknown>)
+        : {};
+    const namedUser =
+      typeof metadata.rizzbase_user_id === "string"
+        ? metadata.rizzbase_user_id
+        : null;
+    if (namedUser && (await userExists(env, namedUser))) {
+      await audit(env, null, namedUser, "billing.money_event", null, event.type);
+      await recordBillingEvent(env, event.id, event.type, namedUser);
+    } else {
+      await recordBillingEvent(env, event.id, event.type, null);
+    }
+    return json({ ok: true, recorded: event.type });
+  }
+
+  // Every other verified event is recorded and acknowledged.
+  await recordBillingEvent(env, event.id, event.type, null);
   return json({ ok: true, ignored: event.type });
 }
 
@@ -5848,7 +6088,7 @@ async function loadPassportByToken(env: Env, token: unknown) {
             expires_at, last_used_at, revoked_at, created_at
        FROM agent_passports
       WHERE id = ? AND token_hash = ? AND revoked_at IS NULL
-        AND expires_at > datetime('now')`
+        AND datetime(expires_at) > datetime('now')`
   ).bind(parsed.manifest.passportId, await hashApiKey(String(token).trim()))
     .first<PassportRow>().catch(() => null);
   if (!row) return null;
@@ -5933,7 +6173,7 @@ async function passportHandshakeComplete(
   const challenge = await env.DB.prepare(
     `SELECT id, client_name, client_version, capabilities FROM agent_passport_challenges
       WHERE id = ? AND passport_id = ? AND nonce_hash = ?
-        AND used_at IS NULL AND expires_at > datetime('now')`
+        AND used_at IS NULL AND datetime(expires_at) > datetime('now')`
   ).bind(challengeId, loaded.row.id, await hashApiKey(nonce))
     .first<{ id: string; client_name: string; client_version: string; capabilities: string }>()
     .catch(() => null);
@@ -6466,14 +6706,15 @@ async function createWebhook(
   if (!body || !name || !url || !events) {
     return jsonError(400, "VALIDATION_FAILED", "Send a name, one public https URL and known sealed record events.");
   }
-  const count = await scalarCount(env, "SELECT COUNT(*) AS n FROM project_webhooks WHERE project_id = ?", [project.id]);
-  if (count >= 20) return jsonError(409, "WEBHOOK_LIMIT_REACHED", "This project already has 20 webhooks. Delete one before adding another.");
   const rawBytes = new Uint8Array(32);
   crypto.getRandomValues(rawBytes);
   const secret = `rzb_whsec_${bytesToHex(rawBytes)}`;
   const id = crypto.randomUUID();
-  await env.DB.prepare(
-    "INSERT INTO project_webhooks (id, project_id, user_id, name, url, secret_hash, secret_prefix, events) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+  // One conditional insert, so parallel creates cannot pass the cap.
+  const inserted = await env.DB.prepare(
+    `INSERT INTO project_webhooks (id, project_id, user_id, name, url, secret_hash, secret_prefix, events)
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?
+     WHERE (SELECT COUNT(*) FROM project_webhooks WHERE project_id = ?) < 20`
   ).bind(
     id,
     project.id,
@@ -6482,8 +6723,12 @@ async function createWebhook(
     url,
     await hashApiKey(secret),
     `rzb_whsec_${secret.slice("rzb_whsec_".length, "rzb_whsec_".length + 8)}`,
-    JSON.stringify(events)
+    JSON.stringify(events),
+    project.id
   ).run();
+  if ((inserted.meta.changes ?? 0) === 0) {
+    return jsonError(409, "WEBHOOK_LIMIT_REACHED", "This project already has 20 webhooks. Delete one before adding another.");
+  }
   const row = await env.DB.prepare(
     "SELECT id, project_id, user_id, name, url, secret_hash, secret_prefix, events, enabled, failure_count, last_status, last_attempt_at, last_success_at, created_at, updated_at FROM project_webhooks WHERE id = ?"
   ).bind(id).first<WebhookRow>();
@@ -6660,10 +6905,10 @@ async function usagePayload(env: Env, userId: string) {
     scalarCount(env, "SELECT COALESCE(SUM(d.total_bytes), 0) AS n FROM site_deploys d JOIN projects p ON p.id = d.project_id WHERE p.user_id = ?", [userId]),
     scalarCount(env, "SELECT COUNT(*) AS n FROM project_records r JOIN projects p ON p.id = r.project_id WHERE p.user_id = ?", [userId]),
     scalarCount(env, "SELECT COUNT(DISTINCT r.project_id || ':' || r.collection) AS n FROM project_records r JOIN projects p ON p.id = r.project_id WHERE p.user_id = ?", [userId]),
-    scalarCount(env, "SELECT COUNT(*) AS n FROM api_keys WHERE user_id = ? AND revoked_at IS NULL", [userId]),
-    scalarCount(env, "SELECT COUNT(*) AS n FROM project_keys WHERE user_id = ? AND revoked_at IS NULL", [userId]),
-    scalarCount(env, "SELECT COUNT(*) AS n FROM agent_keys WHERE user_id = ? AND revoked_at IS NULL", [userId]),
-    scalarCount(env, "SELECT COUNT(*) AS n FROM machine_keys WHERE user_id = ? AND revoked_at IS NULL", [userId]),
+    scalarCount(env, "SELECT COUNT(*) AS n FROM api_keys WHERE user_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))", [userId]),
+    scalarCount(env, "SELECT COUNT(*) AS n FROM project_keys WHERE user_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))", [userId]),
+    scalarCount(env, "SELECT COUNT(*) AS n FROM agent_keys WHERE user_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))", [userId]),
+    scalarCount(env, "SELECT COUNT(*) AS n FROM machine_keys WHERE user_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))", [userId]),
     scalarCount(env, "SELECT COUNT(*) AS n FROM organisation_members WHERE user_id = ?", [userId]),
     scalarCount(env, "SELECT COUNT(DISTINCT m.user_id) AS n FROM project_members m JOIN projects p ON p.id = m.project_id WHERE p.user_id = ? AND m.user_id <> ?", [userId, userId]),
     scalarCount(env, "SELECT COUNT(*) AS n FROM app_users a JOIN projects p ON p.id = a.project_id WHERE p.user_id = ?", [userId]),
@@ -7558,10 +7803,10 @@ async function createSiteDeploy(request: Request, env: Env, params: Record<strin
   }
   const deployId = crypto.randomUUID();
   const hash = await manifestHash(prepared.map((f) => ({ path: f.path, sha256: f.sha256, sizeBytes: f.bytes.byteLength })));
-  for (const file of prepared) {
-    await env.PROJECTS.put(`sites/${project.id}/${deployId}/${file.path}`, file.bytes, { httpMetadata: { contentType: file.contentType } });
-  }
   try {
+    for (const file of prepared) {
+      await env.PROJECTS.put(`sites/${project.id}/${deployId}/${file.path}`, file.bytes, { httpMetadata: { contentType: file.contentType } });
+    }
     await env.DB.prepare("INSERT INTO site_deploys (id, project_id, user_id, manifest_hash, file_count, total_bytes, status) VALUES (?, ?, ?, ?, ?, ?, 'preview')")
       .bind(deployId, project.id, auth!.userId, hash, prepared.length, total).run();
     for (const file of prepared) {
@@ -7569,11 +7814,11 @@ async function createSiteDeploy(request: Request, env: Env, params: Record<strin
         .bind(deployId, project.id, file.path, `sites/${project.id}/${deployId}/${file.path}`, file.contentType, file.bytes.byteLength, file.sha256).run();
     }
   } catch {
-    await releaseStorage(env, reservation);
     await Promise.allSettled(prepared.map((f) => env.PROJECTS.delete(`sites/${project.id}/${deployId}/${f.path}`)));
     return jsonError(503, "HOSTING_UNAVAILABLE", "Hosting storage is not ready on this deploy yet.");
+  } finally {
+    await releaseStorage(env, reservation);
   }
-  await releaseStorage(env, reservation);
   await audit(env, project.id, auth!.userId, "site.deploy", null, hash.slice(0, 16));
   const row = await env.DB.prepare("SELECT id, project_id, manifest_hash, file_count, total_bytes, status, created_at, published_at FROM site_deploys WHERE id = ?").bind(deployId).first<SiteDeployRow>();
   return json({ deploy: siteDeployJson(row!, project.id), sealedBoundary: "Site files are public only after publish. Project records stay sealed." }, 201);
@@ -8282,7 +8527,7 @@ async function acceptOrganisationInvite(
     return jsonError(400, "VALIDATION_FAILED", "Send the invite token.");
   }
   const invite = await env.DB.prepare(
-    "SELECT id, organisation_id, email, role, invited_by FROM organisation_invites WHERE token_hash = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > datetime('now')"
+    "SELECT id, organisation_id, email, role, invited_by FROM organisation_invites WHERE token_hash = ? AND accepted_at IS NULL AND revoked_at IS NULL AND datetime(expires_at) > datetime('now')"
   ).bind(await hashApiKey(token)).first<{
     id: string;
     organisation_id: string;
@@ -8644,6 +8889,7 @@ async function porkbunCall(
     const response = await fetch(`${PORKBUN_BASE}${path}`, {
       method,
       headers,
+      signal: AbortSignal.timeout(20_000),
       body: body ? JSON.stringify(body) : undefined,
     });
     const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
@@ -8789,7 +9035,7 @@ async function createDomainCheckout(
     return jsonError(400, "VALIDATION_FAILED", "Send a live quote, full registrant details and terms agreement.");
   }
   const quote = await env.DB.prepare(
-    "SELECT * FROM domain_quotes WHERE id = ? AND user_id = ? AND expires_at > datetime('now')"
+    "SELECT * FROM domain_quotes WHERE id = ? AND user_id = ? AND datetime(expires_at) > datetime('now')"
   ).bind(quoteId, auth.userId).first<{
     domain: string; cost_cents: number; sell_cents: number;
     renewal_cost_cents: number; renewal_sell_cents: number;
@@ -8827,6 +9073,7 @@ async function createDomainCheckout(
   try {
     response = await fetch(`${bachsBaseUrl(env.BACHS_API_KEY ?? "")}/v1/checkout-sessions`, {
       method: "POST",
+      signal: AbortSignal.timeout(15_000),
       headers: {
         authorization: `Bearer ${env.BACHS_API_KEY}`,
         "content-type": "application/json",
@@ -8845,7 +9092,11 @@ async function createDomainCheckout(
   }
   const payload = (await response.json().catch(() => null)) as
     { checkout_url?: unknown; checkout_id?: unknown } | null;
-  if (!response.ok || typeof payload?.checkout_url !== "string") {
+  if (
+    !response.ok ||
+    typeof payload?.checkout_url !== "string" ||
+    !payload.checkout_url.startsWith("https://")
+  ) {
     await env.DB.prepare("UPDATE domain_orders SET status = 'cancelled', updated_at = datetime('now') WHERE id = ?")
       .bind(orderId).run().catch(() => {});
     return jsonError(502, "BILLING_UNAVAILABLE", "Checkout could not be created. Try again.");
@@ -9071,7 +9322,7 @@ async function runDomainReminders(env: Env): Promise<void> {
     `SELECT d.id, d.user_id, d.domain, d.expires_at, d.renewal_sell_cents, u.email
        FROM domains d JOIN users u ON u.id = d.user_id
       WHERE d.status = 'active' AND d.expires_at IS NOT NULL
-        AND d.expires_at > datetime('now') AND d.expires_at < datetime('now', '+61 days')
+        AND datetime(d.expires_at) > datetime('now') AND datetime(d.expires_at) < datetime('now', '+61 days')
       LIMIT 500`
   ).all<{ id: string; user_id: string; domain: string; expires_at: string; renewal_sell_cents: number | null; email: string }>()
     .catch(() => ({ results: [] as never[] }));
