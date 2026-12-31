@@ -1,0 +1,440 @@
+/* Homepage mascot hero. Open stage, no chamber box. Aurora field and
+   border beam adapted from Lightswind UI free MIT components, recoloured
+   to Rizzbase liquid glass: teal, mint, amber. */
+.glass-site .hero.hero-3d {
+  display: grid;
+  grid-template-columns: minmax(0, 1.04fr) minmax(360px, 0.96fr);
+  grid-template-areas:
+    "season season"
+    "badge scene"
+    "title scene"
+    "sub scene"
+    "actions scene"
+    "note scene"
+    "stage stage";
+  column-gap: clamp(30px, 4.5vw, 64px);
+  align-items: center;
+  text-align: left;
+  padding-top: 128px;
+}
+
+.glass-site .hero.hero-3d .christmas-note {
+  grid-area: season;
+  justify-self: center;
+  margin-bottom: 30px;
+}
+
+.glass-site .hero.hero-3d > .badge {
+  grid-area: badge;
+  justify-self: start;
+  align-self: end;
+}
+
+.glass-site .hero.hero-3d > h1 {
+  grid-area: title;
+  max-width: 650px;
+  margin: 24px 0 0;
+  font-size: clamp(54px, 6.1vw, 78px);
+  line-height: 0.99;
+}
+
+.glass-site .hero.hero-3d > .sub {
+  grid-area: sub;
+  max-width: 590px;
+  margin: 22px 0 0;
+}
+
+.glass-site .hero.hero-3d > .hero-actions {
+  grid-area: actions;
+  justify-content: flex-start;
+  margin-top: 30px;
+}
+
+.glass-site .hero.hero-3d > .hero-note {
+  grid-area: note;
+  align-self: start;
+  margin-top: 14px;
+}
+
+.glass-site .hero.hero-3d > #hero-3d-host {
+  grid-area: scene;
+  min-width: 0;
+  align-self: stretch;
+  display: grid;
+}
+
+.glass-site .hero.hero-3d > .stage {
+  grid-area: stage;
+  width: 100%;
+  margin-top: 44px;
+}
+
+/* Open mascot stage */
+.mascot-stage {
+  --mx: 0;
+  --my: 0;
+  position: relative;
+  isolation: isolate;
+  min-height: 600px;
+  display: grid;
+  place-items: end center;
+}
+
+.mascot-aurora {
+  position: absolute;
+  inset: -6% -14% 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(46% 42% at 68% 30%, rgba(255, 199, 102, 0.34), transparent 70%),
+    radial-gradient(58% 52% at 42% 52%, rgba(47, 216, 196, 0.42), transparent 72%),
+    radial-gradient(40% 38% at 78% 72%, rgba(20, 184, 166, 0.3), transparent 70%),
+    radial-gradient(34% 30% at 18% 24%, rgba(167, 243, 208, 0.5), transparent 70%);
+  filter: blur(34px) saturate(140%);
+  opacity: 0.9;
+  transform: translate(calc(var(--mx) * -18px), calc(var(--my) * -14px));
+  transition: transform 600ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: mascot-aurora-drift 18s ease-in-out infinite alternate;
+}
+
+@keyframes mascot-aurora-drift {
+  from { background-position: 0% 0%, 0% 0%, 0% 0%, 0% 0%; }
+  to { background-position: 6% 4%, -5% 6%, 4% -5%, -4% -3%; }
+}
+
+.mascot-halo {
+  position: absolute;
+  z-index: 1;
+  width: min(520px, 92%);
+  aspect-ratio: 1;
+  top: 4%;
+  left: 50%;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, rgba(255, 255, 255, 0.55) 0%, rgba(204, 251, 241, 0.32) 42%, transparent 68%);
+  transform: translate(calc(-50% + var(--mx) * -10px), calc(var(--my) * -8px));
+  transition: transform 600ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.mascot-ring {
+  position: absolute;
+  z-index: 1;
+  width: min(500px, 90%);
+  aspect-ratio: 1;
+  top: 6%;
+  left: 50%;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 210deg,
+    transparent 0deg,
+    rgba(20, 184, 166, 0.55) 52deg,
+    rgba(255, 255, 255, 0.9) 78deg,
+    transparent 118deg,
+    transparent 196deg,
+    rgba(255, 199, 102, 0.6) 248deg,
+    rgba(255, 255, 255, 0.85) 272deg,
+    transparent 312deg
+  );
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+  transform: translateX(-50%);
+  animation: mascot-ring-spin 46s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes mascot-ring-spin {
+  from { transform: translateX(-50%) rotate(0deg); }
+  to { transform: translateX(-50%) rotate(360deg); }
+}
+
+.mascot-img {
+  position: relative;
+  z-index: 2;
+  width: min(500px, 94%);
+  height: auto;
+  display: block;
+  filter: drop-shadow(0 34px 44px rgba(0, 105, 94, 0.28));
+  transform: translate(calc(var(--mx) * 12px), calc(var(--my) * 9px));
+  transition: transform 600ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: mascot-float 7s ease-in-out infinite;
+  pointer-events: none;
+  user-select: none;
+}
+
+@keyframes mascot-float {
+  0%, 100% { margin-bottom: 0; }
+  50% { margin-bottom: 12px; }
+}
+
+.mascot-floor {
+  position: absolute;
+  z-index: 1;
+  bottom: 1.5%;
+  left: 50%;
+  width: 62%;
+  height: 54px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, rgba(7, 105, 94, 0.34), transparent 68%);
+  filter: blur(14px);
+  transform: translateX(calc(-50% + var(--mx) * -8px));
+  transition: transform 600ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.mascot-spark {
+  position: absolute;
+  z-index: 1;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #ffffff 0%, rgba(167, 243, 208, 0.9) 45%, transparent 72%);
+  box-shadow: 0 0 18px 5px rgba(47, 216, 196, 0.45);
+  animation: mascot-spark-pulse 4.6s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.spark-a { top: 16%; left: 10%; }
+.spark-b { top: 30%; right: 6%; animation-delay: 1.2s; width: 5px; height: 5px; }
+.spark-c { top: 58%; left: 4%; animation-delay: 2.1s; width: 5px; height: 5px; }
+.spark-d { top: 10%; right: 22%; animation-delay: 0.6s; background: radial-gradient(circle, #ffffff 0%, rgba(255, 199, 102, 0.95) 45%, transparent 72%); box-shadow: 0 0 18px 5px rgba(255, 199, 102, 0.4); }
+
+@keyframes mascot-spark-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+
+.mascot-chip {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  gap: 1px;
+  padding: 12px 17px;
+  border-radius: 18px;
+  color: var(--text);
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.52));
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 20px 42px rgba(17, 22, 19, 0.14);
+  -webkit-backdrop-filter: blur(16px) saturate(165%);
+  backdrop-filter: blur(16px) saturate(165%);
+  pointer-events: none;
+}
+
+.mascot-chip b {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 13px;
+  letter-spacing: -0.01em;
+}
+
+.mascot-chip span {
+  color: var(--text-faint);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.mascot-chip-file {
+  left: 2%;
+  bottom: 12%;
+  transform: translate(calc(var(--mx) * 20px), calc(var(--my) * 15px));
+}
+
+.mascot-chip-seal {
+  right: 1%;
+  top: 13%;
+  text-align: right;
+  transform: translate(calc(var(--mx) * 24px), calc(var(--my) * 18px));
+}
+
+/* Lightswind Border Beam, adapted */
+.mascot-beam {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1.5px solid transparent;
+  -webkit-mask-clip: padding-box, border-box;
+  mask-clip: padding-box, border-box;
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+  -webkit-mask-image: linear-gradient(transparent, transparent), linear-gradient(#000, #000);
+  mask-image: linear-gradient(transparent, transparent), linear-gradient(#000, #000);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.mascot-beam-dot {
+  position: absolute;
+  width: 64px;
+  aspect-ratio: 1;
+  background: linear-gradient(to left, #14b8a6, #ffc766, transparent);
+  offset-path: rect(0 auto auto 0 round 18px);
+  opacity: 0.95;
+}
+
+/* Dark theme */
+[data-theme="dark"] .mascot-aurora {
+  background:
+    radial-gradient(46% 42% at 68% 30%, rgba(255, 199, 102, 0.2), transparent 70%),
+    radial-gradient(58% 52% at 42% 52%, rgba(47, 216, 196, 0.34), transparent 72%),
+    radial-gradient(40% 38% at 78% 72%, rgba(13, 148, 136, 0.3), transparent 70%),
+    radial-gradient(34% 30% at 18% 24%, rgba(45, 212, 191, 0.22), transparent 70%);
+  opacity: 1;
+}
+
+[data-theme="dark"] .mascot-halo {
+  background:
+    radial-gradient(circle, rgba(204, 251, 241, 0.2) 0%, rgba(20, 184, 166, 0.14) 42%, transparent 68%);
+}
+
+[data-theme="dark"] .mascot-img {
+  filter: drop-shadow(0 34px 50px rgba(0, 0, 0, 0.55)) drop-shadow(0 0 42px rgba(47, 216, 196, 0.18));
+}
+
+[data-theme="dark"] .mascot-floor {
+  background: radial-gradient(ellipse, rgba(0, 0, 0, 0.62), transparent 68%);
+}
+
+[data-theme="dark"] .mascot-chip {
+  background: linear-gradient(145deg, rgba(31, 47, 41, 0.86), rgba(18, 29, 25, 0.64));
+  border-color: rgba(255, 255, 255, 0.2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 20px 42px rgba(0, 0, 0, 0.4);
+}
+
+@media (max-width: 1020px) {
+  .glass-site .hero.hero-3d {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "season"
+      "badge"
+      "title"
+      "sub"
+      "actions"
+      "scene"
+      "note"
+      "stage";
+    text-align: center;
+    padding-top: 112px;
+  }
+
+  .glass-site .hero.hero-3d > .badge,
+  .glass-site .hero.hero-3d .christmas-note {
+    justify-self: center;
+  }
+
+  .glass-site .hero.hero-3d > h1,
+  .glass-site .hero.hero-3d > .sub {
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  .glass-site .hero.hero-3d > .hero-actions {
+    justify-content: center;
+  }
+
+  .glass-site .hero.hero-3d > #hero-3d-host {
+    width: min(560px, 100%);
+    justify-self: center;
+    margin-top: 10px;
+  }
+
+  .mascot-stage {
+    min-height: 480px;
+  }
+
+  .mascot-img {
+    width: min(400px, 88%);
+  }
+}
+
+@media (max-width: 640px) {
+  .glass-site .hero.hero-3d {
+    padding-top: 100px;
+  }
+
+  .glass-site .hero.hero-3d .christmas-note {
+    margin-bottom: 22px;
+  }
+
+  .glass-site .hero.hero-3d > h1 {
+    font-size: clamp(42px, 12.5vw, 54px);
+  }
+
+  .glass-site .hero.hero-3d > .hero-actions {
+    margin-top: 24px;
+  }
+
+  .glass-site .hero.hero-3d > #hero-3d-host {
+    margin-top: 2px;
+  }
+
+  .glass-site .hero.hero-3d > .stage {
+    margin-top: 30px;
+  }
+
+  .mascot-stage {
+    min-height: 400px;
+  }
+
+  .mascot-img {
+    width: min(320px, 84%);
+  }
+
+  .mascot-chip {
+    padding: 10px 13px;
+    border-radius: 15px;
+  }
+
+  .mascot-chip-file {
+    left: 0;
+    bottom: 10%;
+  }
+
+  .mascot-chip-seal {
+    right: 0;
+    top: 10%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mascot-aurora,
+  .mascot-ring,
+  .mascot-img,
+  .mascot-spark {
+    animation: none;
+  }
+
+  .mascot-aurora,
+  .mascot-halo,
+  .mascot-img,
+  .mascot-floor {
+    transition: none;
+  }
+}
+
+/* Entrances and beam travel, CSS only so Motion stays out of first paint */
+.mascot-img { animation: mascot-float 7s ease-in-out infinite, mascot-enter 900ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.mascot-chip-file { animation: mascot-chip-enter 800ms cubic-bezier(0.22, 1, 0.36, 1) 550ms both; }
+.mascot-chip-seal { animation: mascot-chip-enter 800ms cubic-bezier(0.22, 1, 0.36, 1) 700ms both; }
+.mascot-beam-dot { animation: mascot-beam-travel 8s linear infinite; }
+
+@keyframes mascot-enter {
+  from { opacity: 0; translate: 0 34px; scale: 0.97; }
+  to { opacity: 1; translate: 0 0; scale: 1; }
+}
+
+@keyframes mascot-chip-enter {
+  from { opacity: 0; translate: 0 16px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@keyframes mascot-beam-travel {
+  from { offset-distance: 0%; }
+  to { offset-distance: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mascot-img, .mascot-chip-file, .mascot-chip-seal, .mascot-beam-dot { animation: none; }
+}

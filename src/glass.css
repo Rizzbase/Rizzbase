@@ -446,7 +446,7 @@
   .foot .footer-badge{position:relative;display:block;flex:none;width:195px;height:72px;padding:0;border:1px solid var(--line);border-radius:14px;overflow:hidden;line-height:0;background:rgba(255,255,255,.72);box-shadow:0 6px 18px rgba(20,32,28,.06);}
   [data-theme="dark"] .foot .footer-badge{background:rgba(24,32,29,.72);box-shadow:0 6px 18px rgba(0,0,0,.24);}
   .foot .footer-badge:focus-visible{outline:2px solid var(--accent);outline-offset:3px;}
-  .foot .footer-badge img{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:block;width:175px;height:55px;max-width:calc(100% - 16px);object-fit:contain;}
+  .foot .footer-badge img{position:absolute;inset:0;margin:auto;display:block;width:175px;height:55px;max-width:calc(100% - 16px);object-fit:contain;}
   .foot .footer-badge .badge-dark{opacity:0;}
   [data-theme="dark"] .foot .footer-badge .badge-light{opacity:0;}
   [data-theme="dark"] .foot .footer-badge .badge-dark{opacity:1;}
@@ -727,21 +727,26 @@
   .foot .col a:hover{color:var(--accent);}
   .foot-base{display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-top:26px; padding-top:18px; border-top:1px solid var(--line);}
   .foot-base p{font-size:13px;}
-  .foot .footer-badges{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:14px;margin-top:26px;padding-top:18px;border-top:1px solid var(--line);}
-  .foot .footer-badge{position:relative;display:block;flex:none;width:175px;height:55px;padding:0;border-radius:10px;overflow:hidden;line-height:0;}
+  .foot .footer-badges{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:18px;margin:36px auto 14px;padding:28px 24px;border:1px solid var(--line);border-radius:20px;background:rgba(255,255,255,.38);}
+  [data-theme="dark"] .foot .footer-badges{background:rgba(16,22,20,.42);}
+  .foot .footer-badge{position:relative;display:block;flex:none;width:195px;height:72px;padding:0;border:1px solid var(--line);border-radius:14px;overflow:hidden;line-height:0;background:rgba(255,255,255,.72);box-shadow:0 6px 18px rgba(20,32,28,.06);}
+  [data-theme="dark"] .foot .footer-badge{background:rgba(24,32,29,.72);box-shadow:0 6px 18px rgba(0,0,0,.24);}
   .foot .footer-badge:focus-visible{outline:2px solid var(--accent);outline-offset:3px;}
-  .foot .footer-badge img{position:absolute;inset:0;display:block;width:175px;height:55px;}
+  .foot .footer-badge img{position:absolute;inset:0;margin:auto;display:block;width:175px;height:55px;max-width:calc(100% - 16px);object-fit:contain;}
   .foot .footer-badge .badge-dark{opacity:0;}
   [data-theme="dark"] .foot .footer-badge .badge-light{opacity:0;}
   [data-theme="dark"] .foot .footer-badge .badge-dark{opacity:1;}
-  .foot .footer-badge-startup{display:grid;place-items:center;width:171px;}
-  .foot .footer-badge-startup img{position:static;width:171px;height:54px;}
-  .foot .footer-badge-greatest{display:grid;place-items:center;width:220px;height:48px;}
-  .foot .footer-badge-greatest img{position:static;width:220px;height:48px;}
-  .foot .footer-badge-shiporsleep{display:grid;place-items:center;width:190px;height:56px;}
-  .foot .footer-badge-shiporsleep img{position:static;width:190px;height:56px;}
-  .foot .footer-badge-findtoolfor{width:150px;height:44px;}
+  .foot .footer-badge-startup{width:191px;}
+  .foot .footer-badge-startup img{width:171px;height:54px;}
+  .foot .footer-badge-greatest{width:240px;}
+  .foot .footer-badge-greatest img{width:220px;height:48px;}
+  .foot .footer-badge-shiporsleep{width:210px;}
+  .foot .footer-badge-shiporsleep img{width:190px;height:56px;}
+  .foot .footer-badge-findtoolfor{width:170px;}
   .foot .footer-badge-findtoolfor img{width:150px;height:44px;}
+  .foot .footer-badge-domainrank{width:254px;}
+  .foot .footer-badge-domainrank img{width:234px;height:52px;}
+  @media (max-width:640px){ .foot .footer-badges{gap:14px;margin:28px auto 10px;padding:20px 14px;} .foot .footer-badge{max-width:100%;} }
   @media (max-width:860px){ .foot-grid{grid-template-columns:1fr 1fr;} }
   @media (max-width:480px){ .foot-grid{grid-template-columns:1fr;} .foot{padding:24px 22px 18px;} }
 
