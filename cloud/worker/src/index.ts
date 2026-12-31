@@ -34,6 +34,17 @@ import {
 } from "./billing.ts";
 import { captureSentryError, isExpectedGatedResponse } from "./sentry.ts";
 import {
+  cleanRecoveryCode,
+  cleanTotpCode,
+  generateRecoveryCodes,
+  generateTotpSecret,
+  mfaConfigured,
+  openTotpSecret,
+  otpauthUri,
+  sealTotpSecret,
+  verifyTotp,
+} from "./mfa.ts";
+import {
   cleanAllowedOrigins,
   cleanKeyExpiry,
   cleanProjectKeyScopes,
@@ -178,6 +189,11 @@ export interface Env {
   // and the Worker serves exactly as before.
   SENTRY_DSN?: string;
   SENTRY_RELEASE?: string;
+  // TOTP MFA sealing secret, set by Paul with wrangler secret put.
+  // At least 32 characters. When missing or short, enrollment answers
+  // 503 and an account with MFA enabled cannot finish sign in, so MFA
+  // fails closed instead of silently dropping to password only.
+  MFA_ENCRYPTION_KEY?: string;
 }
 
 interface AuthContext {
@@ -4127,6 +4143,17 @@ async function login(
   if (cloudGateActive(env) && !(await hasCloudAccess(env, row.email, row.id))) {
     return cloudGateError();
   }
+  // MFA enabled accounts stop here. No session is issued until the
+  // second factor passes on /auth/mfa/login with this challenge.
+  const mfa = await mfaRow(env, row.id);
+  if (mfa?.status === "enabled") {
+    if (!mfaConfigured(env.MFA_ENCRYPTION_KEY)) {
+      return jsonError(503, "MFA_NOT_CONFIGURED",
+        "Two factor sign in is not configured on the server right now. Try again later.");
+    }
+    const challengeToken = await issueMfaChallenge(env, row.id);
+    return json({ mfaRequired: true, challengeToken });
+  }
   // One live dashboard session per account. Login rotates the session
   // token and creates no API key, so the keys list only ever holds keys
   // the user created on purpose.
@@ -4162,7 +4189,8 @@ async function me(
   ).bind(auth!.userId).first<UserRow>();
   if (!row) return jsonError(404, "NOT_FOUND", "That account no longer exists.");
   const adminRole = await adminRoleForUser(env, row.id, row.email, row.email_verified_at);
-  return json({ user: { ...userJson(row), adminRole } });
+  const mfa = await mfaRow(env, row.id);
+  return json({ user: { ...userJson(row), adminRole, mfaEnabled: mfa?.status === "enabled" } });
 }
 
 
@@ -4194,6 +4222,287 @@ async function changePassword(
   await audit(env, null, row.id, "password.changed", null,
     row.must_change_password ? "temporary password replaced" : null);
   return json({ ok: true, user: userJson({ ...row, must_change_password: 0 }) });
+}
+
+// --- TOTP MFA -------------------------------------------------------------
+// Enrollment, confirm, disable and recovery regeneration all need a
+// dashboard session. Enrollment and disable also need the password, so
+// a borrowed session alone cannot change the second factor.
+
+interface MfaRow {
+  user_id: string;
+  secret_ciphertext: string;
+  secret_iv: string;
+  status: "pending" | "enabled";
+  last_used_step: number | null;
+  enabled_at: string | null;
+}
+
+async function mfaRow(env: Env, userId: string): Promise<MfaRow | null> {
+  return env.DB.prepare(
+    "SELECT user_id, secret_ciphertext, secret_iv, status, last_used_step, enabled_at FROM user_mfa WHERE user_id = ?"
+  ).bind(userId).first<MfaRow>().catch(() => null);
+}
+
+async function issueMfaChallenge(env: Env, userId: string): Promise<string> {
+  await env.DB.prepare(
+    "UPDATE mfa_challenges SET used_at = datetime('now') WHERE user_id = ? AND used_at IS NULL"
+  ).bind(userId).run();
+  const raw = new Uint8Array(32);
+  crypto.getRandomValues(raw);
+  const token = "rzb_mfa_" + bytesToHex(raw);
+  const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+  await env.DB.prepare(
+    "INSERT INTO mfa_challenges (id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)"
+  ).bind(crypto.randomUUID(), userId, await hashApiKey(token), expiresAt).run();
+  return token;
+}
+
+async function replaceRecoveryCodes(env: Env, userId: string): Promise<string[]> {
+  const codes = generateRecoveryCodes(10);
+  await env.DB.prepare("DELETE FROM mfa_recovery_codes WHERE user_id = ?")
+    .bind(userId).run();
+  for (const code of codes) {
+    await env.DB.prepare(
+      "INSERT INTO mfa_recovery_codes (id, user_id, code_hash) VALUES (?, ?, ?)"
+    ).bind(
+      crypto.randomUUID(), userId,
+      await hashApiKey(code.replace(/-/g, ""))
+    ).run();
+  }
+  return codes;
+}
+
+// Verifies a TOTP code or a recovery code against an enabled row.
+// TOTP steps are replay guarded; recovery codes work once.
+async function verifyMfaCode(
+  env: Env, row: MfaRow, rawCode: unknown
+): Promise<boolean> {
+  const totp = cleanTotpCode(rawCode);
+  if (totp) {
+    if (!mfaConfigured(env.MFA_ENCRYPTION_KEY)) return false;
+    const secret = await openTotpSecret(
+      env.MFA_ENCRYPTION_KEY!, row.user_id, row.secret_ciphertext, row.secret_iv
+    );
+    if (!secret) return false;
+    const step = await verifyTotp(secret, totp);
+    if (step === null) return false;
+    if (row.last_used_step !== null && step <= row.last_used_step) return false;
+    await env.DB.prepare(
+      "UPDATE user_mfa SET last_used_step = ?, updated_at = datetime('now') WHERE user_id = ?"
+    ).bind(step, row.user_id).run();
+    return true;
+  }
+  const recovery = cleanRecoveryCode(rawCode);
+  if (!recovery) return false;
+  const hash = await hashApiKey(recovery);
+  const found = await env.DB.prepare(
+    "SELECT id FROM mfa_recovery_codes WHERE user_id = ? AND code_hash = ? AND used_at IS NULL"
+  ).bind(row.user_id, hash).first<{ id: string }>();
+  if (!found) return false;
+  await env.DB.prepare(
+    "UPDATE mfa_recovery_codes SET used_at = datetime('now') WHERE id = ? AND used_at IS NULL"
+  ).bind(found.id).run();
+  return true;
+}
+
+async function mfaStatus(
+  _request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  const row = await mfaRow(env, auth!.userId);
+  const remaining = row?.status === "enabled"
+    ? await env.DB.prepare(
+        "SELECT COUNT(*) AS n FROM mfa_recovery_codes WHERE user_id = ? AND used_at IS NULL"
+      ).bind(auth!.userId).first<{ n: number }>().catch(() => null)
+    : null;
+  return json({
+    enabled: row?.status === "enabled",
+    pending: row?.status === "pending",
+    configured: mfaConfigured(env.MFA_ENCRYPTION_KEY),
+    recoveryCodesRemaining: remaining?.n ?? 0,
+    enabledAt: row?.enabled_at ?? null,
+  });
+}
+
+async function mfaEnroll(
+  request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  if (!auth?.sessionId) {
+    return jsonError(403, "FORBIDDEN", "Sign in again to set up two factor sign in.");
+  }
+  if (!mfaConfigured(env.MFA_ENCRYPTION_KEY)) {
+    return jsonError(503, "MFA_NOT_CONFIGURED",
+      "Two factor sign in is not configured on the server yet.");
+  }
+  if (await bucketRateLimited(request, env, "auth:mfa:enroll:user", 5, 3600, auth.userId)) {
+    return rateLimited();
+  }
+  const body = await readJsonBody(request);
+  const password = body && typeof body.password === "string" ? body.password : null;
+  const user = await env.DB.prepare(
+    "SELECT id, email, password_hash, created_at, email_verified_at, must_change_password FROM users WHERE id = ?"
+  ).bind(auth.userId).first<UserRow>();
+  if (!user || !password || !(await verifyPassword(password, user.password_hash))) {
+    return jsonError(401, "INVALID_CREDENTIALS", "That password does not match.");
+  }
+  const existing = await mfaRow(env, auth.userId);
+  if (existing?.status === "enabled") {
+    return jsonError(409, "MFA_ALREADY_ENABLED",
+      "Two factor sign in is already on. Turn it off first to enroll again.");
+  }
+  const secret = generateTotpSecret();
+  const sealed = await sealTotpSecret(
+    env.MFA_ENCRYPTION_KEY!, auth.userId, secret.bytes
+  );
+  await env.DB.prepare(
+    `INSERT INTO user_mfa (user_id, secret_ciphertext, secret_iv, status)
+     VALUES (?, ?, ?, 'pending')
+     ON CONFLICT (user_id) DO UPDATE SET
+       secret_ciphertext = excluded.secret_ciphertext,
+       secret_iv = excluded.secret_iv,
+       status = 'pending', last_used_step = NULL, enabled_at = NULL,
+       updated_at = datetime('now')`
+  ).bind(auth.userId, sealed.ciphertext, sealed.iv).run();
+  await audit(env, null, auth.userId, "mfa.enrollment_started", null, null);
+  return json({
+    secret: secret.base32,
+    otpauthUri: otpauthUri(user.email, secret.base32),
+  });
+}
+
+async function mfaConfirm(
+  request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  if (!auth?.sessionId) {
+    return jsonError(403, "FORBIDDEN", "Sign in again to confirm two factor sign in.");
+  }
+  if (await bucketRateLimited(request, env, "auth:mfa:confirm:user", 10, 900, auth.userId)) {
+    return rateLimited();
+  }
+  const row = await mfaRow(env, auth.userId);
+  if (!row || row.status !== "pending") {
+    return jsonError(409, "MFA_NOT_PENDING", "Start enrollment first, then confirm with a code.");
+  }
+  const body = await readJsonBody(request);
+  const code = cleanTotpCode(body?.code);
+  if (!code || !mfaConfigured(env.MFA_ENCRYPTION_KEY)) {
+    return jsonError(400, "MFA_CODE_INVALID", "That code did not match. Try the current code from your app.");
+  }
+  const secret = await openTotpSecret(
+    env.MFA_ENCRYPTION_KEY!, auth.userId, row.secret_ciphertext, row.secret_iv
+  );
+  const step = secret ? await verifyTotp(secret, code) : null;
+  if (step === null) {
+    return jsonError(400, "MFA_CODE_INVALID", "That code did not match. Try the current code from your app.");
+  }
+  await env.DB.prepare(
+    "UPDATE user_mfa SET status = 'enabled', enabled_at = datetime('now'), last_used_step = ?, updated_at = datetime('now') WHERE user_id = ?"
+  ).bind(step, auth.userId).run();
+  const recoveryCodes = await replaceRecoveryCodes(env, auth.userId);
+  await audit(env, null, auth.userId, "mfa.enabled", null, null);
+  return json({ ok: true, enabled: true, recoveryCodes });
+}
+
+async function mfaLogin(
+  request: Request, env: Env, _params: Record<string, string>, _auth: AuthContext | null
+): Promise<Response> {
+  if (await bucketRateLimited(request, env, "auth:mfa:login:ip", 30, 900)) {
+    return rateLimited();
+  }
+  const body = await readJsonBody(request);
+  const challengeToken =
+    body && typeof body.challengeToken === "string" ? body.challengeToken : null;
+  const invalid = () => jsonError(401, "MFA_CODE_INVALID",
+    "That code did not match, or the sign in attempt expired. Sign in again.");
+  if (!challengeToken) return invalid();
+  if (await bucketRateLimited(request, env, "auth:mfa:login:challenge", 10, 900, challengeToken)) {
+    return rateLimited();
+  }
+  const challenge = await env.DB.prepare(
+    "SELECT id, user_id, attempts, expires_at, used_at FROM mfa_challenges WHERE token_hash = ?"
+  ).bind(await hashApiKey(challengeToken))
+    .first<{ id: string; user_id: string; attempts: number; expires_at: string; used_at: string | null }>()
+    .catch(() => null);
+  if (!challenge || challenge.used_at ||
+      challenge.expires_at <= new Date().toISOString() ||
+      challenge.attempts >= 5) {
+    return invalid();
+  }
+  await env.DB.prepare(
+    "UPDATE mfa_challenges SET attempts = attempts + 1 WHERE id = ?"
+  ).bind(challenge.id).run();
+  const row = await mfaRow(env, challenge.user_id);
+  if (!row || row.status !== "enabled") return invalid();
+  if (!(await verifyMfaCode(env, row, body?.code))) return invalid();
+  await env.DB.prepare(
+    "UPDATE mfa_challenges SET used_at = datetime('now') WHERE id = ?"
+  ).bind(challenge.id).run();
+  const user = await env.DB.prepare(
+    "SELECT id, email, password_hash, created_at, email_verified_at, must_change_password FROM users WHERE id = ?"
+  ).bind(challenge.user_id).first<UserRow>();
+  if (!user) return invalid();
+  const key = await issueSession(env, user.id);
+  await audit(env, null, user.id, "mfa.login_verified", null, null);
+  return withSessionCookie(json({ user: userJson(user), key, session: key }), key.apiKey);
+}
+
+async function mfaDisable(
+  request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  if (!auth?.sessionId) {
+    return jsonError(403, "FORBIDDEN", "Sign in again to turn off two factor sign in.");
+  }
+  if (await bucketRateLimited(request, env, "auth:mfa:disable:user", 10, 900, auth.userId)) {
+    return rateLimited();
+  }
+  const body = await readJsonBody(request);
+  const password = body && typeof body.password === "string" ? body.password : null;
+  const user = await env.DB.prepare(
+    "SELECT id, email, password_hash, created_at, email_verified_at, must_change_password FROM users WHERE id = ?"
+  ).bind(auth.userId).first<UserRow>();
+  if (!user || !password || !(await verifyPassword(password, user.password_hash))) {
+    return jsonError(401, "INVALID_CREDENTIALS", "That password does not match.");
+  }
+  const row = await mfaRow(env, auth.userId);
+  if (!row) return json({ ok: true, enabled: false });
+  if (row.status === "enabled" && !(await verifyMfaCode(env, row, body?.code))) {
+    return jsonError(400, "MFA_CODE_INVALID",
+      "Send a current code or a recovery code to turn two factor sign in off.");
+  }
+  await env.DB.prepare("DELETE FROM mfa_recovery_codes WHERE user_id = ?").bind(auth.userId).run();
+  await env.DB.prepare("DELETE FROM mfa_challenges WHERE user_id = ?").bind(auth.userId).run();
+  await env.DB.prepare("DELETE FROM user_mfa WHERE user_id = ?").bind(auth.userId).run();
+  await audit(env, null, auth.userId, "mfa.disabled", null, null);
+  return json({ ok: true, enabled: false });
+}
+
+async function mfaRegenerateRecovery(
+  request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null
+): Promise<Response> {
+  if (!auth?.sessionId) {
+    return jsonError(403, "FORBIDDEN", "Sign in again to replace recovery codes.");
+  }
+  if (await bucketRateLimited(request, env, "auth:mfa:recovery:user", 5, 3600, auth.userId)) {
+    return rateLimited();
+  }
+  const body = await readJsonBody(request);
+  const password = body && typeof body.password === "string" ? body.password : null;
+  const user = await env.DB.prepare(
+    "SELECT id, email, password_hash, created_at, email_verified_at, must_change_password FROM users WHERE id = ?"
+  ).bind(auth.userId).first<UserRow>();
+  if (!user || !password || !(await verifyPassword(password, user.password_hash))) {
+    return jsonError(401, "INVALID_CREDENTIALS", "That password does not match.");
+  }
+  const row = await mfaRow(env, auth.userId);
+  if (!row || row.status !== "enabled") {
+    return jsonError(409, "MFA_NOT_ENABLED", "Two factor sign in is not on for this account.");
+  }
+  if (!(await verifyMfaCode(env, row, body?.code))) {
+    return jsonError(400, "MFA_CODE_INVALID", "Send a current code to replace recovery codes.");
+  }
+  const recoveryCodes = await replaceRecoveryCodes(env, auth.userId);
+  await audit(env, null, auth.userId, "mfa.recovery_regenerated", null, null);
+  return json({ ok: true, recoveryCodes });
 }
 
 async function verifyEmail(
@@ -6869,6 +7178,9 @@ async function deleteAccount(
     ["DELETE FROM api_keys WHERE user_id = ?", [user.id]],
     ["DELETE FROM sessions WHERE user_id = ?", [user.id]],
     ["DELETE FROM auth_tokens WHERE user_id = ?", [user.id]],
+    ["DELETE FROM mfa_recovery_codes WHERE user_id = ?", [user.id]],
+    ["DELETE FROM mfa_challenges WHERE user_id = ?", [user.id]],
+    ["DELETE FROM user_mfa WHERE user_id = ?", [user.id]],
     ["DELETE FROM billing_entitlements WHERE user_id = ?", [user.id]],
     ["DELETE FROM billing_pass_payments WHERE user_id = ?", [user.id]],
     ["UPDATE billing_events SET user_id = NULL WHERE user_id = ?", [user.id]],
@@ -8862,6 +9174,12 @@ const routes: Route[] = [
   { method: "DELETE", segments: ["admin", "admins", ":userId"], requiresAuth: true, handler: removeAdminMember },
   { method: "POST", segments: ["admin", "invites", "accept"], requiresAuth: false, handler: acceptAdminInvite },
   { method: "POST", segments: ["auth", "change-password"], requiresAuth: true, handler: changePassword },
+  { method: "GET", segments: ["auth", "mfa", "status"], requiresAuth: true, handler: mfaStatus },
+  { method: "POST", segments: ["auth", "mfa", "enroll"], requiresAuth: true, handler: mfaEnroll },
+  { method: "POST", segments: ["auth", "mfa", "confirm"], requiresAuth: true, handler: mfaConfirm },
+  { method: "POST", segments: ["auth", "mfa", "login"], requiresAuth: false, handler: mfaLogin },
+  { method: "POST", segments: ["auth", "mfa", "disable"], requiresAuth: true, handler: mfaDisable },
+  { method: "POST", segments: ["auth", "mfa", "recovery", "regenerate"], requiresAuth: true, handler: mfaRegenerateRecovery },
   { method: "GET", segments: ["billing", "status"], requiresAuth: true, handler: billingStatus },
   { method: "POST", segments: ["billing", "checkout"], requiresAuth: true, handler: createBillingCheckout },
   { method: "POST", segments: ["billing", "webhook"], requiresAuth: false, handler: bachsWebhook },

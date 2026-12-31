@@ -5,15 +5,18 @@ import type { PageProps } from "../types"
 import { CloudTopbar, cloudNavItems } from "../components/CloudTopbar"
 import { DotMatrixLoader, LiquidLoader } from "../components/GlassLoaders"
 import {
-  changePassword, CloudApiError, deleteAppUser, deleteObject, disableAppUser,
-  downloadFile, downloadObject, enableAppUser, getMe, getProjectRules,
+  changePassword, CloudApiError, confirmMfa, deleteAppUser, deleteObject,
+  disableAppUser, disableMfa, downloadFile, downloadObject, enableAppUser,
+  enrollMfa, getMe, getMfaStatus, getProjectRules,
   getStoredCloudEmail, getStoredCloudKey, getUsage, listAppUsers, listAudit,
   listKeys, listMembers, listObjects, listPacks, listProjects,
-  resendVerification, revokeAppUserSessions, simulateProjectRules,
+  regenerateMfaRecovery, resendVerification, revokeAppUserSessions,
+  simulateProjectRules,
   updateProjectRules,
 } from "../cloud-api"
 import type {
-  CloudAppUser, CloudAuditEvent, CloudKey, CloudMember, CloudObject,
+  CloudAppUser, CloudAuditEvent, CloudKey, CloudMember, CloudMfaStatus,
+  CloudObject,
   CloudPack, CloudProject, CloudRole, CloudRuleAction, CloudRuleActor,
   CloudRules, CloudUsage, CloudUser,
 } from "../cloud-api"
@@ -67,6 +70,12 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
   const [ruleOwns, setRuleOwns] = useState(false)
   const [ruleResult, setRuleResult] = useState<{ allowed: boolean; reason: string } | null>(null)
   const [appUsers, setAppUsers] = useState<CloudAppUser[]>([])
+  const [mfaStatus, setMfaStatus] = useState<CloudMfaStatus | null>(null)
+  const [mfaPassword, setMfaPassword] = useState("")
+  const [mfaCode, setMfaCode] = useState("")
+  const [mfaSecret, setMfaSecret] = useState("")
+  const [mfaUri, setMfaUri] = useState("")
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([])
 
   const project = projects.find((p) => p.id === projectId) ?? projects[0] ?? null
 
@@ -88,6 +97,7 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
     }
     if (section === "auth") {
       setAppUsers(await listAppUsers(pid).catch(() => []))
+      setMfaStatus(await getMfaStatus().catch(() => null))
     }
   }, [section])
 
@@ -101,7 +111,10 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
       setMe(meResult)
       const pid = projectResult.some((p) => p.id === projectId) ? projectId : projectResult[0]?.id ?? ""
       if (pid && pid !== projectId) setProjectId(pid)
-      if (section === "auth") setKeys(await listKeys().catch(() => []))
+      if (section === "auth") {
+        setKeys(await listKeys().catch(() => []))
+        setMfaStatus(await getMfaStatus().catch(() => null))
+      }
       await loadSection(pid)
       setError("")
     } catch (err) {
@@ -465,6 +478,89 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
                   <button className="cloud-btn" type="button" onClick={() => window.location.assign("/cloud/migrate")}>IMPORT APP USERS</button>
                   <button className="cloud-btn" type="button" disabled={!project} onClick={() => { if (project) void loadSection(project.id).then(() => setNotice("App users refreshed.")).catch((err) => setError(errText(err, "App users could not refresh."))) }}>REFRESH</button>
                 </div>
+              </div>
+            </section>
+
+            <section className="cloud-panel">
+              <div className="card-title"><span>TWO FACTOR SIGN IN</span><b>{mfaStatus?.enabled ? "ON" : "OFF"}</b></div>
+              <div className="cloud-editor-body">
+                <p className="cloud-empty">
+                  {mfaStatus?.enabled
+                    ? `Authenticator code required at sign in. ${mfaStatus.recoveryCodesRemaining} recovery codes left.`
+                    : mfaStatus && !mfaStatus.configured
+                      ? "Two factor sign in is built but the server sealing secret is not set yet, so enrollment is closed."
+                      : "Add an authenticator app code on top of your password. The secret is sealed on the server and shown once."}
+                </p>
+                {mfaSecret ? (
+                  <>
+                    <p className="cloud-empty">Add this key to your authenticator app, then enter the current code. On this phone, the button opens your authenticator.</p>
+                    <p className="cloud-empty" style={{ wordBreak: "break-all" }}><code>{mfaSecret.replace(/(.{4})/g, "$1 ").trim()}</code></p>
+                    <div className="cloud-actions">
+                      <a className="cloud-btn accent" href={mfaUri}>OPEN AUTHENTICATOR</a>
+                      <button className="cloud-btn" type="button" onClick={() => { void navigator.clipboard?.writeText(mfaSecret); setNotice("Setup key copied.") }}>COPY KEY</button>
+                    </div>
+                  </>
+                ) : null}
+                {recoveryCodes.length > 0 ? (
+                  <>
+                    <p className="cloud-empty">Recovery codes. Save them now, each works once and they will not be shown again.</p>
+                    <p className="cloud-empty" style={{ whiteSpace: "pre-wrap", wordBreak: "break-all" }}><code>{recoveryCodes.join("\n")}</code></p>
+                    <div className="cloud-actions">
+                      <button className="cloud-btn" type="button" onClick={() => { void navigator.clipboard?.writeText(recoveryCodes.join("\n")); setNotice("Recovery codes copied.") }}>COPY RECOVERY CODES</button>
+                    </div>
+                  </>
+                ) : null}
+                <form className="cloud-form" onSubmit={(event: FormEvent) => {
+                  event.preventDefault()
+                  setBusy("mfa")
+                  const action = mfaSecret
+                    ? confirmMfa(mfaCode.trim()).then((r) => {
+                        setRecoveryCodes(r.recoveryCodes); setMfaSecret(""); setMfaUri("")
+                        setMfaCode(""); setMfaPassword(""); setNotice("Two factor sign in is on. Save your recovery codes.")
+                      })
+                    : mfaStatus?.enabled
+                      ? disableMfa(mfaPassword, mfaCode.trim()).then(() => {
+                          setMfaCode(""); setMfaPassword(""); setRecoveryCodes([])
+                          setNotice("Two factor sign in is off.")
+                        })
+                      : enrollMfa(mfaPassword).then((r) => {
+                          setMfaSecret(r.secret); setMfaUri(r.otpauthUri); setMfaPassword("")
+                          setNotice("Setup key ready. Add it to your authenticator, then confirm with a code.")
+                        })
+                  void action
+                    .then(async () => setMfaStatus(await getMfaStatus().catch(() => mfaStatus)))
+                    .catch((err) => setError(errText(err, "Two factor sign in could not be updated.")))
+                    .finally(() => setBusy(""))
+                }}>
+                  {!mfaSecret ? (
+                    <label><span>PASSWORD</span><input type="password" autoComplete="current-password" required value={mfaPassword} onChange={(e) => setMfaPassword(e.target.value)} /></label>
+                  ) : null}
+                  {mfaSecret || mfaStatus?.enabled ? (
+                    <label><span>{mfaStatus?.enabled && !mfaSecret ? "CODE OR RECOVERY CODE" : "AUTHENTICATOR CODE"}</span><input type="text" inputMode="numeric" autoComplete="one-time-code" required value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} placeholder="6 digit code" /></label>
+                  ) : null}
+                  <button className="btn" type="submit" disabled={busy === "mfa" || (mfaStatus !== null && !mfaStatus.configured && !mfaStatus.enabled)}>
+                    {busy === "mfa" ? "WORKING…" : mfaSecret ? "CONFIRM AND TURN ON" : mfaStatus?.enabled ? "TURN OFF" : "SET UP TWO FACTOR"}
+                  </button>
+                </form>
+                {mfaStatus?.enabled ? (
+                  <form className="cloud-form" onSubmit={(event: FormEvent) => {
+                    event.preventDefault()
+                    setBusy("mfa-recovery")
+                    void regenerateMfaRecovery(mfaPassword, mfaCode.trim())
+                      .then(async (r) => {
+                        setRecoveryCodes(r.recoveryCodes); setMfaPassword(""); setMfaCode("")
+                        setNotice("New recovery codes ready. Old codes no longer work.")
+                        setMfaStatus(await getMfaStatus().catch(() => mfaStatus))
+                      })
+                      .catch((err) => setError(errText(err, "Recovery codes could not be replaced.")))
+                      .finally(() => setBusy(""))
+                  }}>
+                    <p className="cloud-empty">Replace recovery codes with your password and a current code in the fields above.</p>
+                    <button className="cloud-btn" type="submit" disabled={busy === "mfa-recovery"}>
+                      {busy === "mfa-recovery" ? "WORKING…" : "REPLACE RECOVERY CODES"}
+                    </button>
+                  </form>
+                ) : null}
               </div>
             </section>
             <section className="cloud-panel">
