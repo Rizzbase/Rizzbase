@@ -86,7 +86,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; form-action 'self' https://checkout.bachs.io; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https://api.rizzbase.tech https://www.google-analytics.com https://region1.google-analytics.com https://www.googletagmanager.com https://o4512605135765504.ingest.de.sentry.io; frame-src https://challenges.cloudflare.com; worker-src 'self' blob:"
+          "value": "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; form-action 'self' https://checkout.bachs.io; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://challenges.cloudflare.com https://cdn.staticfile.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https://api.rizzbase.tech https://www.google-analytics.com https://region1.google-analytics.com https://www.googletagmanager.com https://o4512605135765504.ingest.de.sentry.io https://giteeai.zvo.cn https://*.zvo.cn; frame-src https://challenges.cloudflare.com; worker-src 'self' blob:"
         },
         {
           "key": "X-Content-Type-Options",

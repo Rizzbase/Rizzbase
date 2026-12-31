@@ -45,6 +45,9 @@ const Apply = lazy(() => import("./pages/Apply"))
 const Admin = lazy(() => import("./pages/Admin"))
 const AdminAccept = lazy(() => import("./pages/AdminAccept"))
 const Studio = lazy(() => import("./Studio"))
+// Public pages only. Never mount this on login, cloud, admin or apply:
+// translate.js sends page text to a translation service.
+const LanguageSwitcher = lazy(() => import("./components/LanguageSwitcher"))
 
 export default function App() {
   if (import.meta.env.MODE === "studio")
@@ -291,6 +294,11 @@ export default function App() {
       >
         {content}
       </Suspense>
+      {isPublic && (
+        <Suspense fallback={null}>
+          <LanguageSwitcher />
+        </Suspense>
+      )}
     </>
   )
 }
