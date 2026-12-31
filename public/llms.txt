@@ -42,6 +42,8 @@ SDKs cover Python, Go, Ruby, React Native, Node, Rust, Flutter and experimental 
 
 ## Guides
 
+- [Offline database](https://www.rizzbase.tech/offline-database/): Pharmacy, point of sale, clinic and field apps without backend rent or network dependence.
+- [Encrypted local database](https://www.rizzbase.tech/encrypted-local-database/): AES 256 GCM sealed records, threat model and honest limits.
 - [Electron store alternative](https://www.rizzbase.tech/electron-store/)
 - [Local storage](https://www.rizzbase.tech/local-storage/)
 - [IndexedDB](https://www.rizzbase.tech/indexeddb/)
