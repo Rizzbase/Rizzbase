@@ -2915,15 +2915,18 @@ async function appAuthPasswordReset(
   if (!row) {
     return jsonError(401, "INVALID_TOKEN", "That reset token is not active.");
   }
+  const claimed = await env.DB.prepare(
+    "UPDATE app_auth_tokens SET used_at = datetime('now') WHERE id = ? AND used_at IS NULL"
+  )
+    .bind(row.id)
+    .run();
+  if ((claimed.meta.changes ?? 0) === 0) {
+    return jsonError(401, "INVALID_TOKEN", "That reset token is not active.");
+  }
   await env.DB.prepare(
     "UPDATE app_users SET password_hash = ?, status = 'active', is_anonymous = 0, updated_at = datetime('now') WHERE id = ? AND project_id = ?"
   )
     .bind(await hashPassword(password), row.app_user_id, project.id)
-    .run();
-  await env.DB.prepare(
-    "UPDATE app_auth_tokens SET used_at = datetime('now') WHERE id = ?"
-  )
-    .bind(row.id)
     .run();
   await env.DB.prepare(
     "UPDATE app_sessions SET revoked_at = datetime('now') WHERE app_user_id = ? AND revoked_at IS NULL"
