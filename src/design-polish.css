@@ -1428,3 +1428,52 @@ body {
     padding-top: calc(10px + env(safe-area-inset-top, 0px));
   }
 }
+
+
+/* Cloud UX audit fixes 2026-12-31. */
+.auth-inline-link {
+  color: var(--teal, #00796f);
+  font: inherit;
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  padding: 10px 2px;
+  min-height: 44px;
+}
+.auth-show-password { align-self: flex-start; margin-top: -6px; }
+.auth-start-again { align-self: center; }
+.auth-mfa-account { margin: 0 0 4px; }
+.auth-char-count { display: block; text-align: right; opacity: 0.65; font-size: 12px; margin-top: 4px; }
+.auth-page textarea,
+.cloud-page textarea {
+  background: var(--glass-fill-soft, rgba(255, 255, 255, 0.55));
+  color: inherit;
+  border-radius: 14px;
+  padding: 12px 14px;
+  box-sizing: border-box;
+}
+html[data-theme="dark"] .auth-page textarea,
+html[data-theme="dark"] .cloud-page textarea {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f2f7f4;
+}
+.auth-page textarea::placeholder,
+.cloud-page textarea::placeholder { color: var(--text-faint, #5c6b64); opacity: 1; }
+html[data-theme="dark"] .auth-page textarea::placeholder,
+html[data-theme="dark"] .cloud-page textarea::placeholder { color: rgba(242, 247, 244, 0.62); }
+.cloud-nav-inline-always { display: inline-flex !important; }
+.cloud-status { width: fit-content; max-width: 100%; }
+.cloud-menu {
+  background-color: rgba(255, 250, 238, 0.94);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(28px) saturate(180%);
+}
+html[data-theme="dark"] .cloud-menu { background-color: rgba(10, 18, 15, 0.95); }
+@media (min-width: 1180px) {
+  .cloud-rail-item { min-height: 36px; }
+  .cloud-rail-group { margin-bottom: 8px; }
+  .cloud-rail-toggle { width: 44px; height: 44px; }
+}

@@ -42,17 +42,25 @@ export default function Apply({ theme, toggle, go }: PageProps) {
         <h1>APPLY FOR<br /><span>EARLY ACCESS.</span></h1>
         <p>Free early access for developers building with encrypted, local first data. Tell us what you are building and why. We review every application by hand.</p>
         {done ? (
-          <p className="micro-toast" role="status"><SuccessCheck /><span>Application received. We will email you when your access is approved.</span></p>
+          <>
+            <p className="micro-toast" role="status"><SuccessCheck /><span>Application received for {form.email}. We review every application by hand and will email you when your access is approved. Check your spam folder if you do not hear from us.</span></p>
+            <p className="auth-switch">Already approved?{" "}
+              <button type="button" className="auth-inline-link" onClick={() => window.location.assign("/login")}>Sign in</button>
+            </p>
+          </>
         ) : (
           <form onSubmit={submit}>
-            <label><span>NAME</span><input required maxLength={120} value={form.name} onChange={set("name")} placeholder="Your name" /></label>
-            <label><span>EMAIL</span><input type="email" required value={form.email} onChange={set("email")} placeholder="you@example.com" /></label>
-            <label><span>COMPANY OR PROJECT</span><input maxLength={160} value={form.company} onChange={set("company")} placeholder="Optional" /></label>
-            <label><span>GITHUB</span><input maxLength={160} value={form.github} onChange={set("github")} placeholder="github.com/you (optional)" /></label>
-            <label><span>WHAT ARE YOU BUILDING?</span><textarea required maxLength={2000} rows={4} value={form.useCase} onChange={set("useCase")} /></label>
-            <label><span>WHY EARLY ACCESS?</span><textarea required maxLength={2000} rows={4} value={form.reason} onChange={set("reason")} /></label>
+            <label><span>NAME</span><input required autoComplete="name" maxLength={120} value={form.name} onChange={set("name")} placeholder="Your name" /></label>
+            <label><span>EMAIL</span><input type="email" autoComplete="email" required value={form.email} onChange={set("email")} placeholder="you@example.com" /></label>
+            <label><span>COMPANY OR PROJECT (OPTIONAL)</span><input maxLength={160} value={form.company} onChange={set("company")} placeholder="Optional" /></label>
+            <label><span>GITHUB (OPTIONAL)</span><input maxLength={160} value={form.github} onChange={set("github")} placeholder="github.com/you (optional)" /></label>
+            <label><span>WHAT ARE YOU BUILDING?</span><textarea required maxLength={2000} rows={4} value={form.useCase} onChange={set("useCase")} /><small className="auth-char-count">{form.useCase.length} of 2000</small></label>
+            <label><span>WHY EARLY ACCESS?</span><textarea required maxLength={2000} rows={4} value={form.reason} onChange={set("reason")} /><small className="auth-char-count">{form.reason.length} of 2000</small></label>
             <Feedback message={error} kind="error" />
             <button className={`btn${busy ? " micro-progress" : ""}`} type="submit" disabled={busy}>{busy ? "SENDING…" : "APPLY"}</button>
+            <p className="auth-switch">Already approved?{" "}
+              <button type="button" className="auth-inline-link" onClick={() => window.location.assign("/login")}>Sign in</button>
+            </p>
           </form>
         )}
       </section>

@@ -15,6 +15,7 @@ export default function Login({ theme, toggle, go }: PageProps) {
   const [busy, setBusy] = useState(false)
   const [challengeToken, setChallengeToken] = useState("")
   const [mfaCode, setMfaCode] = useState("")
+  const [showPassword, setShowPassword] = useState(false)
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -64,34 +65,52 @@ export default function Login({ theme, toggle, go }: PageProps) {
           with the temporary password sent by email.{" "}
           <button
             type="button"
+            className="auth-inline-link"
             onClick={() => window.location.assign("/apply")}
           >
             Apply for early access
           </button>
         </p>
         <form onSubmit={submit}>
-          <label>
-            <span>EMAIL</span>
-            <input
-              type="email"
-              autoComplete="email"
-              required
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              placeholder="you@example.com"
-            />
-          </label>
-          <label>
-            <span>PASSWORD</span>
-            <input
-              type="password"
-              autoComplete="current-password"
-              required
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              placeholder="Your account password"
-            />
-          </label>
+          {challengeToken ? (
+            <p className="auth-mfa-account" role="status">
+              Password accepted for <b>{email}</b>. Enter your two factor
+              code to finish signing in.
+            </p>
+          ) : (
+            <>
+              <label>
+                <span>EMAIL</span>
+                <input
+                  type="email"
+                  autoComplete="email"
+                  required
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  placeholder="you@example.com"
+                />
+              </label>
+              <label>
+                <span>PASSWORD</span>
+                <input
+                  type={showPassword ? "text" : "password"}
+                  autoComplete="current-password"
+                  required
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  placeholder="Your account password"
+                />
+              </label>
+              <button
+                type="button"
+                className="auth-inline-link auth-show-password"
+                aria-pressed={showPassword}
+                onClick={() => setShowPassword((v) => !v)}
+              >
+                {showPassword ? "Hide password" : "Show password"}
+              </button>
+            </>
+          )}
           {challengeToken ? (
             <label>
               <span>TWO FACTOR CODE</span>
@@ -109,8 +128,22 @@ export default function Login({ theme, toggle, go }: PageProps) {
           ) : null}
           <Feedback message={error} kind="error" />
           <button className={`btn${busy ? " micro-progress" : ""}`} type="submit" disabled={busy}>
-            {busy ? "LOGGING IN…" : challengeToken ? "VERIFY CODE" : "LOG IN"} <Icon name="arrow" />
+            {busy ? (challengeToken ? "VERIFYING…" : "LOGGING IN…") : challengeToken ? "VERIFY CODE" : "LOG IN"} <Icon name="arrow" />
           </button>
+          {challengeToken ? (
+            <button
+              type="button"
+              className="auth-inline-link auth-start-again"
+              onClick={() => {
+                setChallengeToken("")
+                setMfaCode("")
+                setPassword("")
+                setError("")
+              }}
+            >
+              Use a different account
+            </button>
+          ) : null}
         </form>
         <p className="auth-switch">
           Forgot your password?{" "}

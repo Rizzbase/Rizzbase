@@ -275,7 +275,7 @@ export function CloudTopbar({
         {items.map((item) => (
           <button
             key={item.label}
-            className="cloud-nav-btn cloud-nav-inline"
+            className={`cloud-nav-btn cloud-nav-inline${items.length <= 2 ? " cloud-nav-inline-always" : ""}`}
             type="button"
             onClick={item.onClick}
           >

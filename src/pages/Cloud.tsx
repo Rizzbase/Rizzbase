@@ -24,7 +24,8 @@ import type { CloudProject, CloudUsage, CloudUser } from "../cloud-api"
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
 }
 
 export function formatApiDate(value: string | null): string {
@@ -295,7 +296,7 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
         ) : null}
 
         {usage ? (
-          <Reveal><section className="cloud-usage" aria-label="Free tier usage">
+          <Reveal><section className="cloud-usage" aria-label="Plan usage">
             <div className="cloud-meter">
               <div className="cloud-meter-head">
                 <span>PROJECTS</span>
@@ -303,7 +304,7 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
                   <PopNumber value={`${usage.projectCount} of ${usage.projectLimit}`} />
                 </b>
               </div>
-              <div className="cloud-meter-track">
+              <div className="cloud-meter-track" role="progressbar" aria-label="Projects used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(projectPct)}>
                 <i style={{ width: `${projectPct}%` }} />
               </div>
             </div>
@@ -314,7 +315,7 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
                   <PopNumber value={`${formatBytes(usage.storageBytes)} of ${formatBytes(usage.storageLimitBytes)}`} />
                 </b>
               </div>
-              <div className="cloud-meter-track">
+              <div className="cloud-meter-track" role="progressbar" aria-label="Storage used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(storagePct)}>
                 <i style={{ width: `${storagePct}%` }} />
               </div>
             </div>
@@ -331,7 +332,7 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
         <section className="cloud-panel">
           <div className="card-title">
             <span>NEW PROJECT</span>
-            <b>FREE TIER</b>
+            <b>{usage?.plan === "pro" ? "PRO" : "FREE TIER"}</b>
           </div>
           <form className="cloud-create" onSubmit={handleCreate}>
             <input
@@ -342,13 +343,18 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
               maxLength={120}
               aria-label="Project name"
             />
-            <button className="btn" type="submit" disabled={creating}>
+            <button className="btn" type="submit" disabled={creating || !newName.trim()}>
               <Icon name="plus" /> {creating ? "CREATING…" : "CREATE PROJECT"}
             </button>
           </form>
         </section>
 
         <Feedback message={loadError} kind="error" />
+        {loadError ? (
+          <button className="cloud-btn" type="button" onClick={() => { setLoading(true); void load() }}>
+            TRY AGAIN
+          </button>
+        ) : null}
         <Feedback message={actionError} kind="error" />
         <Feedback message={notice} kind="notice" />
 
@@ -359,6 +365,10 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
           </div>
           {loading ? (
             <SkeletonCards label="Loading your Projects…" />
+          ) : loadError && projects.length === 0 ? (
+            <p className="cloud-empty">
+              Projects could not load, so this list may be incomplete. Use Try again above.
+            </p>
           ) : projects.length === 0 ? (
             <p className="cloud-empty">
               No Projects yet. Create one above, then push its .rizz file from Studio or an SDK.
