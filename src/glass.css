@@ -2079,3 +2079,5 @@ footer .footer-badge .badge-dark{display:block}
 .auth-page .auth-card{padding:30px 30px 24px}
 @media (max-width:640px){.auth-page .auth-card{padding:26px 22px 22px}}
 .auth-card .auth-switch{color:var(--text)}
+.foot .footer-badge .badge-light{display:block}
+[data-theme="dark"] .foot .footer-badge .badge-light{display:none}
