@@ -1,16 +1,41 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <!-- Google tag (gtag.js) -->
-    <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-MKG7FR9Q"></script>
+    <!-- Google tag loads after first paint so it never competes with LCP.
+         Events queue in dataLayer exactly as before. -->
     <script>
       window.dataLayer = window.dataLayer || [];
       function gtag(){dataLayer.push(arguments);}
       gtag('js', new Date());
       gtag('config', 'GTM-MKG7FR9Q');
+      window.addEventListener('load', function () {
+        var loadTag = function () {
+          var s = document.createElement('script');
+          s.async = true;
+          s.src = 'https://www.googletagmanager.com/gtm.js?id=GTM-MKG7FR9Q';
+          document.head.appendChild(s);
+        };
+        if ('requestIdleCallback' in window) requestIdleCallback(loadTag, { timeout: 3000 });
+        else setTimeout(loadTag, 1200);
+      });
     </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="preload"
+      as="style"
+      href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,500&family=JetBrains+Mono:wght@400;600&display=swap"
+      onload="this.onload=null;this.rel='stylesheet'"
+    />
+    <noscript>
+      <link
+        rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,500&family=JetBrains+Mono:wght@400;600&display=swap"
+      />
+    </noscript>
     <!-- figma:head-start -->
     <meta charset="UTF-8" />
+    <meta name="greateststartups-verification" content="UEaLvo5gdP4yG4lWKWw-Jj" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#0B0F0E" />
     <meta name="color-scheme" content="light dark" />
@@ -23,6 +48,9 @@
         document.documentElement.setAttribute("data-theme", dark ? "dark" : "light")
         document.documentElement.setAttribute("data-theme-pref", p)
         document.documentElement.style.colorScheme = dark ? "dark" : "light"
+        document.documentElement.style.backgroundColor = dark ? "#090D0B" : "#FFF7E9"
+        var themeMeta = document.querySelector('meta[name="theme-color"]')
+        if (themeMeta) themeMeta.setAttribute("content", dark ? "#090D0B" : "#FFF7E9")
       })()
     </script>
     <link rel="canonical" href="https://www.rizzbase.tech/" />
@@ -57,12 +85,15 @@
       {
         "@context": "https://schema.org",
         "@type": "WebSite",
+        "alternateName": "Rizzbase local encrypted document database",
         "name": "Rizzbase",
         "url": "https://www.rizzbase.tech/",
         "description": "Build your backend. Own your database. The database that never phones home. Local encrypted document database SDKs for Python, Go, Ruby, React Native, Node, Rust and Flutter."
       }
     </script>
     <style>
+      html{background-color:#FFF7E9;overscroll-behavior-y:none}
+      html[data-theme="dark"]{background-color:#090D0B}
       #boot-skeleton{position:fixed;inset:0;height:100vh;height:100svh;z-index:300;background:linear-gradient(180deg,#FFF8E8 0%,#FBF4E4 28%,#F7F3EA 52%,#F0F5EC 78%,#EEF7F1 100%);padding:22px;box-sizing:border-box;transition:opacity .35s ease}
       [data-theme="dark"] #boot-skeleton{background:linear-gradient(180deg,#0C1410,#090D0B)}
       #boot-skeleton.done{opacity:0;pointer-events:none}
@@ -73,12 +104,15 @@
       .boot-hero{padding:92px 24px 30px;text-align:center}
       .boot-line{height:16px;border-radius:999px;margin:14px auto;background:linear-gradient(90deg,rgba(0,169,157,.12),rgba(0,169,157,.30),rgba(0,169,157,.12));background-size:200% 100%;animation:bootShimmer 1.15s linear infinite}
       .boot-title{height:58px;border-radius:18px}
+      .boot-liquid{width:150px;height:22px;margin:26px auto 0;border-radius:999px;overflow:hidden;border:1px solid rgba(0,169,157,.35);background:rgba(0,169,157,.10);box-shadow:inset 0 1px 3px rgba(17,22,19,.12)}
+      .boot-liquid i{display:block;height:100%;width:55%;border-radius:999px;background:linear-gradient(90deg,rgba(0,169,157,.25),#00a99d 55%,#2fd8c4);animation:bootLiquid 1.6s ease-in-out infinite alternate}
+      @keyframes bootLiquid{from{transform:translateX(-38%) scaleX(.82)}to{transform:translateX(96%) scaleX(1.05)}}
       .boot-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:36px}
       .boot-card{border-radius:26px;padding:24px;min-height:118px;box-sizing:border-box}
       .boot-card .boot-line{margin-left:0}
       @keyframes bootShimmer{from{background-position:180% 0}to{background-position:-20% 0}}
       @media(max-width:720px){.boot-cards{grid-template-columns:1fr}.boot-hero{padding-top:56px}.boot-title{height:42px}}
-      @media(prefers-reduced-motion:reduce){.boot-line{animation:none}#boot-skeleton{transition:none}}
+      @media(prefers-reduced-motion:reduce){.boot-line,.boot-liquid i{animation:none}.boot-liquid i{width:100%;opacity:.75}#boot-skeleton{transition:none}}
     </style>
     <noscript><style>#boot-skeleton{display:none}</style></noscript>
     <!-- figma:head-end -->
@@ -94,6 +128,7 @@
           <div class="boot-line boot-title" style="width:min(560px,78%)"></div>
           <div class="boot-line" style="width:min(620px,88%)"></div>
           <div class="boot-line" style="width:min(460px,70%)"></div>
+          <div class="boot-liquid"><i></i></div>
         </div>
         <div class="boot-cards">
           <div class="boot-card"><div class="boot-line" style="width:42%"></div><div class="boot-line" style="width:92%"></div><div class="boot-line" style="width:74%"></div></div>
@@ -109,8 +144,16 @@
         <p>SDKs cover Python, Go, Ruby, React Native, Node, Rust and Flutter, and the Go engine is the reference implementation, and Rizzbase Studio is live in the Microsoft Store for opening and managing local projects. Encryption uses AES 256 GCM, and the file format, conformance suite and benchmarks are public in the GitHub repository.</p>
         <p>On this site you can try a live playground that creates a real encrypted .rizz file in your browser, verify a file locally with Doctor in the browser, and run a sync conflict simulator that shows how offline edits on laptop and phone are both kept with no silent overwrite.</p>
         <p><a href="https://www.rizzbase.tech/#/docs/overview">Read the docs</a> · <a href="https://www.rizzbase.tech/compare">Compare with SQLite and SQLCipher</a> · <a href="https://www.rizzbase.tech/pricing">Pricing</a> · <a href="https://www.rizzbase.tech/privacy/">Privacy</a> · <a href="https://github.com/Rizzbase/Rizzbase">GitHub</a> · <a href="https://github.com/Rizzbase">GitHub company</a> · <a href="https://www.linkedin.com/company/145545719/">LinkedIn</a></p>
-        <p>Guides: <a href="/electron-store/">Electron store alternative</a> · <a href="/local-storage/">Local storage</a> · <a href="/indexeddb/">IndexedDB</a> · <a href="/crdt/">CRDT</a> · <a href="/database-file/">Database file</a> · <a href="/rxdb-alternative/">RxDB alternative</a> · <a href="/turso-alternative/">Turso alternative</a></p>
+        <p>Guides: <a href="/offline-database/">Offline database</a> · <a href="/encrypted-local-database/">Encrypted local database</a> · <a href="/electron-store/">Electron store alternative</a> · <a href="/local-storage/">Local storage</a> · <a href="/indexeddb/">IndexedDB</a> · <a href="/crdt/">CRDT</a> · <a href="/database-file/">Database file</a> · <a href="/rxdb-alternative/">RxDB alternative</a> · <a href="/turso-alternative/">Turso alternative</a></p>
         <p>SDKs: <a href="/node-sdk/">Node</a> · <a href="/python-sdk/">Python</a> · <a href="/go-sdk/">Go</a> · <a href="/rust-sdk/">Rust</a> · <a href="/ruby-sdk/">Ruby</a> · <a href="/sdks/">Flutter</a> · <a href="/android/">Android</a> · <a href="/agents/">Agents</a> · <a href="/time-series/">Time series</a> · <a href="/relations/">Relations</a> · <a href="/security/">Security</a> · <a href="/tools/">Tools</a> · <a href="/sdks/">All SDKs</a></p>
+        <footer aria-label="Featured on" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:18px;margin:36px auto 14px;padding:28px 24px;border:1px solid #d8d2c4;border-radius:20px;background:rgba(255,255,255,.55)">
+          <a href="https://findly.tools/rizzbase?utm_source=rizzbase&utm_medium=badge" target="_blank" rel="noopener noreferrer"><img src="https://findly.tools/badges/findly-tools-badge-light.svg" alt="Featured on Findly.tools" width="175" height="55" /></a>
+          <a href="https://startupfa.me/s/rizzbase?utm_source=rizzbase.tech" target="_blank" rel="noopener noreferrer"><img src="https://startupfa.me/badges/featured-badge-light.webp" alt="Rizzbase - Featured on Startup Fame" width="171" height="54" /></a>
+          <a href="https://greateststartups.com/?ref=rizzbase.tech" target="_blank" rel="noopener noreferrer"><img src="https://greateststartups.com/api/badge/rizzbase.tech" alt="Featured on GreatestStartups" width="220" height="48" /></a>
+          <a href="https://shiporsleep.com/" target="_blank" rel="noopener noreferrer"><img src="https://shiporsleep.com/badges/listed-on-shiporsleep.svg" alt="Listed on ShipOrSleep" width="190" height="56" loading="lazy" /></a>
+          <a href="https://findtoolfor.com/projects/rizzbase?utm_source=badge" target="_blank" rel="noopener noreferrer"><img src="https://findtoolfor.com/findtoolfor/images/badges/featured-on-light.svg" alt="Featured on Find Tool For" width="150" height="44" loading="lazy" /></a>
+          <a href="https://domainrank.app" target="_blank" rel="noopener noreferrer"><img src="https://domainrank.app/api/badge/rizzbase.tech?style=normal&theme=light" alt="rizzbase.tech Domain Rating" width="234" height="52" loading="lazy" /></a>
+        </footer>
       </main>
     </div>
     <script type="module" src="/src/main.tsx"></script>

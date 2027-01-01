@@ -167,6 +167,33 @@ code, pre, kbd { font-family: "IBM Plex Mono", ui-monospace, monospace; }
 .big-banner small { padding: 6px 8px; display: inline-block; margin-bottom: 16px; color: #F4F4F3; background: #0B0F0E; border-radius: 3px; font-size: 9px; font-weight: 700; }.big-banner h2 { font-size: clamp(34px, 4.4vw, 60px); }.big-banner h2 span { color: #22957E; }
 footer { min-height: 130px; padding: 30px max(28px, calc((100vw - 1208px) / 2)); display: flex; align-items: center; justify-content: space-between; gap: 30px; color: #F4F4F3; background: #0B0F0E; border-top: 1px solid #29342F; }
 footer p { margin: 0; font-size: 10px; } footer > div { display: flex; align-items: center; gap: 24px; font-size: 10px; } footer > div span { color: #38BFA2; font-weight: 700; }
+footer { flex-wrap: wrap; }
+footer .footer-badges { flex-basis: 100%; }
+footer .footer-badges{margin:36px auto 14px;padding:10px 0;overflow:hidden;width:100%;min-width:0;max-width:100%;box-sizing:border-box;-webkit-mask-image:linear-gradient(90deg,transparent,#000 48px,#000 calc(100% - 48px),transparent);mask-image:linear-gradient(90deg,transparent,#000 48px,#000 calc(100% - 48px),transparent);}
+  footer .footer-badges-track{display:flex;width:max-content;animation:footer-badge-roll 30s linear infinite;will-change:transform;}
+  footer .footer-badges:hover .footer-badges-track,footer .footer-badges:focus-within .footer-badges-track,footer .footer-badges:active .footer-badges-track{animation-play-state:paused;}
+  footer .footer-badges-group{display:flex;align-items:center;gap:18px;padding-right:18px;flex:none;}
+  @keyframes footer-badge-roll{from{transform:translateX(0);}to{transform:translateX(-50%);}}
+  footer .footer-badge{position:relative;display:block;flex:none;width:195px;height:72px;padding:0;border:1px solid var(--line);border-radius:14px;overflow:hidden;line-height:0;background:rgba(255,255,255,.72);box-shadow:0 6px 18px rgba(20,32,28,.06);}
+  [data-theme="dark"] footer .footer-badge{background:rgba(24,32,29,.72);box-shadow:0 6px 18px rgba(0,0,0,.24);}
+  footer .footer-badge:focus-visible{outline:2px solid #38BFA2;outline-offset:3px;}
+  footer .footer-badge img{position:absolute;inset:0;margin:auto;display:block;width:175px;height:55px;max-width:calc(100% - 16px);object-fit:contain;}
+  footer .footer-badge .badge-light{opacity:0;}
+  footer .footer-badge .badge-dark{opacity:1;}
+  footer .footer-badge-startup{width:191px;}
+  footer .footer-badge-startup img{width:171px;height:54px;}
+  footer .footer-badge-greatest{width:240px;}
+  footer .footer-badge-greatest img{width:220px;height:48px;}
+  footer .footer-badge-shiporsleep{width:210px;}
+  footer .footer-badge-shiporsleep img{width:190px;height:56px;}
+  footer .footer-badge-shiporsleep{background:rgba(58,38,22,.55);border-color:rgba(255,179,110,.35);}
+  footer .footer-badge-shiporsleep img{filter:brightness(.9) saturate(.94);}
+  footer .footer-badge-findtoolfor{width:170px;}
+  footer .footer-badge-findtoolfor img{width:150px;height:44px;}
+  footer .footer-badge-domainrank{width:254px;}
+  footer .footer-badge-domainrank img{width:234px;height:52px;}
+  @media (max-width:640px){ footer .footer-badges{margin:28px auto 10px;padding:8px 0;} footer .footer-badges-group{gap:14px;padding-right:14px;} }
+  @media (prefers-reduced-motion:reduce){ footer .footer-badges{overflow-x:auto;-webkit-mask-image:none;mask-image:none;} footer .footer-badges-track{animation:none;} }
 
 /* Product app */
 .app-shell { min-height: 100vh; display: grid; grid-template-columns: 252px 1fr; background: var(--paper); }

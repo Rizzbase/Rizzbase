@@ -18,7 +18,7 @@ import (
 
 // version is the engine release this source tree builds. Release builds
 // override it with -ldflags "-X main.version=<semver>".
-var version = "1.3.0"
+var version = "1.4.0"
 
 const projectFormatVersion = 2
 
@@ -126,6 +126,17 @@ func run(input io.Reader, output io.Writer) error {
 	if req.LockWaitMs < 0 || req.LockWaitMs > 60_000 {
 		return errors.New("lockWaitMs must be between 0 and 60000")
 	}
+	res, err := executeRequest(req)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(output).Encode(res)
+}
+
+// executeRequest runs one operation through the path based APIs. The
+// one shot command and the session command legacy fallback share it.
+func executeRequest(req request) (response, error) {
+	var err error
 	res := response{OK: true}
 	switch req.Operation {
 	case "create":
@@ -163,7 +174,7 @@ func run(input io.Reader, output io.Writer) error {
 		res.Membership = &membership
 	case "sync.membership.update":
 		if req.Membership == nil {
-			return errors.New("sync.membership.update requires a membership manifest")
+			return response{}, errors.New("sync.membership.update requires a membership manifest")
 		}
 		err = core.UpdateProjectMembership(req.Path, req.Passphrase, *req.Membership, time.Duration(req.LockWaitMs)*time.Millisecond)
 	case "sync.operations.merge":
@@ -195,7 +206,7 @@ func run(input io.Reader, output io.Writer) error {
 		err = core.DropProjectIndex(req.Path, req.Passphrase, req.IndexName)
 	case "event.append":
 		if len(req.Data) == 0 || !json.Valid(req.Data) {
-			return errors.New("event.append requires valid JSON data")
+			return response{}, errors.New("event.append requires valid JSON data")
 		}
 		var event core.Event
 		event, err = core.AppendEvent(req.Path, req.Passphrase, req.Kind, req.Source, req.Data, time.Duration(req.LockWaitMs)*time.Millisecond)
@@ -213,7 +224,7 @@ func run(input io.Reader, output io.Writer) error {
 		}
 	case "yap.create":
 		if len(req.Data) == 0 || !json.Valid(req.Data) {
-			return errors.New("yap.create requires valid JSON data")
+			return response{}, errors.New("yap.create requires valid JSON data")
 		}
 		err = core.CreateYap(req.Path, req.Passphrase, req.LobbyID, req.YapID, req.Data, time.Duration(req.LockWaitMs)*time.Millisecond)
 		if err == nil {
@@ -234,7 +245,7 @@ func run(input io.Reader, output io.Writer) error {
 		}
 	case "yap.update":
 		if len(req.Data) == 0 || !json.Valid(req.Data) {
-			return errors.New("yap.update requires valid JSON data")
+			return response{}, errors.New("yap.update requires valid JSON data")
 		}
 		err = core.UpdateYap(req.Path, req.Passphrase, req.LobbyID, req.YapID, req.Data, time.Duration(req.LockWaitMs)*time.Millisecond)
 		if err == nil {
@@ -244,7 +255,7 @@ func run(input io.Reader, output io.Writer) error {
 		err = core.DeleteYap(req.Path, req.Passphrase, req.LobbyID, req.YapID, time.Duration(req.LockWaitMs)*time.Millisecond)
 	case "relation.schema.set":
 		if req.Schema == nil {
-			return errors.New("relation.schema.set requires schema")
+			return response{}, errors.New("relation.schema.set requires schema")
 		}
 		var schema core.RelationalSchema
 		schema, err = core.SetRelationalSchema(req.Path, req.Passphrase, *req.Schema, time.Duration(req.LockWaitMs)*time.Millisecond)
@@ -291,7 +302,7 @@ func run(input io.Reader, output io.Writer) error {
 		res.Buckets, err = core.DownsampleTimeSeries(req.Path, req.Passphrase, req.TimeSeriesID, req.TimeSeriesQuery)
 	case "timeseries.prune":
 		if req.Before == nil {
-			return errors.New("timeseries.prune requires before")
+			return response{}, errors.New("timeseries.prune requires before")
 		}
 		var pruned int
 		pruned, err = core.PruneTimeSeries(req.Path, req.Passphrase, req.TimeSeriesID, *req.Before, time.Duration(req.LockWaitMs)*time.Millisecond)
@@ -299,12 +310,12 @@ func run(input io.Reader, output io.Writer) error {
 			res.Pruned = &pruned
 		}
 	default:
-		return errors.New("unsupported engine operation")
+		return response{}, errors.New("unsupported engine operation")
 	}
 	if err != nil {
-		return err
+		return response{}, err
 	}
-	return json.NewEncoder(output).Encode(res)
+	return res, nil
 }
 
 func main() {
@@ -325,10 +336,14 @@ func runCommand(args []string, input io.Reader, output, errorOutput io.Writer) i
 	if len(args) == 1 && args[0] == "--help" {
 		fmt.Fprintln(output, "Usage: rizzbase < request.json")
 		fmt.Fprintln(output, "       rizzbase --version")
+		fmt.Fprintln(output, "       rizzbase session")
 		return 0
 	}
+	if len(args) == 1 && args[0] == "session" {
+		return runSession(input, output)
+	}
 	if len(args) != 0 {
-		fmt.Fprintln(errorOutput, "Usage: rizzbase < request.json (or rizzbase --version)")
+		fmt.Fprintln(errorOutput, "Usage: rizzbase < request.json (or rizzbase --version, or rizzbase session)")
 		return 2
 	}
 	if err := run(input, output); err != nil {

@@ -188,6 +188,20 @@ export function buildSentryEvent(
   };
 }
 
+export async function isExpectedGatedResponse(
+  response: Response
+): Promise<boolean> {
+  if (response.status !== 503) return false;
+  try {
+    const body = (await response.clone().json()) as {
+      error?: { code?: unknown };
+    };
+    return body?.error?.code === "PASSPORT_GATED";
+  } catch {
+    return false;
+  }
+}
+
 export async function captureSentryError(
   config: SentryConfig,
   error: unknown,

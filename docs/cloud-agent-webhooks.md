@@ -1,6 +1,6 @@
 # Agent keys, webhooks and sealed change feed
 
-Rizzbase Cloud stays early access testing. The server stores ciphertext and routing metadata only.
+Rizzbase Cloud is open now. The server stores ciphertext and routing metadata only.
 
 ## Scoped agent keys
 

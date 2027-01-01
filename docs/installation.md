@@ -126,12 +126,12 @@ workflow identity; the manifest in turn hashes all platform binaries.
 For an independent build policy, build the engine from source, inspect it, and
 set the SDK's `binaryPath` (Node.js), `binary_path` (Python), or
 `WithBinaryPath` (Go) to that executable. A source build reports the current
-engine release version, `1.3.0`. To stamp a different version, pass it at
+engine release version, `1.4.0`. To stamp a different version, pass it at
 build time:
 
 ```sh
 cd engine
-go build -ldflags="-X main.version=1.3.0" -o ~/.rizzbase/bin/rizzbase ./cmd/rizzbase
+go build -ldflags="-X main.version=1.4.0" -o ~/.rizzbase/bin/rizzbase ./cmd/rizzbase
 ```
 
 ## SDK binary selection
@@ -152,12 +152,12 @@ their own setup flow:
 
 ```ts
 import { installEngine } from "rizzbase";
-const binaryPath = await installEngine(); // latest, or { version: "1.3.0" }
+const binaryPath = await installEngine(); // latest, or { version: "1.4.0" }
 ```
 
 ```python
 from rizzbase import install_engine
-binary_path = install_engine()  # latest, or version="1.3.0"
+binary_path = install_engine()  # latest, or version="1.4.0"
 ```
 
 ```go

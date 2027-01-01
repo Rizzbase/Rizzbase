@@ -646,3 +646,834 @@ blockquote p:first-child {
 .studio-import pre{white-space:pre-wrap;background:rgba(0,0,0,.05);border-radius:12px;padding:12px}
 .studio-import button{border:0;border-radius:999px;padding:10px 18px;margin-right:8px;font-weight:800;cursor:pointer;background:#0d1512;color:#fff}
 @media(max-width:640px){.studio-mode-switcher button{flex:1}.studio-import{padding:16px}}
+
+/* Cloud compact glass pass 2026-12-28. Paul phone audit: sidebar was
+   not findable on mobile, spacing ran too large, cards read big and
+   fat, and the liquid glass had faded toward flat white. This layer
+   sits last so it wins: tighter rhythm on every cloud page, a labelled
+   Menu button opening the grouped sidebar drawer from the left on
+   smaller screens, and glass with real depth and sheen again. Bottom
+   edge light stays restrained, dark edges stay calm. Presentation
+   only: routes, data, auth and billing are untouched. */
+
+/* Stronger liquid glass material for cloud surfaces. */
+.cloud-page .cloud-panel,
+.cloud-page .cloud-meter,
+.cloud-page .cloud-key-box,
+.cloud-page .data-panel,
+.cloud-topbar,
+.cloud-rail,
+.cloud-menu {
+  background-image: var(--liquid-sheen), var(--glass-fill);
+  background-size: 250% 250%, 100% 100%, 100% 100%, 100% 100%;
+  background-position: 120% 0, 0 0, 0 0, 0 0;
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    inset 1px 0 0 rgba(255, 255, 255, 0.55),
+    inset -1px 0 0 rgba(0, 169, 157, 0.14),
+    inset 0 -1px 0 rgba(17, 22, 19, 0.05),
+    inset 0 16px 30px rgba(255, 255, 255, 0.34),
+    0 18px 42px rgba(0, 120, 110, 0.18),
+    0 3px 12px rgba(17, 22, 19, 0.07);
+  -webkit-backdrop-filter: blur(20px) saturate(180%) brightness(1.05);
+  backdrop-filter: blur(20px) saturate(180%) brightness(1.05);
+}
+html[data-theme="dark"] .cloud-page .cloud-panel,
+html[data-theme="dark"] .cloud-page .cloud-meter,
+html[data-theme="dark"] .cloud-page .cloud-key-box,
+html[data-theme="dark"] .cloud-page .data-panel,
+html[data-theme="dark"] .cloud-topbar,
+html[data-theme="dark"] .cloud-rail,
+html[data-theme="dark"] .cloud-menu {
+  border-color: rgba(255, 255, 255, 0.26);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.30),
+    inset 1px 0 0 rgba(255, 255, 255, 0.10),
+    inset -1px 0 0 rgba(47, 216, 196, 0.14),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.34),
+    inset 0 16px 30px rgba(255, 255, 255, 0.05),
+    0 18px 42px rgba(0, 0, 0, 0.50),
+    0 3px 12px rgba(0, 0, 0, 0.34);
+}
+.cloud-page .cloud-project,
+.cloud-page .cloud-key-row,
+.cloud-page .admin-row,
+.cloud-page .admin-stat,
+.cloud-page .cloud-usage-stat {
+  background-image: var(--liquid-sheen), var(--glass-fill-soft);
+  background-size: 250% 250%, 100% 100%, 100% 100%, 100% 100%;
+  background-position: 120% 0, 0 0, 0 0, 0 0;
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 10px 20px rgba(255, 255, 255, 0.26),
+    inset 0 -1px 0 rgba(17, 22, 19, 0.04),
+    0 12px 28px rgba(0, 120, 110, 0.13),
+    0 2px 8px rgba(17, 22, 19, 0.05);
+  -webkit-backdrop-filter: blur(16px) saturate(175%) brightness(1.04);
+  backdrop-filter: blur(16px) saturate(175%) brightness(1.04);
+}
+html[data-theme="dark"] .cloud-page .cloud-project,
+html[data-theme="dark"] .cloud-page .cloud-key-row,
+html[data-theme="dark"] .cloud-page .admin-row,
+html[data-theme="dark"] .cloud-page .admin-stat,
+html[data-theme="dark"] .cloud-page .cloud-usage-stat {
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 10px 20px rgba(255, 255, 255, 0.04),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.30),
+    0 12px 28px rgba(0, 0, 0, 0.44),
+    0 2px 8px rgba(0, 0, 0, 0.30);
+}
+.cloud-page .cloud-panel:hover,
+.cloud-page .cloud-meter:hover {
+  background-position: -40% 0, 0 0, 0 0, 0 0;
+}
+.cloud-page .cloud-panel,
+.cloud-page .cloud-meter {
+  transition: background-position 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Compact rhythm: page, heading, cards, rows, forms, buttons. */
+.cloud-wrap {
+  gap: 14px;
+  padding: 18px 20px 56px;
+}
+.cloud-heading .cloud-kicker {
+  padding: 6px 11px;
+  font-size: 11px;
+}
+.cloud-heading h1 {
+  font-size: clamp(34px, 4.4vw, 48px);
+  margin-top: 12px;
+}
+.cloud-heading p {
+  font-size: 14.5px;
+  line-height: 1.55;
+  margin: 8px 0 2px;
+}
+.cloud-page .cloud-panel,
+.cloud-page .cloud-meter {
+  padding: 18px;
+  border-radius: 20px;
+}
+.cloud-panel .card-title {
+  padding-bottom: 10px;
+  font-size: 14px;
+}
+.cloud-usage {
+  gap: 14px;
+}
+.cloud-meter-head b {
+  font-size: 17px;
+}
+.cloud-meter-track {
+  height: 10px;
+  margin-top: 10px;
+}
+.cloud-usage .cloud-actions {
+  padding: 0;
+}
+.cloud-page .btn {
+  min-height: 46px;
+  padding: 11px 22px;
+  font-size: 14px;
+}
+.cloud-page .cloud-btn {
+  min-height: 42px;
+  padding: 0 16px;
+}
+.cloud-page .cloud-project,
+.cloud-page .cloud-key-row,
+.cloud-page .admin-row {
+  padding: 14px 16px;
+  margin-bottom: 8px;
+  border-radius: 18px;
+}
+.cloud-page .admin-stat,
+.cloud-page .cloud-usage-stat {
+  padding: 14px 16px;
+  border-radius: 18px;
+}
+.cloud-usage-stat b {
+  font-size: clamp(22px, 2.6vw, 32px);
+}
+.cloud-row {
+  padding: 12px 16px;
+}
+.cloud-picker,
+.cloud-form,
+.cloud-actions {
+  padding: 14px 16px;
+  gap: 10px;
+}
+.cloud-picker select,
+.cloud-form input,
+.cloud-page input,
+.cloud-page select {
+  min-height: 46px;
+}
+.cloud-code {
+  margin: 0 16px;
+  padding: 12px 14px;
+}
+.cloud-info {
+  margin: 12px 16px 0;
+  padding: 12px 14px;
+}
+.cloud-empty {
+  padding: 18px 16px;
+  border-radius: 16px;
+}
+.cloud-steps {
+  gap: 10px;
+  padding: 14px;
+}
+.cloud-steps li {
+  padding: 12px;
+  border-radius: 14px;
+}
+.cloud-first-run {
+  margin-bottom: 14px;
+}
+.domain-search {
+  padding: 14px 0 2px;
+  gap: 10px;
+}
+.domain-search input,
+.domain-search .cloud-btn {
+  min-height: 48px;
+}
+.domain-form {
+  padding: 14px 0 2px;
+}
+.domain-grid {
+  gap: 10px;
+}
+.domain-subtitle {
+  margin-top: 16px;
+}
+.cloud-editor-heading h1 {
+  font-size: clamp(36px, 5vw, 56px);
+}
+.cloud-editor-grid,
+.cloud-editor-main,
+.cloud-editor-form {
+  gap: 14px;
+}
+.cloud-usage-grid {
+  gap: 12px;
+}
+.cloud-usage-two {
+  gap: 18px;
+}
+.cloud-table th,
+.cloud-table td {
+  padding: 10px 12px;
+}
+
+/* Slim top bar. Inline nav pills never render: the rail owns desktop,
+   the labelled Menu button owns smaller screens. */
+.cloud-topbar {
+  max-width: 1080px;
+  margin: 12px auto 0;
+  padding: 8px 10px 8px 16px;
+  border-radius: 20px;
+  min-height: 56px;
+  box-sizing: border-box;
+}
+.cloud-topbar .logo img {
+  width: 118px;
+}
+.cloud-topbar-actions {
+  gap: 8px;
+}
+.cloud-nav-inline {
+  display: none !important;
+}
+.cloud-menu-toggle {
+  width: auto;
+  min-width: 46px;
+  height: 42px;
+  padding: 0 14px;
+  gap: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 850;
+  letter-spacing: 0.02em;
+}
+.cloud-menu-toggle svg {
+  width: 19px;
+  height: 19px;
+  flex: none;
+}
+.cloud-menu-label {
+  line-height: 1;
+}
+@media (min-width: 1180px) {
+  .cloud-topbar {
+    margin-top: 16px;
+  }
+  .cloud-wrap {
+    padding-top: 18px;
+  }
+  .cloud-rail-item {
+    min-height: 40px;
+  }
+  .cloud-rail-group {
+    margin-bottom: 12px;
+  }
+}
+@media (max-width: 1179px) {
+  .cloud-menu-shell {
+    display: block;
+  }
+  .cloud-email {
+    display: none;
+  }
+}
+
+/* Mobile and tablet: sidebar drawer from the left, compact cards. */
+@media (max-width: 720px) {
+  .cloud-topbar {
+    margin: 10px 12px 0;
+    padding: 7px 8px 7px 14px;
+    min-height: 54px;
+    border-radius: 18px;
+  }
+  .cloud-topbar .logo img {
+    width: 104px;
+  }
+  .cloud-wrap {
+    padding: 14px 12px calc(32px + env(safe-area-inset-bottom));
+    gap: 12px;
+  }
+  .cloud-heading h1 {
+    font-size: 32px;
+    margin-top: 10px;
+  }
+  .cloud-heading p {
+    font-size: 14px;
+    margin: 7px 0 0;
+  }
+  .cloud-page .cloud-panel,
+  .cloud-page .cloud-meter {
+    padding: 15px;
+    border-radius: 18px;
+  }
+  .cloud-usage {
+    gap: 12px;
+  }
+  .cloud-page .cloud-project,
+  .cloud-page .cloud-key-row,
+  .cloud-page .admin-row,
+  .cloud-page .admin-stat,
+  .cloud-page .cloud-usage-stat {
+    padding: 13px 14px;
+    border-radius: 16px;
+  }
+  .cloud-row {
+    padding: 11px 14px;
+  }
+  .cloud-picker,
+  .cloud-form,
+  .cloud-actions {
+    padding: 12px 14px;
+  }
+  .cloud-project-actions .cloud-btn,
+  .cloud-row-actions .cloud-btn {
+    min-height: 44px;
+  }
+  .cloud-menu {
+    top: 0;
+    left: 0;
+    right: auto;
+    bottom: 0;
+    width: min(320px, 86vw);
+    max-height: none;
+    height: 100dvh;
+    border-radius: 0 24px 24px 0;
+    padding: 16px 12px calc(16px + env(safe-area-inset-bottom));
+    animation: cloudSidebarIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+    transform-origin: center left;
+  }
+  .cloud-menu.menu-closing {
+    animation: cloudSidebarOut 0.2s ease both;
+  }
+  @keyframes cloudSidebarIn {
+    from { opacity: 0; transform: translateX(-48px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes cloudSidebarOut {
+    from { opacity: 1; transform: none; }
+    to { opacity: 0; transform: translateX(-40px); }
+  }
+  .cloud-menu-item {
+    min-height: 48px;
+    padding: 7px 12px;
+  }
+  .cloud-menu-group {
+    margin-bottom: 8px;
+  }
+  .cloud-editor-heading h1 {
+    font-size: clamp(32px, 10vw, 44px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cloud-page .cloud-panel,
+  .cloud-page .cloud-meter {
+    transition: none;
+  }
+  .cloud-menu,
+  .cloud-menu.menu-closing {
+    animation: none;
+  }
+}
+
+/* Entire UI compact pass 2026-12-28, second half: public site, docs
+   and auth join the cloud rhythm. Hero and section spacing come down,
+   cards slim, glass depth returns on public surfaces too. */
+.cloud-wrap,
+.cloud-usage,
+.cloud-editor-grid,
+.cloud-editor-main,
+.cloud-editor-form,
+.cloud-usage-grid,
+.cu-stats {
+  align-content: start;
+}
+.cloud-wrap > .micro-reveal {
+  align-self: start;
+  width: 100%;
+  min-width: 0;
+}
+.cloud-panel .cloud-form,
+.cloud-panel .cloud-picker,
+.cloud-panel .cloud-actions,
+.cloud-panel .cloud-create {
+  padding-left: 0;
+  padding-right: 0;
+}
+.cloud-panel .cloud-row {
+  padding-left: 2px;
+  padding-right: 2px;
+}
+.cloud-panel .cloud-code,
+.cloud-panel .cloud-info {
+  margin-left: 0;
+  margin-right: 0;
+}
+.cloud-create {
+  padding-top: 12px;
+  padding-bottom: 2px;
+  gap: 10px;
+}
+.cloud-create > input,
+.cloud-create > select {
+  flex: 1 1 190px;
+  height: 48px;
+  min-height: 48px;
+}
+.cloud-create label > input,
+.cloud-create label > select {
+  height: 48px;
+  min-height: 48px;
+}
+@media (min-width: 1180px) {
+  .cloud-topbar {
+    min-height: 50px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+}
+@media (max-width: 760px) {
+  .cloud-create {
+    flex-direction: column;
+  }
+  .cloud-create > input,
+  .cloud-create > select {
+    flex: none;
+    width: 100%;
+  }
+}
+
+/* Public glass surfaces: same depth and sheen as cloud. */
+.glass-site .nav,
+.glass-site .panel,
+.glass-site .bento .cell,
+.glass-site .dev-copy,
+.glass-site .dev-code,
+.glass-site .sdk,
+.glass-site .limit,
+.glass-site .plan,
+.glass-site .sec-item,
+.glass-site .feature-card,
+.glass-site .sp-cards .cell,
+.glass-site .proof .stat,
+.glass-site .docs-side,
+.glass-site .doc-body,
+.glass-site .policy,
+.glass-site .foot,
+.auth-card {
+  background-image: var(--liquid-sheen), var(--glass-fill);
+  background-size: 250% 250%, 100% 100%, 100% 100%, 100% 100%;
+  background-position: 120% 0, 0 0, 0 0, 0 0;
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    inset 1px 0 0 rgba(255, 255, 255, 0.55),
+    inset -1px 0 0 rgba(0, 169, 157, 0.14),
+    inset 0 -1px 0 rgba(17, 22, 19, 0.05),
+    inset 0 16px 30px rgba(255, 255, 255, 0.34),
+    0 18px 42px rgba(0, 120, 110, 0.18),
+    0 3px 12px rgba(17, 22, 19, 0.07);
+  -webkit-backdrop-filter: blur(20px) saturate(180%) brightness(1.05);
+  backdrop-filter: blur(20px) saturate(180%) brightness(1.05);
+}
+html[data-theme="dark"] .glass-site .nav,
+html[data-theme="dark"] .glass-site .panel,
+html[data-theme="dark"] .glass-site .bento .cell,
+html[data-theme="dark"] .glass-site .dev-copy,
+html[data-theme="dark"] .glass-site .dev-code,
+html[data-theme="dark"] .glass-site .sdk,
+html[data-theme="dark"] .glass-site .limit,
+html[data-theme="dark"] .glass-site .plan,
+html[data-theme="dark"] .glass-site .sec-item,
+html[data-theme="dark"] .glass-site .feature-card,
+html[data-theme="dark"] .glass-site .sp-cards .cell,
+html[data-theme="dark"] .glass-site .proof .stat,
+html[data-theme="dark"] .glass-site .docs-side,
+html[data-theme="dark"] .glass-site .doc-body,
+html[data-theme="dark"] .glass-site .policy,
+html[data-theme="dark"] .glass-site .foot,
+html[data-theme="dark"] .auth-card {
+  border-color: rgba(255, 255, 255, 0.26);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.30),
+    inset 1px 0 0 rgba(255, 255, 255, 0.10),
+    inset -1px 0 0 rgba(47, 216, 196, 0.14),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.34),
+    inset 0 16px 30px rgba(255, 255, 255, 0.05),
+    0 18px 42px rgba(0, 0, 0, 0.50),
+    0 3px 12px rgba(0, 0, 0, 0.34);
+}
+
+/* Public rhythm: nav, hero, sections, cards, docs, footer, auth. */
+.glass-site .nav-shell {
+  top: 12px;
+}
+.glass-site .nav {
+  min-height: 54px;
+  padding: 6px 8px 6px 14px;
+}
+.glass-site .brand-mark {
+  width: 34px;
+  height: 34px;
+}
+.glass-site .hero {
+  padding: 128px 0 24px;
+}
+.glass-site .hero h1 {
+  font-size: clamp(42px, 6.4vw, 76px);
+  margin-top: 22px;
+}
+.glass-site .sub {
+  margin-top: 18px;
+  font-size: 16.5px;
+  line-height: 1.6;
+}
+.glass-site .hero-actions {
+  margin-top: 26px;
+  gap: 10px;
+}
+.glass-site .btn {
+  min-height: 48px;
+  padding: 12px 22px;
+}
+.glass-site .hero-note {
+  margin-top: 12px;
+}
+.glass-site .stage {
+  margin-top: 44px;
+}
+.glass-site .panel {
+  border-radius: 30px;
+  padding: 12px;
+}
+.glass-site section {
+  padding-top: 76px;
+}
+.glass-site h2 {
+  font-size: clamp(32px, 4.2vw, 46px);
+  margin-top: 14px;
+}
+.glass-site .sec-sub {
+  margin-top: 12px;
+  font-size: 15.5px;
+}
+.glass-site .bento,
+.glass-site .dev,
+.glass-site .sec-grid,
+.glass-site .limits,
+.glass-site .plans,
+.glass-site .faq {
+  margin-top: 30px;
+  gap: 12px;
+}
+.glass-site .bento .cell,
+.glass-site .plan,
+.glass-site .limit,
+.glass-site .sp-cards .cell {
+  padding: 22px;
+  border-radius: 24px;
+}
+.glass-site .dev-copy {
+  padding: 24px 22px;
+}
+.glass-site .sdk-banner {
+  margin-top: 30px;
+  padding: 24px;
+}
+.glass-site .sec-main {
+  padding: 26px 24px;
+}
+.glass-site .sec-item {
+  padding: 18px 20px;
+}
+.glass-site .honest {
+  padding: 16px 20px;
+}
+.glass-site .plan .price {
+  font-size: 38px;
+}
+.glass-site .plan ul {
+  margin: 14px 0 18px;
+}
+.glass-site details.faq-item {
+  padding: 2px 20px;
+  border-radius: 18px;
+}
+.glass-site details.faq-item summary {
+  padding: 14px 0;
+  font-size: 16px;
+}
+.glass-site details.faq-item p {
+  padding-bottom: 16px;
+}
+.glass-site .final {
+  margin-top: 76px;
+  padding: 48px 24px;
+  border-radius: 32px;
+}
+.glass-site footer {
+  padding: 40px 0 30px;
+}
+.glass-site .foot {
+  padding: 18px 20px;
+}
+.glass-site .docs-grid {
+  margin-top: 24px;
+  gap: 12px;
+}
+.glass-site .docs-side {
+  top: 82px;
+  padding: 12px;
+  border-radius: 20px;
+}
+.glass-site .docs-side a {
+  padding: 8px 11px;
+  min-height: 38px;
+  font-size: 13.5px;
+}
+.glass-site .doc-body {
+  padding: 28px 30px;
+  border-radius: 24px;
+}
+.glass-site .doc-body h3 {
+  margin-top: 22px;
+}
+.glass-site .policy {
+  margin-top: 24px;
+  padding: 28px 30px;
+  border-radius: 24px;
+}
+.auth-card {
+  padding: 30px 30px 24px;
+  border-radius: 24px;
+}
+.auth-badge {
+  margin-bottom: 16px;
+  padding: 6px 11px;
+}
+.auth-card h1 {
+  font-size: clamp(34px, 5vw, 44px);
+}
+.auth-card > p {
+  margin: 12px 0 18px;
+  font-size: 15px;
+}
+.auth-page input {
+  min-height: 48px;
+}
+.auth-page .btn {
+  min-height: 48px;
+  padding: 12px 22px;
+}
+@media (max-width: 640px) {
+  .glass-site .nav-shell {
+    top: 10px;
+    padding: 0 10px;
+  }
+  .glass-site .nav {
+    min-height: 52px;
+    padding: 5px 6px 5px 12px;
+  }
+  .glass-site .hero {
+    padding: 104px 18px 20px;
+  }
+  .glass-site .hero h1 {
+    font-size: 42px;
+    margin-top: 18px;
+  }
+  .glass-site .sub {
+    font-size: 15.5px;
+    margin-top: 14px;
+  }
+  .glass-site .stage {
+    margin-top: 32px;
+  }
+  .glass-site section {
+    padding-top: 52px;
+  }
+  .glass-site .bento,
+  .glass-site .dev,
+  .glass-site .sec-grid,
+  .glass-site .limits,
+  .glass-site .plans,
+  .glass-site .faq {
+    margin-top: 22px;
+  }
+  .glass-site .bento .cell,
+  .glass-site .plan,
+  .glass-site .limit,
+  .glass-site .sp-cards .cell {
+    padding: 18px;
+    border-radius: 20px;
+  }
+  .glass-site .dev-copy,
+  .glass-site .sdk-banner,
+  .glass-site .sec-main {
+    padding: 20px 18px;
+  }
+  .glass-site .final {
+    margin-top: 52px;
+    padding: 36px 20px;
+  }
+  .glass-site .doc-body,
+  .glass-site .policy {
+    padding: 20px 18px;
+    border-radius: 20px;
+  }
+  .auth-card {
+    padding: 24px 20px 20px;
+  }
+  .auth-card h1 {
+    font-size: 34px;
+  }
+}
+
+/* Cloud and auth sections are dashboard blocks, not marketing
+   sections: the global section top padding must not inflate them. */
+.cloud-page section,
+.auth-page section,
+.app-shell section {
+  padding-top: 0;
+}
+
+/* Themed canvas: the html element itself must carry the page colour.
+   Without it, the cloud topbar top margin collapses through the page
+   and exposes the default white canvas as a bar above the header in
+   dark mode, and mobile overscroll flashes white in both themes. */
+html {
+  background-color: #fff7e9;
+  overscroll-behavior-y: none;
+}
+html[data-theme="dark"] {
+  background-color: #090d0b;
+}
+body {
+  overscroll-behavior-y: none;
+}
+
+/* Header gap as page padding, never a collapsing topbar margin, so
+   the themed page background fills the strip above the header. */
+.cloud-page {
+  padding-top: 12px;
+}
+.cloud-page .cloud-topbar {
+  margin-top: 0;
+}
+@media (min-width: 1180px) {
+  .cloud-page {
+    padding-top: 16px;
+  }
+}
+@media (max-width: 720px) {
+  .cloud-page {
+    padding-top: calc(10px + env(safe-area-inset-top, 0px));
+  }
+}
+
+
+/* Cloud UX audit fixes 2026-12-31. */
+.auth-inline-link {
+  color: var(--teal, #00796f);
+  font: inherit;
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  padding: 10px 2px;
+  min-height: 44px;
+}
+.auth-show-password { align-self: flex-start; margin-top: -6px; }
+.auth-start-again { align-self: center; }
+.auth-mfa-account { margin: 0 0 4px; }
+.auth-char-count { display: block; text-align: right; opacity: 0.65; font-size: 12px; margin-top: 4px; }
+.auth-page textarea,
+.cloud-page textarea {
+  background: var(--glass-fill-soft, rgba(255, 255, 255, 0.55));
+  color: inherit;
+  border-radius: 14px;
+  padding: 12px 14px;
+  box-sizing: border-box;
+}
+html[data-theme="dark"] .auth-page textarea,
+html[data-theme="dark"] .cloud-page textarea {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f2f7f4;
+}
+.auth-page textarea::placeholder,
+.cloud-page textarea::placeholder { color: var(--text-faint, #5c6b64); opacity: 1; }
+html[data-theme="dark"] .auth-page textarea::placeholder,
+html[data-theme="dark"] .cloud-page textarea::placeholder { color: rgba(242, 247, 244, 0.62); }
+.cloud-nav-inline-always { display: inline-flex !important; }
+.cloud-status { width: fit-content; max-width: 100%; }
+.cloud-menu {
+  background-color: rgba(255, 250, 238, 0.94);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(28px) saturate(180%);
+}
+html[data-theme="dark"] .cloud-menu { background-color: rgba(10, 18, 15, 0.95); }
+@media (min-width: 1180px) {
+  .cloud-rail-item { min-height: 36px; }
+  .cloud-rail-group { margin-bottom: 8px; }
+  .cloud-rail-toggle { width: 44px; height: 44px; }
+}

@@ -6,7 +6,7 @@
 
 <p align="center"><strong>The database that never phones home.</strong><br/>
 Your database. Your device. Your keys.<br/>
-Local encrypted document database. V1 is one encrypted file, local use needs no account and no server, and optional cloud features are separate and gated.</p>
+Local encrypted document database. V1 is one encrypted file, local use needs no account and no server, and Rizzbase Cloud is open now and optional.</p>
 
 <p align="center">
   <a href="https://rizzbase.tech"><strong>Try the live playground</strong></a> ·
@@ -24,9 +24,9 @@ npm install rizzbase
 
 AES 256 GCM with PBKDF2 HMAC SHA256 at 600,000 rounds. Wrong passphrase fails closed. There is no recovery back door.
 
-> Version honesty: published Node and Python packages are 1.3.0. Newer main branch features, including relational constraints and encrypted time series, land in the next SDK release and are not promised in 1.3.0 installs.
+> Version honesty: engine v1.4.0 is the latest release and Node rizzbase 1.4.0 is live on npm, carrying relational schemas, constraints, joins, grouped aggregates and encrypted time series. Python on PyPI remains 1.3.0 until its next registry release.
 
-> Cloud sync, storage, roles and auth are built and in gated early access. Apply at [rizzbase.tech/apply](https://rizzbase.tech/apply). Local use needs none of it.
+> Cloud sync, storage, roles and auth are open with free signup at [rizzbase.tech/signup](https://rizzbase.tech/signup). Local use needs none of it.
 
 If this shape fits your app, a star helps other developers find it.
 
@@ -49,11 +49,14 @@ Vocabulary in plain words: a Project is your encrypted database, a Collection is
   sidecar next to the Project (see [Indexes](docs/cli.md#indexes)); general
   multi-request transactions are not available. A bounded atomic Collection and Document batch API is available, with Lobby and Yap kept as aliases.
 
-**Positioning:** if you need SQL, joins, or relational constraints, use
-SQLite. If you need SQL with transparent encryption, use SQLCipher. Choose
-Rizzbase for encrypted personal and offline JSON data in one local Project,
-with no account and no server. See the honest
-[comparison with SQLite and SQLCipher](docs/comparison.md).
+**Positioning:** choose SQLite for mature SQL, ad hoc queries, plain local
+speed and decades of tooling. Choose SQLCipher for that same SQL world with
+transparent encryption. Choose Rizzbase when an offline business app needs
+schemas, required and unique fields, foreign keys, named relations, inner
+and left joins and grouped aggregates inside one encrypted file, with no
+account and no server. Queries still decrypt and scan in memory and writes
+still rewrite the file, so plain SQLite wins many plain local query shapes.
+See the honest [comparison with SQLite and SQLCipher](docs/comparison.md).
 
 The Go engine and CLI, official TypeScript/Node.js, Python, and Go SDKs support
 V1 Projects and V2 paged-storage preview, including migration and streaming
@@ -63,10 +66,9 @@ JSON backups remain plaintext with a 64 MiB limit. See [V2 storage](docs/format-
 The React web preview uses sample data. The separate Wails Studio app works
 with real local Projects.
 
-Rizzbase Cloud adds encrypted sync, storage, roles and auth in gated early
-access ahead of the 1 January 2027 launch. The server stores ciphertext
-only. See the [cloud overview](cloud/README.md) and apply at
-[rizzbase.tech/apply](https://rizzbase.tech/apply).
+Rizzbase Cloud is open now and optional. It adds encrypted sync, storage, roles, auth, project branching, sealed snapshots, point in time restore, preview projects and plain usage metering with free public signup, no application wait. The server stores ciphertext
+only. See the [cloud overview](cloud/README.md) and create a free account at
+[rizzbase.tech/signup](https://rizzbase.tech/signup).
 
 ## Technology stack
 
@@ -197,10 +199,10 @@ try {
   if (!(error instanceof RizzbaseError) || error.code !== "FILE_NOT_FOUND") throw error;
   await db.create("Personal journal");
 }
-const notes = (await db.listLobbies()).find(lobby => lobby.name === "notes")
-  ?? await db.createLobby("notes");
+const notes = (await db.listCollections()).find(collection => collection.name === "notes")
+  ?? await db.createCollection("notes");
 
-await db.createYap(notes.id, `note-${Date.now()}`, {
+await db.createDocument(notes.id, `note-${Date.now()}`, {
   title: "Hello, local storage",
   text: "This is encrypted in my local Project file.",
   createdAt: new Date().toISOString(),
@@ -359,11 +361,23 @@ the imported project before switching applications. See the
   4 GiB, but full-project open and mutations materialize the Project; it is not
   a 4 GiB practical-capacity guarantee. See
   [Project size scaling](docs/project-size-scaling.md).
+- Session mode is explicit opt in. The engine `session` command speaks
+  newline delimited JSON over stdin and stdout: `session.hello`, one
+  `session.unlock` carrying path and passphrase through the pipe only,
+  then ordinary operations without path or passphrase, serially, for one
+  project. Reads serve from the resident project after a snapshot stamp
+  check. V1 writes publish durably before acknowledgement, sealed with
+  the unlock key and a fresh random nonce; format, crypto envelope and
+  the 600,000 round PBKDF2 unlock are unchanged. Idle expiry clears key
+  material and exits. A resident unlocked session raises the value of a
+  compromised application process, so close it when work ends. Doctor,
+  index, sync, import and migrate operations keep the ordinary path
+  based route inside the session process.
 - Performance depends on encrypted Project size; see the
   [measured engine benchmarks](docs/benchmarks.md) before choosing a Lobby
   capacity.
 - Local Projects need no realtime, cloud storage, multi-user access, or
-  remote backup. Cloud is optional and gated. The browser UI remains a sample-data preview; Studio is the
+  remote backup. Cloud is open now and optional. The browser UI remains a sample-data preview; Studio is the
   local desktop interface.
 
 ## Develop this repository
@@ -381,9 +395,10 @@ npx tsc --noEmit --strict --target ES2022 --module Node16 \
 
 Go 1.24+ and Node.js 20+ are required. The SDK's tests build the local Go CLI
 and exercise it using temporary encrypted projects. Binary releases build six
-OS/architecture variants when a matching version tag is pushed. The latest
-engine release is `v1.3.0`. The published Node.js and Python packages are at
-`1.3.0` on npm and PyPI, matching the source tree package metadata.
+OS/architecture variants when a matching version tag is pushed. This source
+tree builds engine `v1.4.0`. The published Node.js package is at `1.4.0` on
+npm. The published Python package remains at `1.3.0` on PyPI until its next
+registry release.
 The Go SDK has no `go.mod` version field; its Go module version is assigned
 through version tags.
 See the [conformance snapshot](conformance/README.md#recorded-v2-conformance-snapshot)

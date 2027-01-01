@@ -126,6 +126,10 @@ func ListTimeSeries(path, passphrase string) ([]TimeSeriesCollection, error) {
 	if err != nil {
 		return nil, err
 	}
+	return listTimeSeries(project), nil
+}
+
+func listTimeSeries(project *Project) []TimeSeriesCollection {
 	collections := []TimeSeriesCollection{}
 	for _, lobby := range project.Lobbies {
 		if meta, ok := decodeTimeSeriesMeta(lobby); ok {
@@ -133,7 +137,7 @@ func ListTimeSeries(path, passphrase string) ([]TimeSeriesCollection, error) {
 		}
 	}
 	sort.Slice(collections, func(i, j int) bool { return collections[i].Name < collections[j].Name })
-	return collections, nil
+	return collections
 }
 
 func DeleteTimeSeries(path, passphrase, collectionID string, lockWait ...time.Duration) error {
@@ -389,6 +393,10 @@ func matchingTimeSeriesPoints(path, passphrase, collectionID string, query TimeS
 	if err != nil {
 		return nil, err
 	}
+	return matchingTimeSeriesPointsInProject(project, collectionID, query)
+}
+
+func matchingTimeSeriesPointsInProject(project *Project, collectionID string, query TimeSeriesQuery) ([]TimeSeriesPoint, error) {
 	lobby, exists := project.Lobbies[collectionID]
 	if !exists {
 		return nil, ErrTimeSeriesNotFound

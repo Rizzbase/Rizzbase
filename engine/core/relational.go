@@ -25,10 +25,10 @@ var (
 )
 
 type ForeignKey struct {
-	Field              string `json:"field"`
-	ReferencedLobbyID  string `json:"referencedLobbyId"`
-	ReferencedField    string `json:"referencedField,omitempty"` // empty or "id" means Yap ID
-	OnDelete           string `json:"onDelete,omitempty"`        // restrict only in this version
+	Field             string `json:"field"`
+	ReferencedLobbyID string `json:"referencedLobbyId"`
+	ReferencedField   string `json:"referencedField,omitempty"` // empty or "id" means Yap ID
+	OnDelete          string `json:"onDelete,omitempty"`        // restrict only in this version
 }
 
 type Relation struct {
@@ -126,12 +126,16 @@ func ListRelationalSchemas(path, passphrase string) ([]RelationalSchema, error) 
 	if err != nil {
 		return nil, err
 	}
+	return listRelationalSchemas(project), nil
+}
+
+func listRelationalSchemas(project *Project) []RelationalSchema {
 	schemas := relationalSchemas(project).Schemas
 	if schemas == nil {
 		schemas = []RelationalSchema{}
 	}
 	sort.Slice(schemas, func(i, j int) bool { return schemas[i].LobbyID < schemas[j].LobbyID })
-	return schemas, nil
+	return schemas
 }
 
 func GetRelationalSchema(path, passphrase, lobbyID string) (RelationalSchema, error) {
@@ -184,6 +188,12 @@ func AggregateYaps(path, passphrase, lobbyID string, options AggregateOptions) (
 	if err != nil {
 		return nil, err
 	}
+	return aggregateYaps(yaps, options, agg)
+}
+
+// aggregateYaps groups already fetched Yaps. Session reads call it with
+// resident Yaps so aggregation pays no unlock or decode again.
+func aggregateYaps(yaps []Yap, options AggregateOptions, agg string) ([]AggregateResult, error) {
 	type bucket struct {
 		group json.RawMessage
 		count int
@@ -264,11 +274,9 @@ func AggregateYaps(path, passphrase, lobbyID string, options AggregateOptions) (
 	return results, nil
 }
 
-func JoinYaps(path, passphrase string, options JoinOptions) ([]JoinRow, error) {
-	project, err := OpenProject(path, passphrase)
-	if err != nil {
-		return nil, err
-	}
+// resolveRelation finds the named relation in the project and validates
+// the join shape. Path and session joins share it.
+func resolveRelation(project *Project, options JoinOptions) (Relation, string, error) {
 	var relation Relation
 	if options.Spec != nil {
 		relation = *options.Spec
@@ -283,26 +291,43 @@ func JoinYaps(path, passphrase string, options JoinOptions) ([]JoinRow, error) {
 			}
 		}
 		if !found {
-			return nil, ErrRelationalSchemaNotFound
+			return Relation{}, "", ErrRelationalSchemaNotFound
 		}
 	}
 	if err := validateRelationShape(relation); err != nil {
-		return nil, err
+		return Relation{}, "", err
 	}
 	joinType := strings.ToLower(strings.TrimSpace(options.Type))
 	if joinType == "" {
 		joinType = "inner"
 	}
 	if joinType != "inner" && joinType != "left" {
-		return nil, ErrInvalidRelationalSchema
+		return Relation{}, "", ErrInvalidRelationalSchema
 	}
 	if options.Offset < 0 {
-		return nil, ErrInvalidRelationalSchema
+		return Relation{}, "", ErrInvalidRelationalSchema
+	}
+	return relation, joinType, nil
+}
+
+func JoinYaps(path, passphrase string, options JoinOptions) ([]JoinRow, error) {
+	project, err := OpenProject(path, passphrase)
+	if err != nil {
+		return nil, err
+	}
+	relation, joinType, err := resolveRelation(project, options)
+	if err != nil {
+		return nil, err
 	}
 	leftYaps, err := QueryYaps(path, passphrase, relation.FromLobbyID, QueryOptions{Where: options.Query.Where, OrderBy: options.Query.OrderBy})
 	if err != nil {
 		return nil, err
 	}
+	return joinYaps(project, relation, joinType, leftYaps, options)
+}
+
+// joinYaps joins already fetched left Yaps against the resident project.
+func joinYaps(project *Project, relation Relation, joinType string, leftYaps []Yap, options JoinOptions) ([]JoinRow, error) {
 	rightLobby, ok := project.Lobbies[relation.ToLobbyID]
 	if !ok {
 		return nil, ErrLobbyNotFound

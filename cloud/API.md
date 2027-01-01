@@ -39,7 +39,7 @@ sent with a browser Origin header receive 403
 5. `PUT /projects/:id/file`. Upload the encrypted project file. The caller sends the version it started from in the `X-Expected-Version` header. If that number matches the stored version, the file is stored and the version moves up by one. If it does not match, the push is refused with status 409 and the code `VERSION_CONFLICT`, and nothing is written.
 6. `POST /keys`. Create an API key for the caller account. The plain key is shown once, in this response only. Only its hash is stored.
 7. `DELETE /keys/:id`. Revoke an API key. The key stops working at once and can never be used again.
-8. `POST /auth/signup`. Create an account. Public after launch. Before 1 January 2027 the server refuses every sign up with 403 `CLOUD_NOT_AVAILABLE`: there is no public sign up, approval creates the account (route 32). `CLOUD_ACCESS_MODE=open` lifts the gate by hand; `CLOUD_LAUNCH_AT` moves the date. The body carries `email` and `password`. The email is trimmed and lowercased before it is stored. On success the answer is 201 with the new user, a dashboard session token under both `key` and `session` (same shape as login, `rzb_sess_` prefix), and the account's first API key, named `Default`, shown once under `defaultKey`. An address that already holds an account gets 409 with the code `FORBIDDEN` (403, role does not allow the action), `EMAIL_ALREADY_REGISTERED`. Bad input gets 400 with `VALIDATION_FAILED`. When the `TURNSTILE_SECRET` secret is set on the Worker, the body must also carry a `turnstileToken` from the Turnstile widget on the sign up form, and the Worker verifies it with Cloudflare before creating anything; when the secret is not set, the check is skipped.
+8. `POST /auth/signup`. Create an account. Public and free since 1 January 2027, with `CLOUD_ACCESS_MODE=open` in production. Turnstile, auth rate limits and free plan quotas still apply. If the gate is forced back to `early_access_only`, signup answers 403 `CLOUD_NOT_AVAILABLE` and approval creates the account (route 32). The body carries `email` and `password`. The email is trimmed and lowercased before it is stored. On success the answer is 201 with the new user, a dashboard session token under both `key` and `session` (same shape as login, `rzb_sess_` prefix), and the account's first API key, named `Default`, shown once under `defaultKey`. An address that already holds an account gets 409 with the code `FORBIDDEN` (403, role does not allow the action), `EMAIL_ALREADY_REGISTERED`. Bad input gets 400 with `VALIDATION_FAILED`. When the `TURNSTILE_SECRET` secret is set on the Worker, the body must also carry a `turnstileToken` from the Turnstile widget on the sign up form, and the Worker verifies it with Cloudflare before creating anything; when the secret is not set, the check is skipped.
 9. `POST /auth/login`. Log in. Public. The body carries `email` and `password`. On success the answer carries the user and a dashboard session token in the same shape as sign up, under both `key` and `session`. Login creates no API key, so the keys list only holds keys created on purpose. The token carries the `rzb_sess_` prefix, works in the `X-Api-Key` header, expires after 30 days, and each login revokes the earlier session, so one live dashboard session exists per account. Only the token hash is stored, so a lost token means logging in again, never reissuing the same token. An unknown email and a wrong password get the identical answer: 401 with the code `INVALID_CREDENTIALS` and the same message, and the unknown email path runs a dummy PBKDF2 verification so timing does not reveal which emails hold accounts.
 10. `GET /keys`. List the API keys of the caller: id, name, created at, last used at, and revoked at for each. Hash material is never returned, and a plain key is never shown again after creation.
 11. `GET /usage`. Read account usage and proof facts: plan, project count, member project count, storage split across encrypted project files, sealed records, sealed objects, change packs and retained site deploys, sealed record and collection counts, active key counts, team member count, app user count, last project write, current Free and Pro limit table, sealed boundary and billing renewal facts. Free is 3 projects and 100 MB. Pro is 25 projects and 5 GB. Team seats and project keys have no numeric cap in current code. Current code has no inactivity pause.
@@ -75,7 +75,7 @@ Deploy note for objects: apply `cloud/migrations/0003_storage_objects.sql` to D1
 
 Deploy note for packs: apply `cloud/migrations/0002_change_packs.sql` to D1 before deploying these routes. The room binding in `wrangler.toml` ships with the same deploy.
 
-30. `POST /early-access`. Public. Body carries `name`, `email`, `useCase` and `reason`, plus optional `company` and `github`. One application per email; a repeat answers `alreadyApplied` with the standing status.
+30. `POST /early-access`. Historical public application route. In open mode it stores nothing and answers `status: "open"` with the free signup URL, so nobody waits for review. Only when the gate is forced on does it accept `name`, `email`, `useCase` and `reason`, plus optional `company` and `github`, one application per email.
 31. `GET /admin/early-access`. Admin only. Every early access application, newest first.
 32. `POST /admin/early-access/:id`. Admin only. Body carries `status` of `approved` or `rejected`. Approval creates the account on a temporary password when none exists (or rotates it while one is still standing), mails it through Resend, and returns it once to the admin for hand sharing. It dies in 7 days, first sign in must change it, and every cloud route answers 403 `PASSWORD_CHANGE_REQUIRED` until then. An account holding its own password keeps it. Before launch, login and every cloud route also refuse accounts without an approved application (admins excepted) with 403 `CLOUD_NOT_AVAILABLE`, API keys included. Either decision writes an audit event.
 33. `GET /admin/overview`. Admin only. Portal totals: users, verified users, projects, members, active keys and sessions, application counts, and usage on the quota basis (project files, storage objects, sealed records, change packs and retained site deploys) with object and pack counts.
@@ -91,9 +91,10 @@ Admin means the caller email is on `ADMIN_EMAILS` on the Worker, defaulting to `
 40. `DELETE /admin/admins/:userId`. Super admin only. Removes an invited admin or moderator. Super admin through `ADMIN_EMAILS` cannot be removed here.
 41. `POST /admin/invites/accept`. Public, rate limited. Body carries `token`, `email` and `temporaryPassword`. A new account starts verified on the temporary password with a forced change standing; an existing account keeps its own password and gains the role. The invite works once.
 42. `POST /auth/change-password`. Session only. Body carries `currentPassword` and `newPassword`. Clears a forced temporary password change and audits it.
-43. `GET /billing/status`. Auth. Answers `{ plan, entitlement }` from stored billing state. `renewsAutomatically` is true only for a dollar subscription; a Nigeria pass renews by hand.
-44. `POST /billing/checkout`. Dashboard session only, never an API key. Body carries a plan code only: `pro_monthly_usd` ($5 monthly), `pro_yearly_usd` ($50 yearly), `pro_pass_30d_ngn` (NGN 7,500 for 30 days) or `pro_pass_year_ngn` (NGN 75,000 for one year). The server decides product, price, currency and payment corridors, creates a Bachs checkout session and answers `{ checkoutUrl, checkoutId, plan, reference }`. Dollar plans are subscriptions on USD cards and renew automatically. Nigeria plans are one time passes on bank transfer or Nigerian card and never renew automatically.
-45. `POST /billing/webhook`. Public, signed. Bachs deliveries verify against `X-Bachs-Signature-V2` on the raw body before parsing. Event ids are stored once, so a replay changes nothing. Subscription events store the full state; a `collection.succeeded` for a Nigeria pass checks product, amount, currency and account metadata, then grants the pass once per checkout reference, stacking on paid time left. Access is granted here only, never from the success redirect. A lapsed plan drops the account to Free limits and never deletes data.
+43. TOTP MFA. `GET /auth/mfa/status` answers enabled, pending, configured and recovery codes left. `POST /auth/mfa/enroll` is session plus password and answers the setup secret and otpauth URI once; the secret rests sealed with AES 256 GCM under a key derived from the MFA_ENCRYPTION_KEY Worker secret. `POST /auth/mfa/confirm` takes the first code, turns MFA on and answers ten recovery codes once, hashed at rest. Login for an MFA account answers `mfaRequired` with a ten minute challenge token and no session; `POST /auth/mfa/login` takes the challenge plus a TOTP or recovery code and only then issues the session. Codes are replay guarded by time step and recovery codes work once. `POST /auth/mfa/disable` needs session, password and a code. `POST /auth/mfa/recovery/regenerate` needs session, password and a current code and replaces every recovery code. All MFA routes are rate limited and audited. Without the Worker secret at 32 characters or more, enrollment answers 503 MFA_NOT_CONFIGURED and MFA sign in fails closed.
+43. `GET /billing/status`. Auth. Answers `{ plan, proViaPass, passEndsAt, entitlement }` from stored billing state. `entitlement` is null on Free. `renewsAutomatically` is true only for a live dollar subscription; a Nigeria pass renews by hand and stacks on pass time left. Paid pass time keeps Pro on even when the stored row holds subscription state, so one kind of payment never overwrites the other kind's paid time.
+44. `POST /billing/checkout`. Dashboard session only, never an API key. Body carries a plan code only: `pro_monthly_usd` ($5 monthly), `pro_yearly_usd` ($50 yearly), `pro_pass_30d_ngn` (NGN 7,500 for 30 days) or `pro_pass_year_ngn` (NGN 75,000 for one year). The server decides product, price, currency and payment corridors, creates a Bachs checkout session and answers `{ checkoutUrl, checkoutId, plan, reference }`. While Pro is active checkout answers 409 `ALREADY_PRO`, except a Nigeria pass stacking on pass time left, so nobody can buy a second Pro by accident. Dollar plans are subscriptions on USD cards and renew automatically. Nigeria plans are one time passes on bank transfer or Nigerian card and never renew automatically.
+45. `POST /billing/webhook`. Public, signed. Bachs deliveries verify against `X-Bachs-Signature-V2` (or the V1 timestamp and signature pair) on the raw body before parsing, with a five minute freshness window. An event id is recorded only after processing succeeds, so a failed delivery answers 5xx and the Bachs retry reprocesses it; a replay of a processed event changes nothing. Subscription events store the full state, decided by the product Bachs is billing; `invoice.paid` renews a past due subscription and moves the stored period end, because renewals send no subscription update. A `collection.succeeded` or paid `checkout.completed` for a Nigeria pass checks product, amount at least the plan price, currency and account metadata, then grants the pass once per checkout reference, stacking atomically on paid time left. A collection that matches nothing is audited for a human. Refund and dispute events are recorded and audited; they change no entitlement until the paid state is confirmed with Bachs. Access is granted here only, never from the success redirect. A lapsed plan drops the account to Free limits and never deletes data.
 
 Deploy note for billing: apply `cloud/migrations/0009_billing.sql` to D1, set Worker secrets `BACHS_API_KEY` and `BACHS_WEBHOOK_SECRET` with `wrangler secret put`, and register the webhook endpoint `https://api.rizzbase.tech/billing/webhook` in the Bachs developer portal for `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid`, `invoice.payment_failed`, `collection.succeeded`, `collection.failed`, `checkout.completed` and `checkout.expired`. Until both secrets are set, checkout answers 503 and the webhook refuses every delivery. The API key prefix decides sandbox against live.
 
@@ -118,6 +119,17 @@ Admin security, since this repo is open source: the check runs on the server on 
 60. `POST /projects/:id/app-auth/logout`. Called with the app session token. Revokes that session at once.
 61. `POST /projects/:id/app-auth/password-reset`. Called with a publishable or secret project key. Body carries the reset `token` and the new `password`. Completes the reset for that app user.
 62. `POST /projects/:id/app-users/import`. Secret key only. Body carries `source` and `users`, where each user carries an `email`, an `externalId` and a reset requirement flag. Password hashes are never accepted or stored, so every imported app user sets a fresh password before signing in.
+
+Owner dashboard app user routes, dashboard session and project owner only. Account keys, project keys, app sessions, editors and viewers are refused, so app user email addresses stay with the owner.
+
+- `GET /projects/:id/app-users?q=&status=&provider=&role=&limit=&offset=`. Search by email, display name or id, filter by status, provider or app role, page with limit 1 to 200. Answers `users`, `total`, `limit`, `offset` and `summary`. Each user carries safe fields only: id, email, display name, status, role, provider, anonymous flag, active session count, created, updated and last sign in dates. Password hashes, session tokens, reset tokens and provider subjects never return.
+- `GET /projects/:id/app-users/export.csv` with the same search and filters. Downloads the same safe fields as CSV, at most 10000 rows. Every export writes an audit event and an auth log event with the row count.
+- `PATCH /projects/:id/app-users/:userId`. Body carries `displayName` and or `role`, where role is `user`, `admin`, `moderator` or `support`. Audited.
+- `GET /projects/:id/app-users/auth-events?limit=`. Recent sign in, sign up, failed sign in, logout, reset, disable, revoke, export and update events for the project, with app user email where the user still exists. Routing facts only.
+- Existing disable, enable, revoke sessions and delete routes stay owner only and now audit the app user id and write auth log events. Delete unlinks past auth events from the user before removing the row.
+- `GET /projects/:id/health`. Project member read. One health summary: app user counts, sealed record and object counts and bytes, change pack freshness, project key activity, webhook delivery and failures over seven days, domain count and expiry, billing plan state, backup freshness, recent audit actions and recent auth events. Counts and dates only, never content or secret material.
+
+Sign up and guest upgrade accept an optional `displayName`. Import accepts optional `displayName` and `role` per user. Migration `0018_app_users_dashboard.sql` must apply before the Worker deploy that serves these routes.
 
 App sessions belong to one project and one app user. The token travels in the `X-Api-Key` header exactly like a project key, and the server tells the two apart by prefix and by hash lookup. Record ownership is stamped by the server from the session and is never read from the sealed body.
 
@@ -200,3 +212,154 @@ Apply `cloud/migrations/0015_organisations_machine_keys.sql` before deploying th
 4. `PUT /projects/:id/organisation`. Project owner only, with organisation owner or admin rights when attaching. Body carries `organisationId` or null. Organisation role never widens project role, so project routes still require project membership.
 5. `POST /machine-keys`, `GET /machine-keys`, `DELETE /machine-keys/:id`, `POST /machine-keys/:id/rotate`. Dashboard session only. Machine keys carry the `rzb_m2m_` prefix, show once, rest as hashes, expire within one year when an expiry is set, and name at least one allowed project. Scopes are `projects:read`, `records:read`, `records:write`, `records:delete` and `usage:read`. Optional organisation binding requires every allowed project to be attached to that organisation.
 6. Machine keys can call only project list, usage, collection list and sealed record routes named by their scopes and project allowlist. Browser origins are refused. Dashboard, admin, billing, organisation, member and key management routes always refuse machine keys.
+
+## Domains
+
+Apply `cloud/migrations/0017_domains.sql` before deploying these routes.
+Domain sales stay gated until all of these hold: `DOMAINS_ENABLED=true`,
+Porkbun key pair set as Worker secrets `PORKBUN_API_KEY` and
+`PORKBUN_SECRET_API_KEY`, Bachs secrets set, and Porkbun prepaid float at
+or above the $30 safety floor. Until then search and checkout answer 503
+and nothing registers. Customer pays first through Bachs. Registration
+runs only from a verified Bachs webhook, after a Porkbun dry run, with
+the order id as Porkbun idempotency key. The customer is registrant;
+contacts are set to the customer after registration. Premium names are
+refused. Every quote shows registrar cost, margin, fee buffer, sell
+price and renewal sell price. No flat price is promised.
+
+1. `GET /domains/status`. Auth. Gate state, funded state and reasons.
+   Admin callers also see the live Porkbun float.
+2. `POST /domains/search`. Dashboard session only. Body carries `query`.
+   Checks the exact name plus common extensions in one Porkbun batch and
+   stores a 15 minute quote per available name.
+3. `POST /domains/checkout`. Dashboard session only. Body carries
+   `quoteId`, full `registrant` details, `agreeToTerms: true` and
+   optional `autoRenew`. Rechecks availability, exact cost and float,
+   stores the order, then creates a Bachs raw pricing USD checkout.
+4. `GET /domains`. Auth. Own orders and owned domains with expiry and
+   renewal price.
+5. `GET`, `POST`, `DELETE /domains/:domain/dns`. Dashboard session,
+   own domain only. List, create and delete Porkbun DNS records.
+6. `PUT /domains/:domain/nameservers`. Dashboard session, own domain
+   only. Two to eight nameserver hostnames, for example Cloudflare.
+7. `GET /admin/domains`. Admin. Live float, open alerts and stuck paid
+   orders. Float under $30 raises one alert a day and emails the super
+   admin. A paid registration failure alerts at once.
+8. Daily cron `15 7 * * *` UTC sends renewal reminders at 60, 30, 14, 7
+   and 1 days before expiry, once per expiry date, and checks float.
+
+
+## Agent Passport
+
+Apply `cloud/migrations/0019_agent_passport.sql` before deploying these
+routes. Creation and handshake stay gated until
+`AGENT_PASSPORT_ENABLED=true` on the Worker. Full protocol:
+`docs/cloud-agent-passport.md`.
+
+1. `POST /agent-passports`, `GET /agent-passports`,
+   `DELETE /agent-passports/:id`,
+   `GET /agent-passports/:id/receipts`. Dashboard session only. The plain
+   self describing passport and paste prompt show once. D1 holds hashes
+   only. Scopes are `context:read`, `history:read`, `usage:read`,
+   `projects:read`, `collections:read`, `keys:read`, `billing:read`,
+   `limits:read`, `docs:read`, `receipts:read` and `actions:propose`.
+   Expiry is 1 to 90 days. Revoke kills live sessions at once.
+2. `POST /agent-passport/handshake/start` and
+   `POST /agent-passport/handshake/complete`. Public route, passport
+   proof required. Browser origins are refused. The client must declare
+   `mcp` and `tools` capabilities and answer the HMAC SHA 256 challenge
+   with the passport secret part. Complete returns a 15 minute
+   `rzb_agent_session_` token, account context and the handshake receipt.
+3. The plain passport is refused on every API route with
+   `PASSPORT_HANDSHAKE_REQUIRED`. Passport sessions can use MCP plus
+   `GET /agent-passport/context`, `GET /agent-passport/history` and
+   `GET /agent-passport/receipts` only, inside stored scopes and project
+   allowlist. Manifest edits gain nothing; authority comes from D1.
+4. MCP gains `rizzbase_context`, `rizzbase_history`,
+   `rizzbase_receipts` and `rizzbase_action_propose` for passport
+   sessions. Proposals record owner approval work and execute nothing.
+   Every passport MCP call writes a hash chained receipt and returns it.
+
+## Sealed branches, snapshots, previews, restore
+
+Ciphertext only. A branch is a cloned sealed project; user keys never
+reach the server.
+
+- `POST /projects/{id}/branches` body `{name}` creates a sealed branch.
+  Free 2 per project, Pro 10.
+- `GET /projects/{id}/branches` lists branches and live previews.
+- `POST /projects/{id}/branches/{branchId}/promote` promotes over the
+  parent after a `pre_promote` safety snapshot. Body
+  `{discardAfterPromote:true}` discards the branch after promotion.
+- `DELETE /projects/{id}/branches/{branchId}` discards a branch or preview.
+- `POST /projects/{id}/previews` body `{name, expiresInHours}` creates a
+  temporary sealed project, default 72 hours, maximum 168. Expired
+  previews are invisible and deleted by the daily job.
+- `POST /projects/{id}/snapshots` body `{label}` captures an instant
+  sealed snapshot with SHA 256 restore proof. Free 5 manual snapshots
+  per project, Pro 50.
+- `GET /projects/{id}/snapshots`, `DELETE .../snapshots/{snapshotId}`.
+- `POST /projects/{id}/snapshots/{snapshotId}/restore` verifies proof,
+  takes a `pre_restore` safety snapshot, then restores.
+- `POST /projects/{id}/restore` body `{at}` restores the newest history
+  point at or before that minute. History points are written on file
+  and pack sync mutations. Free history 7 days, Pro 30 days. History
+  starts when this feature shipped; no earlier state is invented.
+- `GET /projects/{id}/history` lists restore points.
+
+## Smart sync
+
+- `GET /projects/{id}/sync/session` returns current version, batch
+  limits, rate limit and retry guidance.
+- `POST /projects/{id}/sync/batch` body `{packs:[{expectedVersion,
+  deviceId, dataBase64, idempotencyKey}]}`. Packs must chain versions.
+  Maximum 20 packs and 10 MB per batch, 120 packs per minute per
+  project. A retried idempotency key returns the first result.
+
+## Usage clarity and pay as you go wallet
+
+- `GET /usage` includes branches, previews, snapshots, seats,
+  sync operations and bandwidth this month, and a pay as you go
+  estimate with cap state.
+- `GET /billing/pay-as-you-go` and `PUT /billing/pay-as-you-go` body
+  `{enabled, monthlyCapCents}` save metering and cap settings.
+- `GET /billing/wallet` returns USD and NGN balances kept separate
+  with no silent conversion, reserved and available amounts, alerts,
+  estimate lines, rates, cap and fixed top up codes.
+- `GET /billing/wallet/ledger` returns the immutable ledger. Top up
+  credits, usage debits, reserves, releases, refund credits,
+  reversals and admin adjustments stand as entries and are never
+  edited or deleted. Corrections are new reversal entries.
+- `GET /billing/wallet/invoices` returns monthly invoices with meter
+  lines and receipt references once paid.
+- `POST /billing/wallet/topup` body `{code}` starts a Bachs checkout
+  for a fixed top up amount decided on the server. Balance credits
+  only from a signed Bachs webhook, once per checkout reference,
+  never from the redirect. Until Paul creates the fixed Bachs top
+  up products and maps them through `BACHS_TOPUP_PRODUCTS_JSON`,
+  checkout answers `503 TOPUP_NOT_CONFIGURED` and no charge can start.
+- `PUT /billing/wallet/settings` body `{enabled, monthlyCapMinor,
+  walletCurrency, lowBalanceThresholdMinor, autoPauseOverage}` saves
+  wallet settings. Overage pauses at zero balance or cap. Reads,
+  export and delete always stay open and data is never deleted for
+  zero balance.
+- Admin: `GET /admin/wallet/{userId}` reads balance and ledger.
+  `POST /admin/wallet/{userId}/adjustment` body `{currency,
+  amountMinor, kind, reason, idempotencyKey}` records an audited
+  adjustment or refund credit.
+- Refund and dispute webhooks reverse a credited top up once, capped
+  at the credited amount. Balance may go negative as a debt state.
+- Daily settlement builds the current period invoice from metered
+  lines, records low balance and cap alerts, and debits only when
+  `charging_enabled` is on, the cap allows it and available balance
+  covers it.
+- Approved rates, raised 1 January 2027, charging gated until top
+  up products and a signed webhook proof pass: storage overage
+  $0.25 per GB month, bandwidth $0.15 per GB, sync $0.75 per 100k
+  operations, extra project $1.50 per month, branch or preview
+  $0.75 per month, snapshot storage $0.25 per GB month. Nothing is
+  charged from an estimate. Free stays 3 projects and 100 MB. Pro
+  stays 25 projects and 5 GB. Domain sales and Agent Passport
+  gates unchanged.
+- Deploy note: apply `cloud/migrations/0022_payg_wallet.sql` to D1
+  before deploying these routes.

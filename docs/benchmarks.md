@@ -25,6 +25,28 @@ replaces one existing Yap with a similarly sized value.
 | 10,000 | 21,842,235 B | 289 ms | 329 ms | 690 ms |
 | 20,000 | 43,805,820 B | 446 ms | 570 ms | 1,175 ms |
 
+## Latency percentiles at 10,000 documents
+
+Measured on 24 December 2026 with 100 samples for each operation.
+
+| Operation | p50 | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| Open | 486 ms | 537 ms | 574 ms |
+| Query page of 100 | 528 ms | 569 ms | 580 ms |
+| Update one | 622 ms | 685 ms | 744 ms |
+
+Production key derivation at 600,000 PBKDF2 rounds was included in every
+sample. This was the engine core with a V1 file on a shared Linux virtual
+machine with a warm file cache. SDK process overhead was not included. At
+100 samples, p99 is indicative only and is not a stable tail claim.
+
+For comparison, in an earlier run at the same 10,000 document size, open
+moved from 759 ms to 492 ms and update moved from 1,012 ms to 647 ms after
+paged writes started reusing unchanged sealed pages. That is about 35 percent
+faster open and 36 percent faster update, with no format change and PBKDF2
+still at 600,000 rounds. These are Rizzbase measurements on the stated host
+only. No competitor comparison is claimed.
+
 Allocations per operation at those sizes were approximately
 1.4/13.7/67.7/138.4/284.3 MiB for open,
 1.6/16.1/79.9/163.2/334.3 MiB for query, and
@@ -94,7 +116,7 @@ cd sdk
 npm ci
 npm run build
 cd ../engine
-go build -ldflags="-X main.version=1.3.0" -o /tmp/rizzbase ./cmd/rizzbase
+go build -ldflags="-X main.version=1.4.0" -o /tmp/rizzbase ./cmd/rizzbase
 cd ..
 python -m pip install ./python
 export RIZZBASE_BINARY=/tmp/rizzbase
@@ -120,7 +142,9 @@ either architectural change without a concrete application workload,
 acceptable latency target, and a design that addresses whole-file
 decryption.
 
-### SDK reference measurements
+### SDK reference measurements, historical engine 1.2.0 run
+
+These figures are a dated historical run, not current engine 1.4.0 performance. Rerun before quoting them as current.
 
 Measured sequentially on Linux/amd64 with 2 vCPUs (Intel Xeon Platinum 8573C),
 Go engine 1.2.0, Node.js 24.21.0, Python 3.14.2, and three timed calls per

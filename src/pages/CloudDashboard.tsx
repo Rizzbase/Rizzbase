@@ -1,17 +1,24 @@
+import { Feedback } from "../components/Micro"
 import { useCallback, useEffect, useState } from "react"
 import type { FormEvent } from "react"
 import type { PageProps } from "../types"
 import { CloudTopbar, cloudNavItems } from "../components/CloudTopbar"
+import QrCode from "../components/QrCode"
+import { DotMatrixLoader, LiquidLoader } from "../components/GlassLoaders"
 import {
-  changePassword, CloudApiError, deleteAppUser, deleteObject, disableAppUser,
-  downloadFile, downloadObject, enableAppUser, getMe, getProjectRules,
+  changePassword, CloudApiError, confirmMfa, deleteAppUser, deleteObject,
+  disableAppUser, disableMfa, downloadFile, downloadObject, enableAppUser,
+  enrollMfa, getMe, getMfaStatus, getProjectRules,
   getStoredCloudEmail, getStoredCloudKey, getUsage, listAppUsers, listAudit,
   listKeys, listMembers, listObjects, listPacks, listProjects,
-  resendVerification, revokeAppUserSessions, simulateProjectRules,
-  updateProjectRules,
+  regenerateMfaRecovery, resendVerification, revokeAppUserSessions,
+  simulateProjectRules, updateProjectRules,
+  createBranch, createPreview, createSnapshot, deleteSnapshot, discardBranch,
+  listBranches, listSnapshots, promoteBranch, restorePointInTime, restoreSnapshot,
 } from "../cloud-api"
 import type {
-  CloudAppUser, CloudAuditEvent, CloudKey, CloudMember, CloudObject,
+  CloudAppUser, CloudAuditEvent, CloudKey, CloudMember, CloudMfaStatus,
+  CloudObject, CloudSnapshot,
   CloudPack, CloudProject, CloudRole, CloudRuleAction, CloudRuleActor,
   CloudRules, CloudUsage, CloudUser,
 } from "../cloud-api"
@@ -31,6 +38,68 @@ function errText(err: unknown, fallback: string): string {
   return err instanceof CloudApiError ? err.message : fallback
 }
 
+// Setting up two factor sign in means leaving for the authenticator
+// app, and phones often kill or reload the browser tab meanwhile.
+// The pending setup key and freshly issued recovery codes therefore
+// survive in sessionStorage until confirmed, dismissed or the tab
+// closes, instead of vanishing with React state on reload. They are
+// never written to localStorage and never leave this browser tab.
+const MFA_SETUP_KEY = "rizzbase-mfa-setup"
+const MFA_RECOVERY_KEY = "rizzbase-mfa-recovery"
+
+function readSession<T>(key: string): T | null {
+  try {
+    const raw = sessionStorage.getItem(key)
+    return raw ? (JSON.parse(raw) as T) : null
+  } catch {
+    return null
+  }
+}
+
+function writeSession(key: string, value: unknown) {
+  try {
+    if (value === null) sessionStorage.removeItem(key)
+    else sessionStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    // Storage can be unavailable in private modes. Setup still works.
+  }
+}
+
+type SavedMfaSetup = { secret: string; uri: string }
+
+// Recovery codes are already in this tab, shown once by the server.
+// The download is built here with a Blob so the codes never make
+// another network trip. The file is plain text by design, because a
+// recovery file you cannot open in an emergency is useless, so the
+// filename and the file itself both say to move it offline or into a
+// password manager and clear it out of the Downloads folder.
+function downloadRecoveryCodes(codes: string[], accountEmail: string) {
+  const lines = [
+    "Rizzbase Cloud recovery codes",
+    "",
+    "KEEP THIS FILE OFFLINE. Anyone holding a code below can finish",
+    "signing in to this account with the password. Each code works once.",
+    "Move this file into a password manager or offline storage, then",
+    "delete the copy in your Downloads folder. Never send it to anyone.",
+    "Rizzbase will never ask you for a recovery code.",
+    "",
+    ...(accountEmail ? [`Account: ${accountEmail}`] : []),
+    `Saved: ${new Date().toISOString().slice(0, 10)}`,
+    "",
+    ...codes,
+    "",
+  ]
+  const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement("a")
+  link.href = url
+  link.download = "rizzbase-recovery-codes-KEEP-OFFLINE.txt"
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 const ACTIONS = [
   ["read", "Read project file, packs and objects"],
   ["write", "Push file, packs and objects, delete objects"],
@@ -46,6 +115,11 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
   const [me, setMe] = useState<CloudUser | null>(null)
   const [objects, setObjects] = useState<CloudObject[]>([])
   const [packs, setPacks] = useState<CloudPack[]>([])
+  const [branches, setBranches] = useState<CloudProject[]>([])
+  const [snapshots, setSnapshots] = useState<CloudSnapshot[]>([])
+  const [branchName, setBranchName] = useState("")
+  const [snapshotLabel, setSnapshotLabel] = useState("")
+  const [restoreAt, setRestoreAt] = useState("")
   const [currentVersion, setCurrentVersion] = useState<number | null>(null)
   const [members, setMembers] = useState<CloudMember[]>([])
   const [audit, setAudit] = useState<CloudAuditEvent[]>([])
@@ -65,11 +139,26 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
   const [ruleOwns, setRuleOwns] = useState(false)
   const [ruleResult, setRuleResult] = useState<{ allowed: boolean; reason: string } | null>(null)
   const [appUsers, setAppUsers] = useState<CloudAppUser[]>([])
+  const [mfaStatus, setMfaStatus] = useState<CloudMfaStatus | null>(null)
+  const [mfaPassword, setMfaPassword] = useState("")
+  const [mfaCode, setMfaCode] = useState("")
+  const [savedSetup] = useState<SavedMfaSetup | null>(() =>
+    readSession<SavedMfaSetup>(MFA_SETUP_KEY),
+  )
+  const [mfaSecret, setMfaSecret] = useState(savedSetup?.secret ?? "")
+  const [mfaUri, setMfaUri] = useState(savedSetup?.uri ?? "")
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>(
+    () => readSession<string[]>(MFA_RECOVERY_KEY) ?? [],
+  )
 
   const project = projects.find((p) => p.id === projectId) ?? projects[0] ?? null
 
   const loadSection = useCallback(async (pid: string) => {
     if (!pid) return
+    if (section === "data") {
+      setBranches(await listBranches(pid).catch(() => []))
+      setSnapshots(await listSnapshots(pid).catch(() => []))
+    }
     if (section === "storage") setObjects(await listObjects(pid))
     if (section === "realtime") {
       const result = await listPacks(pid)
@@ -86,6 +175,7 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
     }
     if (section === "auth") {
       setAppUsers(await listAppUsers(pid).catch(() => []))
+      setMfaStatus(await getMfaStatus().catch(() => null))
     }
   }, [section])
 
@@ -99,7 +189,10 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
       setMe(meResult)
       const pid = projectResult.some((p) => p.id === projectId) ? projectId : projectResult[0]?.id ?? ""
       if (pid && pid !== projectId) setProjectId(pid)
-      if (section === "auth") setKeys(await listKeys().catch(() => []))
+      if (section === "auth") {
+        setKeys(await listKeys().catch(() => []))
+        setMfaStatus(await getMfaStatus().catch(() => null))
+      }
       await loadSection(pid)
       setError("")
     } catch (err) {
@@ -117,7 +210,10 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
 
   useEffect(() => {
     if (section !== "realtime" || !project) return
-    const timer = window.setInterval(() => { void loadSection(project.id).catch(() => {}) }, 10000)
+    const timer = window.setInterval(() => {
+      if (document.hidden) return
+      void loadSection(project.id).catch(() => {})
+    }, 10000)
     return () => window.clearInterval(timer)
   }, [section, project, loadSection])
 
@@ -169,9 +265,10 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
           </section>
         ) : null}
 
-        {error ? <p className="cloud-error" role="alert">{error}</p> : null}
-        {notice ? <p className="cloud-notice" role="status">{notice}</p> : null}
-        {loading ? <p className="cloud-empty">Loading…</p> : null}
+        <Feedback message={error} kind="error" />
+        <Feedback message={notice} kind="notice" />
+        {loading ? <LiquidLoader label="Loading project…" /> : null}
+        {busy ? <DotMatrixLoader label="Working on your project…" /> : null}
         {!loading && section !== "auth" && projects.length === 0 ? (
           <p className="cloud-empty">No projects yet. Create one on the Overview page, then push its .rizz file from Studio or an SDK.</p>
         ) : null}
@@ -196,6 +293,47 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
                 <button className="cloud-btn" type="button" onClick={() => window.location.assign("/cloud")}>PUSH A FILE</button>
               </div>
               <p className="cloud-empty">To see records such as waitlist names, open the file in Studio or your app with the project passphrase. Names are never readable here, by design.</p>
+            </section>
+            <section className="cloud-panel">
+              <div className="card-title"><span>SEALED BRANCHES AND PREVIEWS</span><b>{branches.length}</b></div>
+              <p className="cloud-empty">Clone this sealed project, break things safely, then promote or discard. Preview projects delete themselves. Ciphertext only, your keys never leave your devices.</p>
+              <div className="cloud-actions">
+                <input className="cloud-field" value={branchName} onChange={(e) => setBranchName(e.target.value)} placeholder="feat/pharmacy-pos" aria-label="Branch name" />
+                <button className="cloud-btn accent" type="button" disabled={!branchName || busy === "branch"} onClick={() => { setBusy("branch"); void createBranch(project.id, branchName).then(async () => { setNotice("Sealed branch created."); setBranchName(""); await loadSection(project.id) }).catch((err) => setError(errText(err, "Branch failed."))).finally(() => setBusy("")) }}>CREATE BRANCH</button>
+                <button className="cloud-btn" type="button" disabled={!branchName || busy === "preview"} onClick={() => { setBusy("preview"); void createPreview(project.id, branchName).then(async () => { setNotice("Preview project created. It deletes itself in 72 hours."); setBranchName(""); await loadSection(project.id) }).catch((err) => setError(errText(err, "Preview failed."))).finally(() => setBusy("")) }}>CREATE PREVIEW</button>
+              </div>
+              <div className="cloud-rows">
+                {branches.map((b) => (
+                  <div className="cloud-row" key={b.id}>
+                    <span>{b.branchName ?? b.name}<small>{b.kind} · v{b.version}{b.expiresAt ? ` · expires ${formatApiDate(b.expiresAt)}` : ""}</small></span>
+                    <span className="cloud-row-actions">
+                      {b.kind === "branch" ? <button className="cloud-btn" type="button" disabled={busy === b.id} onClick={() => { if (!window.confirm("Promote this branch over the main project? A safety snapshot is taken first.")) return; setBusy(b.id); void promoteBranch(project.id, b.id).then(async () => { setNotice("Branch promoted. Safety snapshot saved."); await load() }).catch((err) => setError(errText(err, "Promote failed."))).finally(() => setBusy("")) }}>PROMOTE</button> : null}
+                      <button className="cloud-btn danger" type="button" disabled={busy === b.id} onClick={() => { if (!window.confirm("Discard this sealed clone?")) return; setBusy(b.id); void discardBranch(project.id, b.id).then(async () => { setNotice("Clone discarded."); await loadSection(project.id) }).catch((err) => setError(errText(err, "Discard failed."))).finally(() => setBusy("")) }}>DISCARD</button>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
+            <section className="cloud-panel">
+              <div className="card-title"><span>SNAPSHOTS AND RESTORE</span><b>{snapshots.length}</b></div>
+              <p className="cloud-empty">One click sealed backup with hash proof. Restore rolls back to a snapshot or the nearest history point at or before a minute. A safety snapshot is taken before every restore.</p>
+              <div className="cloud-actions">
+                <input className="cloud-field" value={snapshotLabel} onChange={(e) => setSnapshotLabel(e.target.value)} placeholder="Before risky release" aria-label="Snapshot label" />
+                <button className="cloud-btn accent" type="button" disabled={busy === "snapshot"} onClick={() => { setBusy("snapshot"); void createSnapshot(project.id, snapshotLabel || "Snapshot").then(async () => { setNotice("Sealed snapshot created and verified."); setSnapshotLabel(""); await loadSection(project.id) }).catch((err) => setError(errText(err, "Snapshot failed."))).finally(() => setBusy("")) }}>SNAPSHOT NOW</button>
+                <input className="cloud-field" type="datetime-local" value={restoreAt} onChange={(e) => setRestoreAt(e.target.value)} aria-label="Restore to minute" />
+                <button className="cloud-btn" type="button" disabled={!restoreAt || busy === "pitr"} onClick={() => { if (!window.confirm("Restore to that minute? A safety snapshot is taken first.")) return; setBusy("pitr"); void restorePointInTime(project.id, new Date(restoreAt).toISOString()).then(async () => { setNotice("Project restored to that minute."); await load() }).catch((err) => setError(errText(err, "Restore failed."))).finally(() => setBusy("")) }}>RESTORE TO MINUTE</button>
+              </div>
+              <div className="cloud-rows">
+                {snapshots.slice(0, 20).map((snap) => (
+                  <div className="cloud-row" key={snap.id}>
+                    <span>{snap.label}<small>{snap.kind} · v{snap.projectVersion} · {formatBytes(snap.sizeBytes)} · {snap.proof?.verified ? "proof verified" : "proof pending"} · {formatApiDate(snap.createdAt)}</small></span>
+                    <span className="cloud-row-actions">
+                      <button className="cloud-btn" type="button" disabled={busy === snap.id} onClick={() => { if (!window.confirm("Restore this snapshot? A safety snapshot is taken first.")) return; setBusy(snap.id); void restoreSnapshot(project.id, snap.id).then(async () => { setNotice("Snapshot restored with proof."); await load() }).catch((err) => setError(errText(err, "Restore failed."))).finally(() => setBusy("")) }}>RESTORE</button>
+                      <button className="cloud-btn danger" type="button" disabled={busy === snap.id} onClick={() => { if (!window.confirm("Delete this snapshot?")) return; setBusy(snap.id); void deleteSnapshot(project.id, snap.id).then(async () => { setNotice("Snapshot deleted."); await loadSection(project.id) }).catch((err) => setError(errText(err, "Delete failed."))).finally(() => setBusy("")) }}>DELETE</button>
+                    </span>
+                  </div>
+                ))}
+              </div>
             </section>
             <section className="cloud-panel">
               <div className="card-title"><span>CONNECT YOUR APP</span><b>API KEY</b></div>
@@ -296,7 +434,7 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
                   </select>
                 </label>
               </div>
-              <p className={simAllowed ? "cloud-notice" : "cloud-error"} role="status">
+              <p className={simAllowed ? "cloud-notice micro-toast" : "cloud-error micro-toast micro-shake"} role="status">
                 {simAllowed ? `Allowed. A ${simRole} may do this on ${project.name}.` : `Denied. A ${simRole} may not do this. The server answers 403 and stores nothing.`}
               </p>
             </section>
@@ -363,7 +501,7 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
                   }}>{busy === "simulate" ? "CHECKING…" : "CHECK RULE"}</button>
                 </div>
                 {ruleResult ? (
-                  <p className={ruleResult.allowed ? "cloud-notice" : "cloud-error"} role="status">
+                  <p className={ruleResult.allowed ? "cloud-notice micro-toast" : "cloud-error micro-toast micro-shake"} role="status">
                     {ruleResult.allowed ? "Allowed. " : "Denied. "}{ruleResult.reason}
                   </p>
                 ) : null}
@@ -462,6 +600,99 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
                   <button className="cloud-btn" type="button" onClick={() => window.location.assign("/cloud/migrate")}>IMPORT APP USERS</button>
                   <button className="cloud-btn" type="button" disabled={!project} onClick={() => { if (project) void loadSection(project.id).then(() => setNotice("App users refreshed.")).catch((err) => setError(errText(err, "App users could not refresh."))) }}>REFRESH</button>
                 </div>
+              </div>
+            </section>
+
+            <section className="cloud-panel">
+              <div className="card-title"><span>TWO FACTOR SIGN IN</span><b>{mfaStatus?.enabled ? "ON" : "OFF"}</b></div>
+              <div className="cloud-editor-body">
+                <p className="cloud-empty">
+                  {mfaStatus?.enabled
+                    ? `Authenticator code required at sign in. ${mfaStatus.recoveryCodesRemaining} recovery codes left.`
+                    : mfaStatus && !mfaStatus.configured
+                      ? "Two factor sign in is built but the server sealing secret is not set yet, so enrollment is closed."
+                      : "Add an authenticator app code on top of your password. The secret is sealed on the server and shown once."}
+                </p>
+                {mfaSecret ? (
+                  <>
+                    <p className="cloud-empty">Scan this QR code with your authenticator app, then enter the current code. On this phone, the button opens your authenticator instead. The setup key below works too if scanning is not possible.</p>
+                    <div style={{ display: "flex", justifyContent: "center", padding: "6px 0 2px" }}>
+                      <QrCode value={mfaUri} label="QR code to add Rizzbase to your authenticator app" />
+                    </div>
+                    <p className="cloud-empty" style={{ wordBreak: "break-all" }}><code>{mfaSecret.replace(/(.{4})/g, "$1 ").trim()}</code></p>
+                    <div className="cloud-actions">
+                      <a className="cloud-btn accent" href={mfaUri}>OPEN AUTHENTICATOR</a>
+                      <button className="cloud-btn" type="button" onClick={() => { void navigator.clipboard?.writeText(mfaSecret); setNotice("Setup key copied.") }}>COPY KEY</button>
+                      <button className="cloud-btn" type="button" onClick={() => { setMfaSecret(""); setMfaUri(""); setMfaCode(""); writeSession(MFA_SETUP_KEY, null); setNotice("Setup cancelled. Start again when ready.") }}>CANCEL SETUP</button>
+                    </div>
+                    <p className="cloud-empty">Switching apps is safe. This setup stays on this tab until you confirm or cancel, even if the page reloads.</p>
+                  </>
+                ) : null}
+                {recoveryCodes.length > 0 ? (
+                  <>
+                    <p className="cloud-empty">Recovery codes. Save them now, each works once and they will not be shown again. Download the file or copy them, then move your copy offline or into a password manager. The file is plain text, so do not leave it sitting in Downloads.</p>
+                    <p className="cloud-empty" style={{ whiteSpace: "pre-wrap", wordBreak: "break-all" }}><code>{recoveryCodes.join("\n")}</code></p>
+                    <div className="cloud-actions">
+                      <button className="cloud-btn accent" type="button" onClick={() => { downloadRecoveryCodes(recoveryCodes, me?.email ?? getStoredCloudEmail() ?? ""); setNotice("Recovery codes file downloaded. Move it offline or into a password manager, then delete it from Downloads.") }}>DOWNLOAD RECOVERY CODES</button>
+                      <button className="cloud-btn" type="button" onClick={() => { void navigator.clipboard?.writeText(recoveryCodes.join("\n")); setNotice("Recovery codes copied.") }}>COPY RECOVERY CODES</button>
+                      <button className="cloud-btn" type="button" onClick={() => { setRecoveryCodes([]); writeSession(MFA_RECOVERY_KEY, null); setNotice("Recovery codes hidden. Keep your saved copy safe.") }}>I SAVED THEM</button>
+                    </div>
+                  </>
+                ) : null}
+                <form className="cloud-form" onSubmit={(event: FormEvent) => {
+                  event.preventDefault()
+                  setBusy("mfa")
+                  const action = mfaSecret
+                    ? confirmMfa(mfaCode.trim()).then((r) => {
+                        setRecoveryCodes(r.recoveryCodes); writeSession(MFA_RECOVERY_KEY, r.recoveryCodes)
+                        setMfaSecret(""); setMfaUri(""); writeSession(MFA_SETUP_KEY, null)
+                        setMfaCode(""); setMfaPassword(""); setNotice("Two factor sign in is on. Save your recovery codes.")
+                      })
+                    : mfaStatus?.enabled
+                      ? disableMfa(mfaPassword, mfaCode.trim()).then(() => {
+                          setMfaCode(""); setMfaPassword(""); setRecoveryCodes([]); writeSession(MFA_RECOVERY_KEY, null)
+                          setNotice("Two factor sign in is off.")
+                        })
+                      : enrollMfa(mfaPassword).then((r) => {
+                          setMfaSecret(r.secret); setMfaUri(r.otpauthUri); setMfaPassword("")
+                          writeSession(MFA_SETUP_KEY, { secret: r.secret, uri: r.otpauthUri })
+                          setNotice("QR code ready. Scan it with your authenticator, then confirm with a code.")
+                        })
+                  void action
+                    .then(async () => setMfaStatus(await getMfaStatus().catch(() => mfaStatus)))
+                    .catch((err) => setError(errText(err, "Two factor sign in could not be updated.")))
+                    .finally(() => setBusy(""))
+                }}>
+                  {!mfaSecret ? (
+                    <label><span>PASSWORD</span><input type="password" autoComplete="current-password" required value={mfaPassword} onChange={(e) => setMfaPassword(e.target.value)} /></label>
+                  ) : null}
+                  {mfaSecret || mfaStatus?.enabled ? (
+                    <label><span>{mfaStatus?.enabled && !mfaSecret ? "CODE OR RECOVERY CODE" : "AUTHENTICATOR CODE"}</span><input type="text" inputMode="numeric" autoComplete="one-time-code" required value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} placeholder="6 digit code" /></label>
+                  ) : null}
+                  <button className="btn" type="submit" disabled={busy === "mfa" || (mfaStatus !== null && !mfaStatus.configured && !mfaStatus.enabled)}>
+                    {busy === "mfa" ? "WORKING…" : mfaSecret ? "CONFIRM AND TURN ON" : mfaStatus?.enabled ? "TURN OFF" : "SET UP TWO FACTOR"}
+                  </button>
+                </form>
+                {mfaStatus?.enabled ? (
+                  <form className="cloud-form" onSubmit={(event: FormEvent) => {
+                    event.preventDefault()
+                    setBusy("mfa-recovery")
+                    void regenerateMfaRecovery(mfaPassword, mfaCode.trim())
+                      .then(async (r) => {
+                        setRecoveryCodes(r.recoveryCodes); writeSession(MFA_RECOVERY_KEY, r.recoveryCodes)
+                        setMfaPassword(""); setMfaCode("")
+                        setNotice("New recovery codes ready. Old codes no longer work.")
+                        setMfaStatus(await getMfaStatus().catch(() => mfaStatus))
+                      })
+                      .catch((err) => setError(errText(err, "Recovery codes could not be replaced.")))
+                      .finally(() => setBusy(""))
+                  }}>
+                    <p className="cloud-empty">Replace recovery codes with your password and a current code in the fields above.</p>
+                    <button className="cloud-btn" type="submit" disabled={busy === "mfa-recovery"}>
+                      {busy === "mfa-recovery" ? "WORKING…" : "REPLACE RECOVERY CODES"}
+                    </button>
+                  </form>
+                ) : null}
               </div>
             </section>
             <section className="cloud-panel">

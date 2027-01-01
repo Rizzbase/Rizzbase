@@ -1,3 +1,4 @@
+import { Feedback } from "../components/Micro"
 import { useEffect, useRef, useState } from "react"
 import type { FormEvent } from "react"
 import type { PageProps } from "../types"
@@ -11,9 +12,8 @@ import { CloudApiError, signup, storeCloudSession } from "../cloud-api"
 // sides are set, sign up is gated by Turnstile.
 const TURNSTILE_SITE_KEY = "0x4AAAAAAGe1Q5qe0hkYZoNO"
 
-// No public sign up before launch. The server refuses sign up too;
-// this screen is the honest face of that gate, not the gate itself.
-const CLOUD_LAUNCH_AT = Date.parse("2027-01-01T00:00:00+01:00")
+// Rizzbase Cloud signup is open now. The Worker enforces Turnstile
+// when configured, auth rate limits and free plan quotas.
 
 declare global {
   interface Window {
@@ -30,8 +30,8 @@ declare global {
   }
 }
 
-// Rizzbase Cloud sign up. Reached by direct link only (/#/signup): nothing
-// on the public site links here. On success the returned Default key is
+// Rizzbase Cloud sign up. Public links now send new users here. On
+// success the returned Default key is
 // stored and the browser lands on the cloud dashboard.
 export default function Signup({ theme, toggle, go }: PageProps) {
   const [email, setEmail] = useState("")
@@ -91,52 +91,6 @@ export default function Signup({ theme, toggle, go }: PageProps) {
     }
   }
 
-  if (Date.now() < CLOUD_LAUNCH_AT) {
-    return (
-      <main className="auth-page">
-        <div className="auth-top">
-          <Logo onClick={() => go("home")} onDark={theme === "dark"} />
-          <ThemeToggle theme={theme} toggle={toggle} />
-        </div>
-        <div className="auth-scribble one">✦</div>
-        <div className="auth-scribble two">↗</div>
-        <section className="auth-card">
-          <div className="auth-badge">RIZZBASE CLOUD</div>
-          <h1>
-            NOT AVAILABLE
-            <br />
-            <span>UNTIL 1 JANUARY 2027.</span>
-          </h1>
-          <p>
-            Rizzbase Cloud is in free early access for approved developers.
-            There is no public sign up yet. Approved users get a temporary
-            password by email and change it at first sign in.
-          </p>
-          <button
-            className="btn"
-            type="button"
-            onClick={() => window.location.assign("/apply")}
-          >
-            APPLY FOR EARLY ACCESS <Icon name="arrow" />
-          </button>
-          <p className="auth-switch">
-            Already approved?{" "}
-            <button
-              type="button"
-              onClick={() => window.location.assign("/login")}
-            >
-              Sign in
-            </button>
-          </p>
-        </section>
-        <div className="auth-quote">
-          “local files. encrypted. cloud in sync.”
-          <b>— Rizzbase Cloud</b>
-        </div>
-      </main>
-    )
-  }
-
   return (
     <main className="auth-page">
       <div className="auth-top">
@@ -152,7 +106,7 @@ export default function Signup({ theme, toggle, go }: PageProps) {
           <br />
           <span>CLOUD ACCOUNT.</span>
         </h1>
-        <p>Free tier: 3 Projects and 100 MB of encrypted storage. Your files stay encrypted end to end; the server only moves ciphertext.</p>
+        <p>Free account, no application wait: 3 Projects and 100 MB of encrypted storage. Your files stay encrypted end to end; the server only moves ciphertext.</p>
         <form onSubmit={submit}>
           <label>
             <span>EMAIL</span>
@@ -181,16 +135,12 @@ export default function Signup({ theme, toggle, go }: PageProps) {
           {TURNSTILE_SITE_KEY ? (
             <div className="cloud-turnstile" ref={turnstileRef} />
           ) : null}
-          {error ? (
-            <p className="cloud-error" role="alert">
-              {error}
-            </p>
-          ) : null}
-          <button className="btn" type="submit" disabled={busy}>
+          <Feedback message={error} kind="error" />
+          <button className={`btn${busy ? " micro-progress" : ""}`} type="submit" disabled={busy}>
             {busy ? "CREATING ACCOUNT…" : "SIGN UP"} <Icon name="arrow" />
           </button>
         </form>
-        <small>Signing up creates your account and your first API key, named Default, and mails a verification link that expires in 24 hours.</small>
+        <small>Signing up creates your account and your first API key, named Default, and mails a verification link that expires in 24 hours. You can add authenticator MFA after sign in.</small>
       </section>
       <div className="auth-quote">
         “local files. encrypted. cloud in sync.”

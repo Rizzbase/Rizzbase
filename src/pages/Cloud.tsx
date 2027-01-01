@@ -1,8 +1,10 @@
+import { Feedback, PopNumber, Reveal } from "../components/Micro"
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { ChangeEvent, FormEvent } from "react"
 import type { PageProps } from "../types"
 import { Icon } from "../components/ui"
 import { CloudTopbar, cloudNavItems } from "../components/CloudTopbar"
+import { SkeletonCards } from "../components/GlassLoaders"
 import {
   changePassword,
   CloudApiError,
@@ -22,7 +24,8 @@ import type { CloudProject, CloudUsage, CloudUser } from "../cloud-api"
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
 }
 
 export function formatApiDate(value: string | null): string {
@@ -232,7 +235,7 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
           <h1>
             YOUR <span>PROJECTS.</span>
           </h1>
-          <p>Encrypted .rizz files, synced through the mini cloud. The server only ever stores ciphertext.</p>
+          <p>Encrypted .rizz files, synced through Rizzbase Cloud. The server only ever stores ciphertext.</p>
         </div>
 
         {mustChange ? (
@@ -270,9 +273,7 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
                   placeholder="10 to 128 characters"
                 />
               </label>
-              {actionError ? (
-                <p className="cloud-error" role="alert">{actionError}</p>
-              ) : null}
+              <Feedback message={actionError} kind="error" />
               <button className="btn" type="submit" disabled={changing}>
                 {changing ? "CHANGING…" : "SET MY PASSWORD"} <Icon name="arrow" />
               </button>
@@ -295,15 +296,15 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
         ) : null}
 
         {usage ? (
-          <section className="cloud-usage" aria-label="Free tier usage">
+          <Reveal><section className="cloud-usage" aria-label="Plan usage">
             <div className="cloud-meter">
               <div className="cloud-meter-head">
                 <span>PROJECTS</span>
                 <b>
-                  {usage.projectCount} of {usage.projectLimit}
+                  <PopNumber value={`${usage.projectCount} of ${usage.projectLimit}`} />
                 </b>
               </div>
-              <div className="cloud-meter-track">
+              <div className="cloud-meter-track" role="progressbar" aria-label="Projects used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(projectPct)}>
                 <i style={{ width: `${projectPct}%` }} />
               </div>
             </div>
@@ -311,10 +312,10 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
               <div className="cloud-meter-head">
                 <span>STORAGE</span>
                 <b>
-                  {formatBytes(usage.storageBytes)} of {formatBytes(usage.storageLimitBytes)}
+                  <PopNumber value={`${formatBytes(usage.storageBytes)} of ${formatBytes(usage.storageLimitBytes)}`} />
                 </b>
               </div>
-              <div className="cloud-meter-track">
+              <div className="cloud-meter-track" role="progressbar" aria-label="Storage used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(storagePct)}>
                 <i style={{ width: `${storagePct}%` }} />
               </div>
             </div>
@@ -323,7 +324,7 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
                 {usage.plan === "pro" ? "VIEW BILLING" : "UPGRADE TO PRO"}
               </button>
             </div>
-          </section>
+          </section></Reveal>
         ) : null}
 
         {!mustChange ? (
@@ -331,7 +332,7 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
         <section className="cloud-panel">
           <div className="card-title">
             <span>NEW PROJECT</span>
-            <b>FREE TIER</b>
+            <b>{usage?.plan === "pro" ? "PRO" : "FREE TIER"}</b>
           </div>
           <form className="cloud-create" onSubmit={handleCreate}>
             <input
@@ -342,27 +343,20 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
               maxLength={120}
               aria-label="Project name"
             />
-            <button className="btn" type="submit" disabled={creating}>
+            <button className="btn" type="submit" disabled={creating || !newName.trim()}>
               <Icon name="plus" /> {creating ? "CREATING…" : "CREATE PROJECT"}
             </button>
           </form>
         </section>
 
+        <Feedback message={loadError} kind="error" />
         {loadError ? (
-          <p className="cloud-error" role="alert">
-            {loadError}
-          </p>
+          <button className="cloud-btn" type="button" onClick={() => { setLoading(true); void load() }}>
+            TRY AGAIN
+          </button>
         ) : null}
-        {actionError ? (
-          <p className="cloud-error" role="alert">
-            {actionError}
-          </p>
-        ) : null}
-        {notice ? (
-          <p className="cloud-notice" role="status">
-            {notice}
-          </p>
-        ) : null}
+        <Feedback message={actionError} kind="error" />
+        <Feedback message={notice} kind="notice" />
 
         <section className="cloud-panel">
           <div className="card-title">
@@ -370,7 +364,11 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
             <b>{projects.length}</b>
           </div>
           {loading ? (
-            <p className="cloud-empty">Loading your Projects…</p>
+            <SkeletonCards label="Loading your Projects…" />
+          ) : loadError && projects.length === 0 ? (
+            <p className="cloud-empty">
+              Projects could not load, so this list may be incomplete. Use Try again above.
+            </p>
           ) : projects.length === 0 ? (
             <p className="cloud-empty">
               No Projects yet. Create one above, then push its .rizz file from Studio or an SDK.

@@ -1,6 +1,6 @@
 # Cloud five point proof
 
-Internal early access work. Public cloud announcement remains 1 January 2027.
+Rizzbase Cloud is open now. Local use stays free with no account.
 
 ## 1. Server cannot read record content
 
@@ -98,7 +98,7 @@ Error codes agents should handle:
 3. `PROJECT_LIMIT_REACHED` or `STORAGE_LIMIT_REACHED`: plan allowance is full.
 4. `EXPORT_TOO_LARGE`: use the streamed NDJSON export.
 5. `READ_ONLY`: agent surface refused a write.
-6. `CLOUD_NOT_AVAILABLE`: early access gate is still holding the account.
+6. `CLOUD_NOT_AVAILABLE`: access gate is holding the account.
 
 ## 5. Export and delete proof
 

@@ -12,6 +12,7 @@ export interface CloudUser {
   emailVerifiedAt?: string | null
   mustChangePassword?: boolean
   adminRole?: AdminRole | null
+  mfaEnabled?: boolean
 }
 
 export type CloudRole = "owner" | "editor" | "viewer"
@@ -41,6 +42,27 @@ export interface CloudProject {
   updatedAt: string
   role?: CloudRole
   organisationId?: string | null
+  kind?: "main" | "branch" | "preview"
+  parentProjectId?: string | null
+  branchName?: string | null
+  expiresAt?: string | null
+  promotedAt?: string | null
+  sourceVersion?: number | null
+}
+
+export interface CloudSnapshot {
+  id: string; projectId: string; label: string; kind: string
+  projectVersion: number; sizeBytes: number; sha256: string | null
+  recordCount: number; objectCount: number; packCount: number
+  verifiedAt: string | null; createdAt: string
+  proof?: { verified: boolean; sha256?: string | null }
+}
+
+export interface CloudPayAsYouGo {
+  enabled: boolean; monthlyCapCents: number | null; currency: string
+  estimateCentsThisMonth: number; estimateLinesCents: Record<string, number>
+  rates: Record<string, unknown>; charging: string; note: string
+  cap?: { capped: boolean; percentOfCap: number | null; action: string }
 }
 
 export interface CloudKey {
@@ -97,11 +119,29 @@ export interface CloudUsage {
     metadataOnly: string[]
   }
   billing?: { dollar: string; nigeria: string; lapse: string }
+  branches?: { count: number; previews: number; limits: Record<string, number> }
+  snapshots?: { count: number; bytes: number }
+  seats?: { count: number; limit: number | null; note: string }
+  sync?: { opsThisMonth: number; bandwidthBytesThisMonth: number }
+  payAsYouGo?: CloudPayAsYouGo
 }
 
 export interface CloudAuthResult {
   user: CloudUser
   key: IssuedCloudKey
+}
+
+export interface CloudMfaChallenge {
+  mfaRequired: true
+  challengeToken: string
+}
+
+export interface CloudMfaStatus {
+  enabled: boolean
+  pending: boolean
+  configured: boolean
+  recoveryCodesRemaining: number
+  enabledAt: string | null
 }
 
 export class CloudApiError extends Error {
@@ -227,11 +267,58 @@ export async function signup(
 export async function login(
   email: string,
   password: string,
-): Promise<CloudAuthResult> {
-  return request<CloudAuthResult>("/auth/login", {
+): Promise<CloudAuthResult | CloudMfaChallenge> {
+  return request<CloudAuthResult | CloudMfaChallenge>("/auth/login", {
     method: "POST",
     body: { email, password },
     auth: false,
+  })
+}
+
+export async function loginMfa(
+  challengeToken: string,
+  code: string,
+): Promise<CloudAuthResult> {
+  return request<CloudAuthResult>("/auth/mfa/login", {
+    method: "POST",
+    body: { challengeToken, code },
+    auth: false,
+  })
+}
+
+export async function getMfaStatus(): Promise<CloudMfaStatus> {
+  return request<CloudMfaStatus>("/auth/mfa/status")
+}
+
+export async function enrollMfa(
+  password: string,
+): Promise<{ secret: string; otpauthUri: string }> {
+  return request("/auth/mfa/enroll", { method: "POST", body: { password } })
+}
+
+export async function confirmMfa(
+  code: string,
+): Promise<{ ok: boolean; enabled: boolean; recoveryCodes: string[] }> {
+  return request("/auth/mfa/confirm", { method: "POST", body: { code } })
+}
+
+export async function disableMfa(
+  password: string,
+  code: string,
+): Promise<{ ok: boolean; enabled: boolean }> {
+  return request("/auth/mfa/disable", {
+    method: "POST",
+    body: { password, code },
+  })
+}
+
+export async function regenerateMfaRecovery(
+  password: string,
+  code: string,
+): Promise<{ ok: boolean; recoveryCodes: string[] }> {
+  return request("/auth/mfa/recovery/regenerate", {
+    method: "POST",
+    body: { password, code },
   })
 }
 
@@ -507,6 +594,93 @@ export async function deleteSealedRecord(
 
 export async function getUsage(): Promise<CloudUsage> {
   return request<CloudUsage>("/usage")
+}
+
+
+export async function listBranches(projectId: string): Promise<CloudProject[]> {
+  const body = await request<{ branches: CloudProject[] }>(`/projects/${encodeURIComponent(projectId)}/branches`)
+  return body.branches
+}
+export async function createBranch(projectId: string, name: string): Promise<CloudProject> {
+  const body = await request<{ branch: CloudProject }>(`/projects/${encodeURIComponent(projectId)}/branches`, { method: "POST", body: { name } })
+  return body.branch
+}
+export async function promoteBranch(projectId: string, branchId: string): Promise<unknown> {
+  return request(`/projects/${encodeURIComponent(projectId)}/branches/${encodeURIComponent(branchId)}/promote`, { method: "POST", body: {} })
+}
+export async function discardBranch(projectId: string, branchId: string): Promise<unknown> {
+  return request(`/projects/${encodeURIComponent(projectId)}/branches/${encodeURIComponent(branchId)}`, { method: "DELETE" })
+}
+export async function createPreview(projectId: string, name: string, expiresInHours = 72): Promise<CloudProject> {
+  const body = await request<{ preview: CloudProject }>(`/projects/${encodeURIComponent(projectId)}/previews`, { method: "POST", body: { name, expiresInHours } })
+  return body.preview
+}
+export async function listSnapshots(projectId: string): Promise<CloudSnapshot[]> {
+  const body = await request<{ snapshots: CloudSnapshot[] }>(`/projects/${encodeURIComponent(projectId)}/snapshots`)
+  return body.snapshots
+}
+export async function createSnapshot(projectId: string, label: string): Promise<CloudSnapshot> {
+  const body = await request<{ snapshot: CloudSnapshot }>(`/projects/${encodeURIComponent(projectId)}/snapshots`, { method: "POST", body: { label } })
+  return body.snapshot
+}
+export async function restoreSnapshot(projectId: string, snapshotId: string): Promise<unknown> {
+  return request(`/projects/${encodeURIComponent(projectId)}/snapshots/${encodeURIComponent(snapshotId)}/restore`, { method: "POST", body: {} })
+}
+export async function restorePointInTime(projectId: string, at: string): Promise<unknown> {
+  return request(`/projects/${encodeURIComponent(projectId)}/restore`, { method: "POST", body: { at } })
+}
+export async function deleteSnapshot(projectId: string, snapshotId: string): Promise<unknown> {
+  return request(`/projects/${encodeURIComponent(projectId)}/snapshots/${encodeURIComponent(snapshotId)}`, { method: "DELETE" })
+}
+export async function putPayAsYouGo(enabled: boolean, monthlyCapCents: number | null): Promise<{ payAsYouGo: CloudPayAsYouGo }> {
+  return request("/billing/pay-as-you-go", { method: "PUT", body: { enabled, monthlyCapCents } })
+}
+
+export interface CloudWalletBalance {
+  currency: string; balanceMinor: number; reservedMinor: number
+  availableMinor: number; status: string; lowBalanceThresholdMinor: number
+  alerts: string[]; overagePaused: boolean; updatedAt: string
+}
+export interface CloudWalletTopup {
+  code: string; currency: string; amountMinor: number; amount: string
+  channel: string; configured: boolean
+}
+export interface CloudWallet {
+  balances: CloudWalletBalance[]; enabled: boolean; walletCurrency: string
+  monthlyCapMinor: number | null; autoPauseOverage: boolean
+  lowBalanceThresholdMinor: number; chargingEnabled: boolean; charging: string
+  estimateMinorThisMonth: number; estimateLinesMinor: Record<string, number>
+  rates: Record<string, unknown>; topups: CloudWalletTopup[]; note: string
+}
+export interface CloudWalletLedgerEntry {
+  id: string; currency: string; kind: string; amountMinor: number
+  balanceAfterMinor: number | null; reference: string; createdAt: string
+}
+export interface CloudWalletInvoice {
+  id: string; currency: string; periodKey: string; totalMinor: number
+  status: string; receiptReference: string | null; createdAt: string
+  lines: Array<{ meterKind: string; amountMinor: number; description: string }>
+}
+export async function getWallet(): Promise<CloudWallet> {
+  const body = await request<{ wallet: CloudWallet }>("/billing/wallet")
+  return body.wallet
+}
+export async function getWalletLedger(): Promise<CloudWalletLedgerEntry[]> {
+  const body = await request<{ entries: CloudWalletLedgerEntry[] }>("/billing/wallet/ledger?limit=50")
+  return body.entries
+}
+export async function getWalletInvoices(): Promise<CloudWalletInvoice[]> {
+  const body = await request<{ invoices: CloudWalletInvoice[] }>("/billing/wallet/invoices")
+  return body.invoices
+}
+export async function createWalletTopup(code: string): Promise<{ checkoutUrl: string; reference: string }> {
+  return request("/billing/wallet/topup", { method: "POST", body: { code } })
+}
+export async function putWalletSettings(settings: {
+  enabled?: boolean; monthlyCapMinor?: number | null; walletCurrency?: string
+  lowBalanceThresholdMinor?: number; autoPauseOverage?: boolean
+}): Promise<{ wallet: CloudWallet; note: string }> {
+  return request("/billing/wallet/settings", { method: "PUT", body: settings })
 }
 
 export async function exportProject(projectId: string): Promise<Blob> {
@@ -823,6 +997,8 @@ export interface BillingEntitlement {
 
 export interface BillingStatus {
   plan: "free" | "pro"
+  proViaPass?: boolean
+  passEndsAt?: string | null
   entitlement: BillingEntitlement | null
 }
 
@@ -996,13 +1172,168 @@ export interface CloudAppUser {
   source: string | null
   createdAt: string
   lastLoginAt: string | null
+  displayName?: string | null
+  role?: string | null
+  provider?: string | null
+  activeSessions?: number
+  updatedAt?: string | null
 }
 
+export interface CloudAppUserSummary {
+  total: number
+  active: number
+  disabled: number
+  invited: number
+  anonymous: number
+  activeSessions: number
+  new7d: number
+}
+
+export interface CloudAppUserQuery {
+  q?: string
+  status?: string
+  provider?: string
+  role?: string
+  limit?: number
+  offset?: number
+}
+
+export interface CloudAppUserPage {
+  users: CloudAppUser[]
+  total: number
+  limit: number
+  offset: number
+  summary: CloudAppUserSummary
+}
+
+export interface CloudAppUserAuthEvent {
+  id: string
+  appUserId: string | null
+  email: string | null
+  event: string
+  provider: string | null
+  detail: string | null
+  createdAt: string
+}
+
+export interface CloudProjectHealth {
+  project: {
+    id: string
+    name: string
+    role: string
+    sizeBytes: number
+    version: number
+    updatedAt: string
+  }
+  users: CloudAppUserSummary
+  usage: {
+    records: number
+    recordBytes: number
+    objects: number
+    objectBytes: number
+    packs: number
+    latestPackAt: string | null
+  }
+  keys: { total: number; active: number; lastUsedAt: string | null }
+  webhooks: {
+    total: number
+    enabled: number
+    deliveries7d: number
+    failures7d: number
+    lastAttemptAt: string | null
+    lastSuccessAt: string | null
+  }
+  domains: { total: number; expiring30d: number; nextExpiryAt: string | null }
+  billing: {
+    planCode: string
+    status: string
+    currentPeriodEnd: string | null
+  } | null
+  backups: {
+    latestPackAt: string | null
+    packCount: number
+    projectUpdatedAt: string | null
+    version: number
+  }
+  audit: { action: string; detail: string | null; createdAt: string }[]
+  authEvents: CloudAppUserAuthEvent[]
+}
+
+function appUserParams(query: CloudAppUserQuery): string {
+  const params = new URLSearchParams()
+  if (query.q?.trim()) params.set("q", query.q.trim())
+  if (query.status) params.set("status", query.status)
+  if (query.provider) params.set("provider", query.provider)
+  if (query.role) params.set("role", query.role)
+  if (query.limit !== undefined) params.set("limit", String(query.limit))
+  if (query.offset !== undefined) params.set("offset", String(query.offset))
+  const text = params.toString()
+  return text ? `?${text}` : ""
+}
+
+export async function listAppUsersPage(
+  projectId: string,
+  query: CloudAppUserQuery = {},
+): Promise<CloudAppUserPage> {
+  return request<CloudAppUserPage>(
+    `/projects/${encodeURIComponent(projectId)}/app-users${appUserParams(query)}`,
+  )
+}
+
+// Kept for CloudDashboard, which expects the plain array.
 export async function listAppUsers(projectId: string): Promise<CloudAppUser[]> {
   const body = await request<{ users: CloudAppUser[] }>(
     `/projects/${encodeURIComponent(projectId)}/app-users`,
   )
   return body.users
+}
+
+export async function exportAppUsersCsv(
+  projectId: string,
+  query: Pick<CloudAppUserQuery, "q" | "status" | "provider" | "role"> = {},
+): Promise<Blob> {
+  const key = getStoredCloudKey()
+  const headers: Record<string, string> = {}
+  if (key && key !== SESSION_MARKER) headers["X-Api-Key"] = key
+  const response = await fetch(
+    `${cloudApiBase()}/projects/${encodeURIComponent(projectId)}/app-users/export.csv${appUserParams(query)}`,
+    { headers, credentials: "include" },
+  )
+  if (!response.ok) {
+    if (response.status === 401) handleUnauthorized(true)
+    throw await readError(response)
+  }
+  return response.blob()
+}
+
+export async function listAppUserAuthEvents(
+  projectId: string,
+  limit = 50,
+): Promise<CloudAppUserAuthEvent[]> {
+  const body = await request<{ events: CloudAppUserAuthEvent[] }>(
+    `/projects/${encodeURIComponent(projectId)}/app-users/auth-events?limit=${limit}`,
+  )
+  return body.events
+}
+
+export async function updateAppUser(
+  projectId: string,
+  userId: string,
+  input: { displayName: string | null; role: string },
+): Promise<CloudAppUser> {
+  const body = await request<{ user: CloudAppUser }>(
+    `/projects/${encodeURIComponent(projectId)}/app-users/${encodeURIComponent(userId)}`,
+    { method: "PATCH", body: input },
+  )
+  return body.user
+}
+
+export async function getProjectHealth(
+  projectId: string,
+): Promise<CloudProjectHealth> {
+  return request<CloudProjectHealth>(
+    `/projects/${encodeURIComponent(projectId)}/health`,
+  )
 }
 
 async function appUserAction(
@@ -1112,6 +1443,72 @@ export async function createAgentKey(input: {
 
 export async function revokeAgentKey(id: string): Promise<void> {
   await request(`/agent-keys/${encodeURIComponent(id)}`, { method: "DELETE" })
+}
+
+export type PassportScope =
+  | "context:read" | "history:read" | "usage:read" | "projects:read"
+  | "collections:read" | "keys:read" | "billing:read" | "limits:read"
+  | "docs:read" | "receipts:read" | "actions:propose"
+
+export interface CloudAgentPassport {
+  id: string
+  name: string
+  prefix: string
+  scopes: PassportScope[]
+  projectIds: string[]
+  approvalMode: string
+  expiresAt: string
+  lastUsedAt: string | null
+  revokedAt: string | null
+  createdAt: string
+  protocol: string
+  aiOnly: true
+  sessionMinutes: number
+}
+
+export interface IssuedAgentPassport extends CloudAgentPassport {
+  token: string
+  manifest: Record<string, unknown>
+}
+
+export interface PassportReceipt {
+  id: string
+  passportId: string
+  sessionId: string | null
+  action: string
+  projectId: string | null
+  detailHash: string
+  prevHash: string
+  receiptHash: string
+  createdAt: string
+}
+
+export async function listAgentPassports(): Promise<{
+  enabled: boolean
+  protocol: string
+  passports: CloudAgentPassport[]
+}> {
+  return request("/agent-passports")
+}
+
+export async function createAgentPassport(input: {
+  name: string
+  scopes: PassportScope[]
+  projectIds: string[]
+  expiryDays: number
+}): Promise<{ passport: IssuedAgentPassport; pastePrompt: string }> {
+  return request("/agent-passports", { method: "POST", body: input })
+}
+
+export async function revokeAgentPassport(id: string): Promise<void> {
+  await request(`/agent-passports/${encodeURIComponent(id)}`, { method: "DELETE" })
+}
+
+export async function listPassportReceipts(id: string): Promise<PassportReceipt[]> {
+  const body = await request<{ receipts: PassportReceipt[] }>(
+    `/agent-passports/${encodeURIComponent(id)}/receipts`,
+  )
+  return body.receipts
 }
 
 export type WebhookEvent =
@@ -1464,4 +1861,139 @@ export async function rotateMachineKey(
   if ("key" in body) return body.key
   if ("machineKey" in body) return body.machineKey
   return body
+}
+
+// --- Domains ---------------------------------------------------------------
+// Search, quote, checkout and DNS for domains bought inside Cloud.
+// Prices come from the server quote only. The browser never names a
+// price, and registration runs from the Bachs webhook, not this client.
+
+export interface DomainStatus {
+  enabled: boolean
+  configured: boolean
+  funded: boolean
+  reasons: string[]
+  floatMinCents: number
+  floatCents?: number | null
+}
+
+export interface DomainSearchResult {
+  domain: string
+  available: boolean
+  premium: boolean
+  quoteId: string | null
+  price: {
+    cost: string
+    margin: string
+    feeBuffer: string
+    sell: string
+    renewalSell: string
+    currency: string
+    years: number
+  } | null
+}
+
+export interface DomainOrder {
+  id: string
+  domain: string
+  status: string
+  sell: string
+  renewalSell: string
+  currency: string
+  autoRenew: boolean
+  failureReason: string | null
+  paidAt: string | null
+  registeredAt: string | null
+  createdAt: string
+}
+
+export interface OwnedDomain {
+  id: string
+  domain: string
+  status: string
+  registrantEmail: string
+  autoRenew: boolean
+  expiresAt: string | null
+  renewalSell: string | null
+  nameservers: string[]
+  contactsSetAt: string | null
+  createdAt: string
+}
+
+export interface RegistrantInput {
+  name: string
+  email: string
+  phone: string
+  address: string
+  city: string
+  state: string
+  postalCode: string
+  country: string
+}
+
+export async function getDomainStatus(): Promise<DomainStatus> {
+  return request<DomainStatus>("/domains/status")
+}
+
+export async function searchDomains(query: string): Promise<DomainSearchResult[]> {
+  const body = await request<{ results: DomainSearchResult[] }>("/domains/search", {
+    method: "POST",
+    body: { query },
+  })
+  return body.results
+}
+
+export async function createDomainCheckout(input: {
+  quoteId: string
+  registrant: RegistrantInput
+  autoRenew: boolean
+}): Promise<{ checkoutUrl: string; orderId: string; domain: string }> {
+  return request("/domains/checkout", {
+    method: "POST",
+    body: { ...input, agreeToTerms: true },
+  })
+}
+
+export async function listDomains(): Promise<{ orders: DomainOrder[]; domains: OwnedDomain[] }> {
+  return request("/domains")
+}
+
+export interface DomainDnsRecord {
+  id: string
+  name: string
+  type: string
+  content: string
+  ttl: string | number
+  prio?: string | number
+}
+
+export async function listDomainDns(domain: string): Promise<DomainDnsRecord[]> {
+  const body = await request<{ records: DomainDnsRecord[] }>(
+    `/domains/${encodeURIComponent(domain)}/dns`,
+  )
+  return body.records
+}
+
+export async function createDomainDns(
+  domain: string,
+  record: { type: string; name: string; content: string; ttl: number; priority?: number },
+): Promise<void> {
+  await request(`/domains/${encodeURIComponent(domain)}/dns`, {
+    method: "POST",
+    body: record,
+  })
+}
+
+export async function deleteDomainDns(domain: string, recordId: string): Promise<void> {
+  await request(`/domains/${encodeURIComponent(domain)}/dns`, {
+    method: "DELETE",
+    body: { recordId },
+  })
+}
+
+export async function setDomainNameservers(domain: string, nameservers: string[]): Promise<void> {
+  await request(`/domains/${encodeURIComponent(domain)}/nameservers`, {
+    method: "PUT",
+    body: { nameservers },
+  })
 }

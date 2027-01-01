@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { glassMarkup, glassScript } from "../glass-content"
+import { glassMarkup } from "../glass-content"
+import { runGlassScript } from "../glass-script"
 import Peak from "../peak"
+import HeroEnhancement from "../components/HeroEnhancement"
 import "../peak.css"
+import "../hero-3d.css"
 
 export default function GlassSite() {
   const ref = useRef<HTMLDivElement>(null)
   const [mount, setMount] = useState<HTMLElement | null>(null)
+  const [heroMount, setHeroMount] = useState<HTMLElement | null>(null)
 
   useEffect(() => {
     const cleanups: Array<() => void> = []
@@ -25,9 +29,26 @@ export default function GlassSite() {
       handler: EventListener,
       options?: boolean | AddEventListenerOptions,
     ) => void
-    const run = new Function("__glassOn", glassScript) as (on: On) => void
-    run(on)
+    try {
+      runGlassScript(on as On)
+    } catch {
+      // Behaviour is progressive enhancement. Markup must stay visible
+      // even if an interaction script fails.
+    }
     setupReadGraph(ref.current, cleanups)
+    const hero = ref.current?.querySelector<HTMLElement>(".hero")
+    const heroNote = hero?.querySelector(".hero-note")
+    if (hero && heroNote?.parentElement === hero) {
+      hero.classList.add("hero-3d")
+      const host = document.createElement("div")
+      host.id = "hero-3d-host"
+      heroNote.after(host)
+      setHeroMount(host)
+      cleanups.push(() => {
+        hero.classList.remove("hero-3d")
+        host.remove()
+      })
+    }
     const why = ref.current?.querySelector("#why")
     if (why && why.parentElement) {
       const host = document.createElement("div")
@@ -45,6 +66,7 @@ export default function GlassSite() {
         className="glass-site"
         dangerouslySetInnerHTML={{ __html: glassMarkup }}
       />
+      {heroMount && createPortal(<HeroEnhancement />, heroMount)}
       {mount && createPortal(<Peak />, mount)}
     </>
   )

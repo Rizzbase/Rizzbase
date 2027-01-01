@@ -1,0 +1,450 @@
+/*
+  Rizzbase micro interactions layer, imported last in main.tsx.
+  Best fits Paul approved from the Den list, restrained to the liquid
+  glass identity: directional fill on primary buttons, assembled
+  underline in the nav, card slide on pricing and cloud project cards,
+  row to ticket on pricing feature rows, drawn focus on inputs.
+  Stamp, viewfinder, split colour and swelling row were skipped on
+  purpose. Every shade stays in the same teal hue family as
+  design-polish.css (hue 174), gradients carry eased stops, shadows
+  are tinted with that hue, and motion animates transform, opacity
+  and background size only. Presentation only: no routes, auth,
+  billing, prices or entitlements change here.
+*/
+
+:root {
+  --micro-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Eased gradient stops, same hue throughout, so the fill sweeps in
+     with a soft leading edge instead of a hard band. */
+  --micro-fill: linear-gradient(
+    100deg,
+    hsl(var(--polish-hue) 92% 26%) 0%,
+    hsl(var(--polish-hue) 96% 29%) 38%,
+    hsl(var(--polish-hue) 100% 33%) 68%,
+    hsl(var(--polish-hue) 84% 42%) 88%,
+    hsl(var(--polish-hue) 72% 50%) 100%
+  );
+  --micro-fill-soft: linear-gradient(
+    100deg,
+    hsl(var(--polish-hue) 62% 88%) 0%,
+    hsl(var(--polish-hue) 58% 91%) 45%,
+    hsl(var(--polish-hue) 62% 90% / 0.55) 78%,
+    hsl(var(--polish-hue) 62% 90% / 0) 100%
+  );
+}
+
+[data-theme="dark"] {
+  --micro-fill-soft: linear-gradient(
+    100deg,
+    hsl(var(--polish-hue) 45% 20%) 0%,
+    hsl(var(--polish-hue) 42% 18%) 45%,
+    hsl(var(--polish-hue) 45% 18% / 0.55) 78%,
+    hsl(var(--polish-hue) 45% 18% / 0) 100%
+  );
+}
+
+/* Directional fill: the teal sweep enters from the left edge on hover
+   and keyboard focus, and leaves the same way. Background size carries
+   the motion, so button text and icons never move and the existing
+   micro progress bar on ::after is untouched. */
+.btn-dark,
+.btn.primary,
+.nav .cta,
+.cloud-btn.accent,
+.auth-page .btn,
+.cloud-page .btn,
+.app-shell .btn {
+  background-image: var(--micro-fill);
+  background-repeat: no-repeat;
+  background-position: left center;
+  background-size: 0% 100%;
+  transition:
+    background-size 380ms var(--micro-ease),
+    transform var(--polish-duration) var(--micro-ease),
+    box-shadow var(--polish-duration) var(--micro-ease),
+    color var(--polish-duration) var(--micro-ease);
+}
+
+.btn-glass {
+  background-image: var(--micro-fill-soft), var(--glass-fill);
+  background-repeat: no-repeat;
+  background-position: left center;
+  background-size: 0% 100%, 100% 100%;
+  transition:
+    background-size 380ms var(--micro-ease),
+    transform var(--polish-duration) var(--micro-ease),
+    box-shadow var(--polish-duration) var(--micro-ease),
+    border-color var(--polish-duration) var(--micro-ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .btn-dark:hover,
+  .glass-site .btn-dark:hover,
+  .btn.primary:hover,
+  .nav .cta:hover,
+  .cloud-btn.accent:hover:not(:disabled),
+  .auth-page .btn:hover,
+  .cloud-page .btn:hover,
+  .app-shell .btn:hover {
+    background-image: var(--micro-fill);
+    background-size: 100% 100%;
+  }
+  .btn-glass:hover,
+  .glass-site .btn-glass:hover {
+    background-image: var(--micro-fill-soft), var(--glass-fill);
+    background-size: 100% 100%, 100% 100%;
+  }
+  .btn-dark:hover,
+  .cloud-btn.accent:hover:not(:disabled),
+  .nav .cta:hover {
+    box-shadow: var(--polish-shadow-md);
+  }
+}
+
+.btn-dark:focus-visible,
+.btn.primary:focus-visible,
+.nav .cta:focus-visible,
+.cloud-btn.accent:focus-visible,
+.auth-page .btn:focus-visible,
+.cloud-page .btn:focus-visible,
+.app-shell .btn:focus-visible {
+  background-image: var(--micro-fill);
+  background-size: 100% 100%;
+}
+.btn-glass:focus-visible {
+  background-image: var(--micro-fill-soft), var(--glass-fill);
+  background-size: 100% 100%, 100% 100%;
+}
+
+/* Assembled underline: three same hue segments slide together into one
+   line under nav and footer links. The active pill keeps its own
+   treatment, so the underline only assembles on plain links. */
+.nav a.link:not(.active),
+.foot nav a {
+  position: relative;
+}
+.nav a.link:not(.active)::after,
+.foot nav a::after {
+  content: "";
+  position: absolute;
+  left: 13px;
+  right: 13px;
+  bottom: 5px;
+  height: 2px;
+  border-radius: 999px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    var(--polish-accent) 0 30%,
+    transparent 30% 35%,
+    var(--polish-accent) 35% 65%,
+    transparent 65% 70%,
+    var(--polish-accent) 70% 100%
+  );
+  transform: scaleX(0);
+  transform-origin: left center;
+  opacity: 0;
+  transition:
+    transform 320ms var(--micro-ease),
+    opacity 200ms var(--micro-ease);
+}
+.foot nav a::after {
+  left: 0;
+  right: 0;
+  bottom: -3px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .nav a.link:not(.active):hover::after,
+  .foot nav a:hover::after {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+.nav a.link:not(.active):focus-visible::after,
+.foot nav a:focus-visible::after {
+  transform: scaleX(1);
+  opacity: 1;
+}
+
+/* Card slide: pricing plans and cloud project cards lift and shift a
+   touch while a same hue edge bar draws up the left side and the card
+   content slides with it. Shadow stays tinted, never plain black. */
+.plan,
+.cloud-project {
+  position: relative;
+}
+/* The entrance reveal must not keep filling forwards, or it would
+   override the hover slide transform for good. */
+.cloud-project {
+  animation-fill-mode: backwards;
+}
+.plan::before,
+.cloud-project::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 14px;
+  bottom: 14px;
+  width: 3px;
+  border-radius: 999px;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    hsl(var(--polish-hue) 72% 50%) 0%,
+    hsl(var(--polish-hue) 100% 33%) 55%,
+    hsl(var(--polish-hue) 92% 26%) 100%
+  );
+  transform: scaleY(0);
+  transform-origin: bottom center;
+  opacity: 0;
+  transition:
+    transform 340ms var(--micro-ease),
+    opacity 200ms var(--micro-ease);
+}
+.plan .name,
+.plan .price,
+.cloud-project-main {
+  transition: transform 340ms var(--micro-ease);
+}
+@media (hover: hover) and (pointer: fine) {
+  .plan:hover,
+  .cloud-project:hover {
+    transform: translate(2px, -4px);
+    box-shadow: var(--polish-shadow-md);
+  }
+  .plan:hover::before,
+  .cloud-project:hover::before {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+  .plan:hover .name,
+  .plan:hover .price,
+  .cloud-project:hover .cloud-project-main {
+    transform: translateX(4px);
+  }
+}
+.plan:focus-within,
+.cloud-project:focus-within {
+  transform: translate(2px, -4px);
+  box-shadow: var(--polish-shadow-md);
+}
+.plan:focus-within::before,
+.cloud-project:focus-within::before {
+  transform: scaleY(1);
+  opacity: 1;
+}
+.plan:focus-within .name,
+.plan:focus-within .price,
+.cloud-project:focus-within .cloud-project-main {
+  transform: translateX(4px);
+}
+
+/* Row to ticket: pricing feature rows settle into a ticket stub on
+   hover, soft same hue fill, dashed perforation line drawing in from
+   the left. Scoped to pricing rows only, billing rows stay untouched. */
+.plan li,
+.price-card li {
+  position: relative;
+  border-radius: 10px;
+  /* Stub area is reserved up front with matching negative margins, so
+     the ticket fill and perforation never shift the row content. */
+  padding-left: 14px;
+  padding-right: 8px;
+  margin-left: -14px;
+  margin-right: -8px;
+  transition:
+    transform 300ms var(--micro-ease),
+    background-color 300ms var(--micro-ease),
+    box-shadow 300ms var(--micro-ease);
+}
+.plan li::before,
+.price-card li::before {
+  content: "";
+  position: absolute;
+  left: 8px;
+  top: 6px;
+  bottom: 6px;
+  border-left: 2px dashed hsl(var(--polish-hue) 72% 42% / 0.55);
+  pointer-events: none;
+  opacity: 0;
+  transform: scaleY(0.4);
+  transform-origin: center;
+  transition:
+    transform 300ms var(--micro-ease),
+    opacity 200ms var(--micro-ease);
+}
+@media (hover: hover) and (pointer: fine) {
+  .plan li:hover,
+  .price-card li:hover {
+    background-color: hsl(var(--polish-hue) 62% 90% / 0.5);
+    box-shadow: inset 0 0 0 1px hsl(var(--polish-hue) 62% 70% / 0.35);
+    transform: translateX(3px);
+  }
+  .plan li:hover::before,
+  .price-card li:hover::before {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+}
+[data-theme="dark"] .plan li:hover,
+[data-theme="dark"] .price-card li:hover {
+  background-color: hsl(var(--polish-hue) 45% 18% / 0.55);
+}
+
+/* Drawn focus: an accent line draws itself along the bottom edge of
+   the focused field, left to right, on top of the kept focus ring. */
+.auth-page input,
+.cloud-page input,
+.cloud-page select,
+.cloud-page textarea,
+.app-shell input,
+.app-shell select,
+.app-shell textarea,
+.cloud-field input,
+.cloud-field select,
+.cloud-field textarea,
+.search input {
+  background-image: linear-gradient(
+    90deg,
+    hsl(var(--polish-hue) 92% 26%) 0%,
+    hsl(var(--polish-hue) 100% 33%) 55%,
+    hsl(var(--polish-hue) 72% 50%) 100%
+  );
+  background-repeat: no-repeat;
+  background-position: left bottom;
+  background-size: 0% 2px;
+  transition:
+    background-size 340ms var(--micro-ease),
+    border-color var(--polish-duration) var(--micro-ease),
+    box-shadow var(--polish-duration) var(--micro-ease);
+}
+.auth-page input:focus,
+.cloud-page input:focus,
+.cloud-page select:focus,
+.cloud-page textarea:focus,
+.app-shell input:focus,
+.app-shell select:focus,
+.app-shell textarea:focus,
+.cloud-field input:focus,
+.cloud-field select:focus,
+.cloud-field textarea:focus,
+.search input:focus {
+  background-size: 100% 2px;
+}
+/* Focus ring audit fix: older focus rules removed the outline, so
+   keyboard focus gets the same hue ring back at winning specificity. */
+.auth-page input:focus-visible,
+.cloud-page input:focus-visible,
+.cloud-page select:focus-visible,
+.cloud-page textarea:focus-visible,
+.app-shell input:focus-visible,
+.app-shell select:focus-visible,
+.app-shell textarea:focus-visible,
+.cloud-field input:focus-visible,
+.cloud-field select:focus-visible,
+.cloud-field textarea:focus-visible,
+.search input:focus-visible {
+  outline: 3px solid var(--polish-focus);
+  outline-offset: 2px;
+}
+
+/* Polish audit fixes that were still missing after design-polish.css.
+   Buttons on one line, extended to the remaining button families. */
+.cloud-nav-btn,
+.cloud-menu-item,
+.tabs button,
+.billing button {
+  white-space: nowrap;
+}
+/* Slashed zero and tabular figures in prices and usage numbers. */
+.plan .price,
+.price,
+.price-card .price,
+.cloud-meter,
+.cloud-usage-stat b,
+.cloud-project-main small {
+  font-variant-numeric: slashed-zero tabular-nums;
+  font-feature-settings: "zero" 1, "tnum" 1;
+}
+/* Full screens in svh for the shells the polish layer missed. */
+.studio-sidebar {
+  min-height: 100vh;
+  min-height: 100svh;
+}
+.studio-no-selection {
+  margin-top: 14vh;
+  margin-top: 14svh;
+}
+/* Nothing scrolls sideways inside the card grids. */
+.plans,
+.cloud-projects {
+  max-width: 100%;
+}
+.plans > *,
+.cloud-projects > * {
+  min-width: 0;
+}
+/* Fade overlaps as a group: pricing plans rise together, staggered. */
+.plans .plan {
+  animation: polishRise 560ms var(--micro-ease) backwards;
+}
+.plans .plan:nth-child(2) {
+  animation-delay: 70ms;
+}
+.plans .plan:nth-child(3) {
+  animation-delay: 140ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn-dark,
+  .btn.primary,
+  .btn-glass,
+  .nav .cta,
+  .cloud-btn.accent,
+  .auth-page .btn,
+  .cloud-page .btn,
+  .app-shell .btn,
+  .nav a.link:not(.active)::after,
+  .foot nav a::after,
+  .plan,
+  .cloud-project,
+  .plan::before,
+  .cloud-project::before,
+  .plan .name,
+  .plan .price,
+  .cloud-project-main,
+  .plan li,
+  .price-card li,
+  .plan li::before,
+  .price-card li::before,
+  .auth-page input,
+  .cloud-page input,
+  .cloud-page select,
+  .cloud-page textarea,
+  .app-shell input,
+  .app-shell select,
+  .app-shell textarea,
+  .cloud-field input,
+  .cloud-field select,
+  .cloud-field textarea,
+  .search input {
+    transition: none;
+  }
+  .plans .plan {
+    animation: none;
+  }
+  .plan:hover,
+  .cloud-project:hover,
+  .plan:focus-within,
+  .cloud-project:focus-within,
+  .plan li:hover,
+  .price-card li:hover,
+  .plan:hover .name,
+  .plan:hover .price,
+  .cloud-project:hover .cloud-project-main,
+  .plan:focus-within .name,
+  .plan:focus-within .price,
+  .cloud-project:focus-within .cloud-project-main {
+    transform: none;
+  }
+}

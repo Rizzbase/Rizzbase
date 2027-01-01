@@ -1,6 +1,8 @@
+import { Feedback } from "../components/Micro"
 import { useCallback, useEffect, useState } from "react"
 import type { PageProps } from "../types"
 import { CloudTopbar, cloudNavItems } from "../components/CloudTopbar"
+import { LiquidLoader } from "../components/GlassLoaders"
 import {
   CloudApiError,
   createBillingCheckout,
@@ -165,6 +167,16 @@ export default function CloudBilling({ theme, toggle, go }: PageProps) {
 
   const entitlement = status?.entitlement ?? null
   const isPro = status?.plan === "pro"
+  // A Nigeria pass stacks on pass time left, so pass holders can renew
+  // early. Every other Pro checkout stays closed, and checkout also
+  // stays closed while the plan state is unknown, so a failed status
+  // load can never sell a second Pro. The server enforces both rules;
+  // this only keeps the page honest about them.
+  const proViaPass = Boolean(status?.proViaPass)
+  const planDisabled = (plan: PlanCard) =>
+    busyPlan !== "" ||
+    !status ||
+    (isPro && !(proViaPass && plan.currency === "NGN"))
   const visiblePlans = PLANS.filter((plan) => plan.currency === currency)
 
   return (
@@ -188,9 +200,9 @@ export default function CloudBilling({ theme, toggle, go }: PageProps) {
           </p>
         </div>
 
-        {error ? <p className="cloud-error" role="alert">{error}</p> : null}
-        {notice ? <p className="cloud-notice" role="status">{notice}</p> : null}
-        {loading ? <p className="cloud-empty">Loading your plan…</p> : null}
+        <Feedback message={error} kind="error" />
+        <Feedback message={notice} kind="notice" />
+        {loading ? <LiquidLoader label="Loading your plan…" /> : null}
 
         {!loading && status ? (
           <section className="cloud-panel">
@@ -238,10 +250,23 @@ export default function CloudBilling({ theme, toggle, go }: PageProps) {
                 </>
               ) : null}
             </div>
-            {isPro ? (
+            {isPro && proViaPass ? (
+              <p className="cloud-empty">
+                Your Nigeria pass is active until{" "}
+                {status?.passEndsAt ? formatApiDate(status.passEndsAt) : "its end date"}.
+                Buying another pass stacks on the time left. Dollar checkout
+                opens when the pass lapses.
+              </p>
+            ) : isPro ? (
               <p className="cloud-empty">
                 Pro is active, so checkout is closed here. That stops a second
                 payment overwriting the plan you already paid for.
+              </p>
+            ) : null}
+            {!loading && !status ? (
+              <p className="cloud-empty">
+                Your plan could not be read, so checkout is closed until it
+                loads. Use Refresh plan below.
               </p>
             ) : null}
           </section>
@@ -323,10 +348,16 @@ export default function CloudBilling({ theme, toggle, go }: PageProps) {
                   <button
                     className="cloud-btn accent"
                     type="button"
-                    disabled={isPro || busyPlan !== ""}
+                    disabled={planDisabled(plan)}
                     onClick={() => void startCheckout(plan)}
                   >
-                    {busyPlan === plan.code ? "OPENING CHECKOUT…" : isPro ? "PRO ACTIVE" : `PAY ${plan.price}`}
+                    {busyPlan === plan.code
+                      ? "OPENING CHECKOUT…"
+                      : isPro && proViaPass && plan.currency === "NGN"
+                        ? `STACK ${plan.price}`
+                        : isPro
+                          ? "PRO ACTIVE"
+                          : `PAY ${plan.price}`}
                   </button>
                 </div>
               </section>

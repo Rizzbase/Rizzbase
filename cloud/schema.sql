@@ -240,6 +240,19 @@ CREATE TABLE billing_pass_payments (
 CREATE INDEX idx_billing_pass_payments_user
   ON billing_pass_payments (user_id, created_at);
 
+-- Per account limit overrides (migration 0014). Null means the plan
+-- limit stands. This table was missing from schema.sql while
+-- loadEntitlement joined it, so a database built from this file read
+-- every account as Free.
+CREATE TABLE account_limit_overrides (
+  user_id TEXT PRIMARY KEY REFERENCES users (id),
+  project_limit INTEGER,
+  storage_limit_bytes INTEGER,
+  reason TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- Project scoped direct link keys and sealed records (migration 0010).
 -- Plain publishable and secret keys show once. D1 holds hashes only.
 -- Record rows hold sealed envelopes and routing facts only.
@@ -641,3 +654,317 @@ CREATE INDEX idx_machine_keys_user
   ON machine_keys (user_id, created_at);
 CREATE INDEX idx_machine_keys_organisation
   ON machine_keys (organisation_id, created_at);
+-- Domain purchase through Porkbun, paid through Bachs.
+-- Orders exist before payment. Registration runs only after a verified
+-- Bachs webhook. The customer is registrant; contact JSON is the exact
+-- ownership record supplied at checkout.
+
+CREATE TABLE domain_quotes (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users (id),
+  domain TEXT NOT NULL,
+  cost_cents INTEGER NOT NULL,
+  sell_cents INTEGER NOT NULL,
+  renewal_cost_cents INTEGER NOT NULL,
+  renewal_sell_cents INTEGER NOT NULL,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_domain_quotes_user ON domain_quotes (user_id, created_at);
+
+CREATE TABLE domain_orders (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users (id),
+  domain TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN (
+    'awaiting_payment','paid','registering','registered',
+    'registration_failed','refund_due','cancelled','expired'
+  )),
+  cost_cents INTEGER NOT NULL,
+  sell_cents INTEGER NOT NULL,
+  renewal_cost_cents INTEGER NOT NULL,
+  renewal_sell_cents INTEGER NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'USD',
+  registrant_json TEXT NOT NULL,
+  auto_renew INTEGER NOT NULL DEFAULT 0,
+  bachs_reference TEXT NOT NULL UNIQUE,
+  bachs_checkout_id TEXT,
+  bachs_charge_id TEXT,
+  porkbun_order_id TEXT,
+  failure_reason TEXT,
+  paid_at TEXT,
+  registered_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_domain_orders_user ON domain_orders (user_id, created_at);
+CREATE INDEX idx_domain_orders_status ON domain_orders (status, updated_at);
+-- One live order per name. Failed and cancelled orders free the name.
+CREATE UNIQUE INDEX idx_domain_orders_live_name
+  ON domain_orders (domain)
+  WHERE status IN ('awaiting_payment','paid','registering','registered');
+
+CREATE TABLE domains (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users (id),
+  order_id TEXT REFERENCES domain_orders (id),
+  domain TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL DEFAULT 'active',
+  registrant_email TEXT NOT NULL,
+  auto_renew INTEGER NOT NULL DEFAULT 0,
+  expires_at TEXT,
+  renewal_sell_cents INTEGER,
+  nameservers_json TEXT NOT NULL DEFAULT '[]',
+  contacts_set_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_domains_user ON domains (user_id, expires_at);
+
+CREATE TABLE domain_reminders (
+  id TEXT PRIMARY KEY,
+  domain_id TEXT NOT NULL REFERENCES domains (id),
+  user_id TEXT NOT NULL REFERENCES users (id),
+  days_before INTEGER NOT NULL,
+  expires_at_marker TEXT NOT NULL,
+  sent_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (domain_id, days_before, expires_at_marker)
+);
+
+CREATE TABLE domain_admin_alerts (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  detail TEXT NOT NULL,
+  balance_cents INTEGER,
+  acknowledged_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_domain_admin_alerts_open
+  ON domain_admin_alerts (acknowledged_at, created_at);
+
+-- App users dashboard (migration 0018). Safe owner visible fields and
+-- auth event routing facts only. Secrets never rest in these rows.
+ALTER TABLE app_users ADD COLUMN display_name TEXT;
+ALTER TABLE app_users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'
+  CHECK (role IN ('user', 'admin', 'moderator', 'support'));
+CREATE INDEX idx_app_users_project_status
+  ON app_users (project_id, status, created_at);
+CREATE INDEX idx_app_users_project_role
+  ON app_users (project_id, role, created_at);
+CREATE INDEX idx_app_users_project_login
+  ON app_users (project_id, last_login_at);
+CREATE TABLE app_auth_events (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects (id),
+  app_user_id TEXT REFERENCES app_users (id),
+  event TEXT NOT NULL,
+  provider TEXT,
+  detail TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_app_auth_events_project
+  ON app_auth_events (project_id, created_at);
+CREATE INDEX idx_app_auth_events_user
+  ON app_auth_events (app_user_id, created_at);
+
+-- Agent Passport (migration 0019).
+-- Creation and handshake stay gated by AGENT_PASSPORT_ENABLED.
+
+CREATE TABLE agent_passports (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users (id),
+  name TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  token_prefix TEXT NOT NULL,
+  scopes TEXT NOT NULL,
+  project_ids TEXT NOT NULL DEFAULT '[]',
+  approval_mode TEXT NOT NULL DEFAULT 'owner_approval_for_writes'
+    CHECK (approval_mode = 'owner_approval_for_writes'),
+  expires_at TEXT NOT NULL,
+  last_used_at TEXT,
+  revoked_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_agent_passports_user
+  ON agent_passports (user_id, created_at);
+
+CREATE TABLE agent_passport_challenges (
+  id TEXT PRIMARY KEY,
+  passport_id TEXT NOT NULL REFERENCES agent_passports (id),
+  nonce_hash TEXT NOT NULL,
+  client_name TEXT NOT NULL,
+  client_version TEXT NOT NULL,
+  capabilities TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_agent_passport_challenges_passport
+  ON agent_passport_challenges (passport_id, created_at);
+
+CREATE TABLE agent_passport_sessions (
+  id TEXT PRIMARY KEY,
+  passport_id TEXT NOT NULL REFERENCES agent_passports (id),
+  user_id TEXT NOT NULL REFERENCES users (id),
+  token_hash TEXT NOT NULL UNIQUE,
+  scopes TEXT NOT NULL,
+  project_ids TEXT NOT NULL DEFAULT '[]',
+  client_name TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  last_used_at TEXT,
+  revoked_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_agent_passport_sessions_passport
+  ON agent_passport_sessions (passport_id, created_at);
+CREATE INDEX idx_agent_passport_sessions_user
+  ON agent_passport_sessions (user_id, created_at);
+
+CREATE TABLE agent_passport_receipts (
+  id TEXT PRIMARY KEY,
+  passport_id TEXT NOT NULL REFERENCES agent_passports (id),
+  session_id TEXT REFERENCES agent_passport_sessions (id),
+  user_id TEXT NOT NULL REFERENCES users (id),
+  action TEXT NOT NULL,
+  project_id TEXT,
+  detail_hash TEXT NOT NULL,
+  prev_hash TEXT NOT NULL,
+  receipt_hash TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_agent_passport_receipts_passport
+  ON agent_passport_receipts (passport_id, created_at);
+CREATE INDEX idx_agent_passport_receipts_user
+  ON agent_passport_receipts (user_id, created_at);
+-- TOTP MFA for dashboard accounts.
+-- The TOTP secret rests sealed with AES 256 GCM under a key derived
+-- from the MFA_ENCRYPTION_KEY Worker secret. Recovery codes and login
+-- challenge tokens rest as SHA 256 hashes only. last_used_step is the
+-- replay guard: a code at or below it never works twice.
+
+CREATE TABLE user_mfa (
+  user_id TEXT PRIMARY KEY REFERENCES users (id),
+  secret_ciphertext TEXT NOT NULL,
+  secret_iv TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending', 'enabled')),
+  last_used_step INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  enabled_at TEXT,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE mfa_recovery_codes (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users (id),
+  code_hash TEXT NOT NULL UNIQUE,
+  used_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_mfa_recovery_user
+  ON mfa_recovery_codes (user_id, used_at);
+
+CREATE TABLE mfa_challenges (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users (id),
+  token_hash TEXT NOT NULL UNIQUE,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_mfa_challenges_user
+  ON mfa_challenges (user_id, created_at);
+-- Sealed branches, previews, snapshots, point in time restore,
+-- usage metering and pay as you go caps (migration 0021).
+-- Every byte copied here is ciphertext sealed on a device. D1 holds
+-- routing facts, sizes, hashes and timestamps only. User keys never
+-- reach the server, so a branch or snapshot can never be read here.
+
+ALTER TABLE projects ADD COLUMN kind TEXT NOT NULL DEFAULT 'main'
+  CHECK (kind IN ('main', 'branch', 'preview'));
+ALTER TABLE projects ADD COLUMN parent_project_id TEXT REFERENCES projects (id);
+ALTER TABLE projects ADD COLUMN branch_name TEXT;
+ALTER TABLE projects ADD COLUMN expires_at TEXT;
+ALTER TABLE projects ADD COLUMN promoted_at TEXT;
+ALTER TABLE projects ADD COLUMN source_version INTEGER;
+
+CREATE INDEX idx_projects_parent ON projects (parent_project_id, kind, updated_at);
+CREATE INDEX idx_projects_preview_expiry ON projects (kind, expires_at);
+CREATE UNIQUE INDEX idx_projects_branch_name
+  ON projects (parent_project_id, branch_name)
+  WHERE kind IN ('branch', 'preview') AND branch_name IS NOT NULL;
+
+-- Instant sealed snapshots and automatic history points share one table.
+-- kind manual is a named snapshot, auto is a history point written on
+-- sync mutations, pre_restore and pre_promote are safety copies taken
+-- before a destructive apply. manifest_r2_key holds a JSON manifest of
+-- sealed records plus object and pack routing facts. file_r2_key holds
+-- a copy of the encrypted project file. sha256 proves the copy.
+CREATE TABLE project_snapshots (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects (id),
+  user_id TEXT NOT NULL REFERENCES users (id),
+  label TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'manual'
+    CHECK (kind IN ('manual', 'auto', 'pre_restore', 'pre_promote')),
+  project_version INTEGER NOT NULL,
+  file_r2_key TEXT,
+  manifest_r2_key TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  manifest_bytes INTEGER NOT NULL DEFAULT 0,
+  sha256 TEXT,
+  manifest_sha256 TEXT,
+  record_count INTEGER NOT NULL DEFAULT 0,
+  object_count INTEGER NOT NULL DEFAULT 0,
+  pack_count INTEGER NOT NULL DEFAULT 0,
+  verified_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_project_snapshots_project
+  ON project_snapshots (project_id, kind, created_at);
+CREATE INDEX idx_project_snapshots_user
+  ON project_snapshots (user_id, created_at);
+
+-- Usage metering. One row per metered operation, routing facts only:
+-- kind, byte count, operation count. Never record content, never a
+-- plain file name, never an address.
+CREATE TABLE usage_events (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users (id),
+  project_id TEXT REFERENCES projects (id),
+  kind TEXT NOT NULL CHECK (kind IN (
+    'sync_push', 'sync_pull', 'file_upload', 'file_download',
+    'object_upload', 'object_download', 'record_write', 'record_read',
+    'snapshot_create', 'branch_create', 'preview_create', 'restore'
+  )),
+  bytes INTEGER NOT NULL DEFAULT 0,
+  ops INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_usage_events_user_time ON usage_events (user_id, created_at);
+CREATE INDEX idx_usage_events_project_time ON usage_events (project_id, created_at);
+
+-- Smart sync idempotency. A retried pack with the same key returns the
+-- first result instead of landing twice.
+CREATE TABLE sync_idempotency (
+  project_id TEXT NOT NULL REFERENCES projects (id),
+  idempotency_key TEXT NOT NULL,
+  pack_id TEXT,
+  version INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (project_id, idempotency_key)
+);
+
+-- Pay as you go settings. Metering and caps only in this slice.
+-- enabled means the owner opted into overage metering; charging stays
+-- gated until Paul approves rates and a checkout product exists.
+CREATE TABLE payg_settings (
+  user_id TEXT PRIMARY KEY REFERENCES users (id),
+  enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+  monthly_cap_cents INTEGER CHECK (monthly_cap_cents IS NULL OR monthly_cap_cents >= 0),
+  currency TEXT NOT NULL DEFAULT 'USD',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);

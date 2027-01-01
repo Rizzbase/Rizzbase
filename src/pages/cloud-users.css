@@ -1,0 +1,396 @@
+/* Cloud Users page. Liquid glass neighbours own the shell classes;
+   everything here is scoped to this page with the cu prefix. */
+
+.cu-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 12px;
+  margin: 0 0 18px;
+}
+.cu-stat {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 18px;
+  border-radius: 20px;
+  background: var(--glass-fill-soft, var(--fill));
+  border: 1px solid var(--glass-border, var(--line));
+  backdrop-filter: blur(14px) saturate(1.4);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+}
+.cu-stat span {
+  display: block;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.cu-stat b {
+  display: block;
+  margin-top: 8px;
+  font-size: 30px;
+  line-height: 1;
+  font-weight: 900;
+  color: var(--text);
+}
+.cu-stat small {
+  display: block;
+  margin-top: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-faint);
+}
+
+.cu-privacy {
+  margin: 0 0 18px;
+}
+
+.cu-toolbar {
+  display: grid;
+  gap: 14px;
+  padding: 18px 20px 6px;
+}
+.cu-search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.cu-search input {
+  flex: 1 1 220px;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.cu-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+}
+.cu-filters label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.cu-filters label > span {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: var(--text-faint);
+}
+.cu-filters select {
+  min-height: 50px;
+  padding: 0 14px;
+  border-radius: 14px;
+  background: var(--fill);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font: inherit;
+  font-weight: 700;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.cu-users {
+  display: grid;
+}
+.cu-user {
+  display: grid;
+  gap: 12px;
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.cu-user:last-child {
+  border-bottom: 0;
+}
+.cu-user-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+}
+.cu-avatar {
+  flex: none;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  font-weight: 900;
+  color: var(--accent);
+  background: rgba(0, 169, 157, 0.14);
+  border: 1px solid rgba(0, 169, 157, 0.35);
+}
+.cu-user-id {
+  flex: 1;
+  min-width: 0;
+}
+.cu-user-name {
+  display: block;
+  font-size: 16px;
+  font-weight: 900;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.cu-user-email {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
+.cu-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+}
+.cu-badge {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-transform: capitalize;
+  color: var(--accent);
+  background: rgba(0, 169, 157, 0.12);
+  border: 1px solid rgba(0, 169, 157, 0.3);
+}
+.cu-badge.is-disabled {
+  color: #b3261e;
+  background: rgba(179, 38, 30, 0.1);
+  border-color: rgba(179, 38, 30, 0.35);
+}
+html[data-theme="dark"] .cu-badge.is-disabled {
+  color: #ffb4ab;
+}
+.cu-badge.is-invited {
+  color: #8a5a00;
+  background: rgba(255, 176, 0, 0.14);
+  border-color: rgba(255, 176, 0, 0.4);
+}
+html[data-theme="dark"] .cu-badge.is-invited {
+  color: #ffd28a;
+}
+.cu-badge.is-plain {
+  color: var(--text-faint);
+  background: var(--fill);
+  border-color: var(--line);
+}
+.cu-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px 18px;
+  margin: 0;
+}
+.cu-meta div {
+  min-width: 0;
+}
+.cu-meta dt {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.cu-meta dd {
+  margin: 3px 0 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.cu-user-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cu-edit {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  align-items: end;
+  padding: 16px;
+  border-radius: 18px;
+  background: var(--glass-fill-soft, var(--fill));
+  border: 1px solid var(--glass-border, var(--line));
+}
+.cu-edit label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.cu-edit label > span {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: var(--text-faint);
+}
+.cu-edit input,
+.cu-edit select {
+  min-height: 50px;
+  padding: 0 14px;
+  border-radius: 14px;
+  background: var(--fill);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font: inherit;
+  font-weight: 700;
+  width: 100%;
+  box-sizing: border-box;
+}
+.cu-edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cu-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-top: 1px solid var(--line);
+}
+.cu-pagination p {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-faint);
+}
+.cu-pagination-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.cu-health-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 12px;
+  padding: 18px 20px 6px;
+}
+.cu-health-card {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 16px;
+  border-radius: 18px;
+  background: var(--glass-fill-soft, var(--fill));
+  border: 1px solid var(--glass-border, var(--line));
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+.cu-health-card h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+.cu-health-card .cu-meta {
+  grid-template-columns: 1fr 1fr;
+}
+.cu-health-card a.cloud-btn {
+  justify-self: start;
+}
+.cu-health-card a.cloud-btn,
+.cu-actions a.cloud-btn {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  box-sizing: border-box;
+}
+.cu-subtitle {
+  margin-top: 8px;
+}
+.cu-log-row span {
+  flex: 1;
+}
+.cu-log-row b {
+  flex: none;
+  font-size: 12.5px;
+  color: var(--text-faint);
+}
+
+@media (max-width: 640px) {
+  .cu-stats {
+    grid-template-columns: 1fr 1fr;
+  }
+  .cu-stat b {
+    font-size: 24px;
+  }
+  .cu-toolbar,
+  .cu-user,
+  .cu-health-grid {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .cu-search .cloud-btn {
+    flex: 1 1 40%;
+    min-height: 48px;
+  }
+  .cu-user-actions .cloud-btn {
+    flex: 1 1 42%;
+    min-height: 48px;
+  }
+  .cu-edit-actions .cloud-btn {
+    flex: 1;
+    min-height: 48px;
+  }
+  .cu-meta {
+    grid-template-columns: 1fr 1fr;
+  }
+  .cu-pagination-actions {
+    width: 100%;
+  }
+  .cu-pagination-actions .cloud-btn {
+    flex: 1;
+    min-height: 48px;
+  }
+  .cu-log-row b {
+    text-align: left;
+  }
+}
+
+/* Compact pass 2026-12-28: slimmer stat and user cards, same glass. */
+.cu-stats { gap: 10px; margin-bottom: 12px; }
+.cu-stat {
+  padding: 14px 16px;
+  border-radius: 18px;
+  background-image: var(--liquid-sheen), var(--glass-fill-soft);
+  background-size: 250% 250%, 100% 100%, 100% 100%, 100% 100%;
+  background-position: 120% 0, 0 0, 0 0, 0 0;
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 10px 20px rgba(255, 255, 255, 0.26),
+    inset 0 -1px 0 rgba(17, 22, 19, 0.04),
+    0 12px 28px rgba(0, 120, 110, 0.13),
+    0 2px 8px rgba(17, 22, 19, 0.05);
+}
+html[data-theme="dark"] .cu-stat {
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 10px 20px rgba(255, 255, 255, 0.04),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.30),
+    0 12px 28px rgba(0, 0, 0, 0.44),
+    0 2px 8px rgba(0, 0, 0, 0.30);
+}
+.cu-stat b { margin-top: 6px; font-size: 24px; }
+.cu-stat small { margin-top: 5px; }
+.cu-privacy { margin-bottom: 12px; }
+.cu-toolbar { gap: 10px; padding: 14px 16px 4px; }
+.cu-filters { gap: 10px; }
+.cu-filters select { min-height: 46px; }
+.cu-user { gap: 10px; padding: 14px 16px; }
+.cu-avatar { width: 40px; height: 40px; font-size: 13px; }
+@media (max-width: 720px) {
+  .cu-stat { padding: 13px 14px; border-radius: 16px; }
+  .cu-toolbar { padding: 12px 14px 2px; }
+  .cu-user { padding: 13px 14px; }
+}

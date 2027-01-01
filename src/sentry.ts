@@ -270,10 +270,10 @@ export function initWebsiteSentry(): boolean {
   initialized = true;
   window.addEventListener("error", (event) => {
     if (isOpaqueCrossOriginScriptError(event)) return;
-    void captureWebsiteError(event.error ?? event.message, "window-error");
+    void captureWebsiteError(event.error ?? event.message, "window-error").catch(() => {});
   });
   window.addEventListener("unhandledrejection", (event) => {
-    void captureWebsiteError(event.reason, "unhandled-rejection");
+    void captureWebsiteError(event.reason, "unhandled-rejection").catch(() => {});
   });
   window.__rizzbaseSentryTest = () =>
     captureWebsiteError(

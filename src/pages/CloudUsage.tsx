@@ -1,12 +1,15 @@
+import { Feedback, PopNumber, Reveal } from "../components/Micro"
 import { useEffect, useState } from "react"
 import type { PageProps } from "../types"
 import { CloudTopbar, cloudNavItems } from "../components/CloudTopbar"
+import { LiquidLoader } from "../components/GlassLoaders"
 import {
   clearCloudSession, CloudApiError, deleteAccount, deleteProject,
-  exportProject, exportProjectStream, getStoredCloudEmail, getStoredCloudKey, getUsage,
-  listProjects,
+  createWalletTopup, exportProject, exportProjectStream, getStoredCloudEmail,
+  getStoredCloudKey, getUsage, getWallet, getWalletInvoices, getWalletLedger,
+  listProjects, putPayAsYouGo, putWalletSettings,
 } from "../cloud-api"
-import type { CloudProject, CloudUsage } from "../cloud-api"
+import type { CloudProject, CloudUsage, CloudWallet, CloudWalletInvoice, CloudWalletLedgerEntry } from "../cloud-api"
 import { formatApiDate, formatBytes } from "./Cloud"
 
 function errorText(err: unknown, fallback: string): string {
@@ -16,6 +19,11 @@ function errorText(err: unknown, fallback: string): string {
 const MCP_PROMPT = `Connect to Rizzbase Cloud MCP at https://api.rizzbase.tech/mcp with my scoped agent key in the X-Api-Key header. Use read only tools only. Show usage, projects, collections, keys metadata, billing status and plan limits. Never ask for a passphrase, a plain key, or record content.`
 
 function storageLabel(bytes: number) { return bytes >= 1024 * 1024 * 1024 ? `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB` : formatBytes(bytes); }
+function moneyLabel(minor: number, currency: string) {
+  const sign = minor < 0 ? "-" : ""
+  const value = (Math.abs(minor) / 100).toFixed(2)
+  return currency === "NGN" ? `${sign}₦${Number(value).toLocaleString()}` : `${sign}$${value}`
+}
 
 export default function CloudUsage({ theme, toggle, go }: PageProps) {
   const [usage, setUsage] = useState<CloudUsage | null>(null)
@@ -28,10 +36,20 @@ export default function CloudUsage({ theme, toggle, go }: PageProps) {
   const [busy, setBusy] = useState("")
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
+  const [paygCap, setPaygCap] = useState("")
+  const [wallet, setWallet] = useState<CloudWallet | null>(null)
+  const [ledger, setLedger] = useState<CloudWalletLedgerEntry[]>([])
+  const [invoices, setInvoices] = useState<CloudWalletInvoice[]>([])
+  const [lowBalance, setLowBalance] = useState("")
 
   const load = async () => {
-    const [usageResult, projectResult] = await Promise.all([getUsage(), listProjects()])
+    const [usageResult, projectResult, walletResult, ledgerResult, invoiceResult] =
+      await Promise.all([getUsage(), listProjects(), getWallet().catch(() => null),
+        getWalletLedger().catch(() => []), getWalletInvoices().catch(() => [])])
     setUsage(usageResult)
+    setWallet(walletResult)
+    setLedger(ledgerResult)
+    setInvoices(invoiceResult)
     setProjects(projectResult)
     setProjectId((current) =>
       projectResult.some((project) => project.id === current)
@@ -149,28 +167,32 @@ export default function CloudUsage({ theme, toggle, go }: PageProps) {
           <p>See what your plan allows, what the server can see, and how to leave with your sealed data. Record content stays on your devices.</p>
         </div>
         <p className="cloud-laptop-note">Open this page on a laptop to view it fully. Export and delete actions stay available here with care.</p>
-        {error ? <p className="cloud-error" role="alert">{error}</p> : null}
-        {notice ? <p className="cloud-notice" role="status">{notice}</p> : null}
-        {loading ? <p className="cloud-empty">Loading usage…</p> : null}
+        <Feedback message={error} kind="error" />
+        <Feedback message={notice} kind="notice" />
+        {loading ? <LiquidLoader label="Loading usage…" /> : null}
 
         {usage ? (
           <>
             <section className="cloud-panel">
               <div className="card-title"><span>CURRENT USAGE</span><b>{(usage.plan ?? "free").toUpperCase()}</b></div>
-              <div className="cloud-editor-body cloud-usage-grid">
-                <div className="cloud-usage-stat"><span>Projects</span><b>{usage.projectCount} of {usage.projectLimit}</b><small>{usage.memberProjectCount ?? usage.projectCount} projects you can access</small></div>
-                <div className="cloud-usage-stat"><span>Sealed storage</span><b>{formatBytes(usage.storageBytes)} of {storageLabel(usage.storageLimitBytes)}</b><small>{percent} percent used</small></div>
-                <div className="cloud-usage-stat"><span>Sealed records</span><b>{usage.sealedRecordCount ?? 0}</b><small>{usage.collectionCount ?? 0} collections</small></div>
-                <div className="cloud-usage-stat"><span>Active keys</span><b>{(usage.activeAccountKeys ?? 0) + (usage.activeProjectKeys ?? 0) + (usage.activeAgentKeys ?? 0)}</b><small>{usage.activeProjectKeys ?? 0} project keys · {usage.activeAgentKeys ?? 0} agent keys</small></div>
-                <div className="cloud-usage-stat"><span>Team members</span><b>{usage.teamMemberCount ?? 0}</b><small>Across projects you own</small></div>
+              <Reveal className="cloud-editor-body cloud-usage-grid">
+                <div className="cloud-usage-stat"><span>Projects</span><b><PopNumber value={`${usage.projectCount} of ${usage.projectLimit}`} /></b><small>{usage.memberProjectCount ?? usage.projectCount} projects you can access</small></div>
+                <div className="cloud-usage-stat"><span>Sealed storage</span><b><PopNumber value={`${formatBytes(usage.storageBytes)} of ${storageLabel(usage.storageLimitBytes)}`} /></b><small>{percent} percent used</small></div>
+                <div className="cloud-usage-stat"><span>Sealed records</span><b><PopNumber value={usage.sealedRecordCount ?? 0} /></b><small>{usage.collectionCount ?? 0} collections</small></div>
+                <div className="cloud-usage-stat"><span>Active keys</span><b><PopNumber value={(usage.activeAccountKeys ?? 0) + (usage.activeProjectKeys ?? 0) + (usage.activeAgentKeys ?? 0)} /></b><small>{usage.activeProjectKeys ?? 0} project keys · {usage.activeAgentKeys ?? 0} agent keys</small></div>
+                <div className="cloud-usage-stat"><span>Team members</span><b><PopNumber value={usage.teamMemberCount ?? 0} /></b><small>Across projects you own</small></div>
                 <div className="cloud-usage-stat"><span>Last project write</span><b>{usage.lastWriteAt ? formatApiDate(usage.lastWriteAt) : "None yet"}</b><small>{usage.appUserCount ?? 0} app users</small></div>
-              </div>
+              </Reveal>
               <div className="cloud-editor-body">
                 <div className="cloud-usage-bar" aria-label={`Storage ${percent} percent used`}><span style={{ width: `${percent}%` }} /></div>
                 <div className="cloud-rows">
                   <div className="cloud-row"><span>Encrypted project files</span><b>{formatBytes(usage.storage?.projectFileBytes ?? 0)}</b></div>
                   <div className="cloud-row"><span>Sealed records</span><b>{formatBytes(usage.storage?.sealedRecordBytes ?? 0)}</b></div>
                   <div className="cloud-row"><span>Sealed objects</span><b>{formatBytes(usage.storage?.sealedObjectBytes ?? 0)}</b></div>
+                  <div className="cloud-row"><span>Branches and previews</span><b>{usage.branches?.count ?? 0} branches · {usage.branches?.previews ?? 0} previews</b></div>
+                  <div className="cloud-row"><span>Snapshots</span><b>{usage.snapshots?.count ?? 0} · {formatBytes(usage.snapshots?.bytes ?? 0)}</b></div>
+                  <div className="cloud-row"><span>Seats</span><b>{usage.seats?.count ?? 0} counted, no cap enforced</b></div>
+                  <div className="cloud-row"><span>Sync this month</span><b>{usage.sync?.opsThisMonth ?? 0} operations · {formatBytes(usage.sync?.bandwidthBytesThisMonth ?? 0)} bandwidth</b></div>
                 </div>
               </div>
             </section>
@@ -203,6 +225,84 @@ export default function CloudUsage({ theme, toggle, go }: PageProps) {
                 <p className="cloud-empty">A lapsed plan returns to Free limits. Data is not deleted for a billing lapse. Writes past the Free allowance stop until you upgrade or remove sealed data.</p>
               </div>
             </section>
+
+            {usage.payAsYouGo ? (
+            <section className="cloud-panel">
+              <div className="card-title"><span>PAY AS YOU GO FOR HEAVY BUILDERS</span><b>{usage.payAsYouGo.enabled ? "METERING ON" : "METERING OFF"}</b></div>
+              <div className="cloud-editor-body">
+                <p className="cloud-empty">Usage is metered plainly before any bill. Estimate this month at approved rates: ${(usage.payAsYouGo.estimateCentsThisMonth / 100).toFixed(2)}. Rates: storage $0.25 per GB month, bandwidth $0.15 per GB, sync $0.75 per 100k operations, extra project $1.50 monthly, branch or preview $0.75 monthly, snapshot storage $0.25 per GB month. Charging is gated until Bachs top up products exist and a signed webhook proof passes. Nothing is charged from this estimate.</p>
+                <div className="cloud-rows">
+                  {Object.entries(usage.payAsYouGo.estimateLinesCents).map(([line, cents]) => (
+                    <div className="cloud-row" key={line}><span>{line}</span><b>${(cents / 100).toFixed(2)}</b></div>
+                  ))}
+                  <div className="cloud-row"><span>Monthly cap</span><b>{usage.payAsYouGo.monthlyCapCents === null ? "No cap set" : `$${(usage.payAsYouGo.monthlyCapCents / 100).toFixed(2)}`}</b></div>
+                </div>
+                <div className="cloud-actions">
+                  <input className="cloud-field" value={paygCap} onChange={(e) => setPaygCap(e.target.value)} placeholder="Cap in dollars, for example 20" aria-label="Monthly cap in dollars" />
+                  <button className="cloud-btn accent" type="button" disabled={busy === "payg"} onClick={() => { setBusy("payg"); const cap = paygCap.trim() ? Math.round(Number(paygCap) * 100) : null; void putPayAsYouGo(true, cap).then(async () => { setNotice("Pay as you go metering and cap saved. No charge was made."); await load() }).catch((err) => setError(errorText(err, "Save failed."))).finally(() => setBusy("")) }}>ENABLE WITH CAP</button>
+                  <button className="cloud-btn" type="button" disabled={busy === "payg"} onClick={() => { setBusy("payg"); void putPayAsYouGo(false, usage.payAsYouGo?.monthlyCapCents ?? null).then(async () => { setNotice("Pay as you go metering off."); await load() }).catch((err) => setError(errorText(err, "Save failed."))).finally(() => setBusy("")) }}>TURN OFF</button>
+                </div>
+              </div>
+            </section>
+            ) : null}
+
+            {wallet ? (
+            <section className="cloud-panel">
+              <div className="card-title"><span>ACCOUNT BALANCE</span><b>{wallet.chargingEnabled ? "CHARGING ON" : "CHARGING GATED"}</b></div>
+              <div className="cloud-editor-body">
+                <p className="cloud-empty">{wallet.note} Dollar and naira balances stay separate. No silent conversion.</p>
+                <div className="cloud-rows">
+                  {wallet.balances.map((balance) => (
+                    <div className="cloud-row" key={balance.currency}>
+                      <span>{balance.currency} balance · reserved {moneyLabel(balance.reservedMinor, balance.currency)}{balance.alerts.length ? ` · ${balance.alerts.join(", ")}` : ""}</span>
+                      <b>{moneyLabel(balance.availableMinor, balance.currency)} available</b>
+                    </div>
+                  ))}
+                  <div className="cloud-row"><span>Estimate this month</span><b>{moneyLabel(wallet.estimateMinorThisMonth, "USD")}</b></div>
+                  <div className="cloud-row"><span>Rates</span><b>Storage $0.25/GB · Bandwidth $0.15/GB · Sync $0.75/100k · Extra project $1.50 · Branch or preview $0.75 · Snapshots $0.25/GB</b></div>
+                </div>
+                <div className="cloud-actions">
+                  {wallet.topups.map((topup) => (
+                    <button className="cloud-btn" type="button" key={topup.code}
+                      disabled={!topup.configured || busy === topup.code}
+                      title={topup.configured ? "Top up through Bachs" : "Top up checkout opens after the fixed Bachs products are created and mapped"}
+                      onClick={() => { setBusy(topup.code); void createWalletTopup(topup.code).then((result) => { window.location.assign(result.checkoutUrl) }).catch((err) => setError(errorText(err, "Top up could not start."))).finally(() => setBusy("")) }}>
+                      TOP UP {moneyLabel(topup.amountMinor, topup.currency)}
+                    </button>
+                  ))}
+                </div>
+                <div className="cloud-actions">
+                  <input className="cloud-field" value={lowBalance} onChange={(e) => setLowBalance(e.target.value)} placeholder="Low balance alert in dollars, for example 5" aria-label="Low balance alert in dollars" />
+                  <button className="cloud-btn accent" type="button" disabled={busy === "walletSettings"}
+                    onClick={() => { setBusy("walletSettings"); const threshold = lowBalance.trim() ? Math.round(Number(lowBalance) * 100) : 0; void putWalletSettings({ lowBalanceThresholdMinor: threshold, autoPauseOverage: true }).then(async () => { setNotice("Wallet alert saved. Overage pauses at zero balance or cap. Reads, export and delete stay open."); await load() }).catch((err) => setError(errorText(err, "Save failed."))).finally(() => setBusy("")) }}>
+                    SAVE LOW BALANCE ALERT
+                  </button>
+                </div>
+                <h2>Ledger</h2>
+                {ledger.length ? (
+                  <div className="cloud-rows">
+                    {ledger.slice(0, 20).map((entry) => (
+                      <div className="cloud-row" key={entry.id}>
+                        <span>{entry.kind} · {formatApiDate(entry.createdAt)}</span>
+                        <b>{moneyLabel(entry.amountMinor, entry.currency)}{entry.balanceAfterMinor !== null ? ` · balance ${moneyLabel(entry.balanceAfterMinor, entry.currency)}` : ""}</b>
+                      </div>
+                    ))}
+                  </div>
+                ) : <p className="cloud-empty">No ledger entries yet. Top ups, usage debits, refunds and reversals will stand here and never be edited.</p>}
+                <h2>Invoices</h2>
+                {invoices.length ? (
+                  <div className="cloud-rows">
+                    {invoices.slice(0, 12).map((invoice) => (
+                      <div className="cloud-row" key={invoice.id}>
+                        <span>{invoice.periodKey} · {invoice.status}{invoice.receiptReference ? ` · receipt ${invoice.receiptReference}` : ""}</span>
+                        <b>{moneyLabel(invoice.totalMinor, invoice.currency)}</b>
+                      </div>
+                    ))}
+                  </div>
+                ) : <p className="cloud-empty">No invoices yet. A monthly invoice builds from metered usage lines before any debit.</p>}
+              </div>
+            </section>
+            ) : null}
 
             <section className="cloud-panel">
               <div className="card-title"><span>OFFLINE FIRST</span><b>LOCAL FILE KEEPS WORKING</b></div>

@@ -691,6 +691,12 @@ func validateIndexCatalog(catalog *indexCatalog) error {
 }
 
 func writeIndexCatalog(path, passphrase string, catalog *indexCatalog) error {
+	return writeIndexCatalogWithKey(path, passphrase, nil, nil, catalog)
+}
+
+// writeIndexCatalogWithKey seals the sidecar with an already derived
+// session key when supplied, avoiding another PBKDF2 run per write.
+func writeIndexCatalogWithKey(path, passphrase string, sessionKey, sessionSalt []byte, catalog *indexCatalog) error {
 	if err := validateIndexCatalog(catalog); err != nil {
 		return err
 	}
@@ -702,7 +708,9 @@ func writeIndexCatalog(path, passphrase string, catalog *indexCatalog) error {
 	// Seal the sidecar with the project salt so a query can open both
 	// envelopes with one derived key. The nonce remains fresh random.
 	var envelope []byte
-	if salt, saltErr := storage.EnvelopeSalt(path); saltErr == nil {
+	if len(sessionKey) > 0 && len(sessionSalt) > 0 {
+		envelope, err = rizzcrypto.SealWithKeyAndSalt(plaintext, sessionKey, sessionSalt)
+	} else if salt, saltErr := storage.EnvelopeSalt(path); saltErr == nil {
 		if key, keyErr := rizzcrypto.DeriveKey(passphrase, salt); keyErr == nil {
 			envelope, err = rizzcrypto.SealWithKeyAndSalt(plaintext, key, salt)
 			clear(key)

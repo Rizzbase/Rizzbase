@@ -10,6 +10,9 @@
     <loc>https://www.rizzbase.tech/docs/overview</loc>
   </url>
   <url>
+    <loc>https://www.rizzbase.tech/docs/benchmarks</loc>
+  </url>
+  <url>
     <loc>https://www.rizzbase.tech/pricing</loc>
   </url>
   <url>
@@ -23,6 +26,7 @@
   </url>
   <url>
     <loc>https://www.rizzbase.tech/electron-store/</loc>
+    <lastmod>2026-12-31</lastmod>
   </url>
   <url>
     <loc>https://www.rizzbase.tech/upsert/</loc>
@@ -41,6 +45,7 @@
   </url>
   <url>
     <loc>https://www.rizzbase.tech/indexeddb/</loc>
+    <lastmod>2026-12-31</lastmod>
   </url>
   <url>
     <loc>https://www.rizzbase.tech/sdks/</loc>
@@ -62,9 +67,11 @@
   </url>
   <url>
     <loc>https://www.rizzbase.tech/rxdb-alternative/</loc>
+    <lastmod>2026-12-31</lastmod>
   </url>
   <url>
     <loc>https://www.rizzbase.tech/turso-alternative/</loc>
+    <lastmod>2026-12-31</lastmod>
   </url>
   <url>
     <loc>https://www.rizzbase.tech/tools/</loc>
@@ -83,5 +90,13 @@
   </url>
   <url>
     <loc>https://www.rizzbase.tech/relations/</loc>
+  </url>
+  <url>
+    <loc>https://www.rizzbase.tech/offline-database/</loc>
+    <lastmod>2026-12-31</lastmod>
+  </url>
+  <url>
+    <loc>https://www.rizzbase.tech/encrypted-local-database/</loc>
+    <lastmod>2026-12-31</lastmod>
   </url>
 </urlset>

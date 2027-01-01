@@ -1,6 +1,6 @@
 # Rizzbase Cloud direct link quickstart
 
-Internal early access slice. Public cloud announcement remains 1 January 2027.
+Rizzbase Cloud is open now. Local use stays free with no account.
 
 ## Five minute waitlist
 

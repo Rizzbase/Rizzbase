@@ -1,11 +1,14 @@
+import { CopyButton, Feedback } from "../components/Micro"
 import { useCallback, useEffect, useState } from "react"
 import type { FormEvent } from "react"
 import type { PageProps } from "../types"
 import { Icon } from "../components/ui"
 import { CloudTopbar, cloudNavItems } from "../components/CloudTopbar"
+import { SkeletonCards } from "../components/GlassLoaders"
 import {
   CloudApiError,
   createAgentKey,
+  createAgentPassport,
   createKey,
   createMachineKey,
   createWebhook,
@@ -16,6 +19,8 @@ import {
   getStoredCloudEmail,
   getStoredCloudKey,
   listAgentKeys,
+  listAgentPassports,
+  listPassportReceipts,
   listChangeEvents,
   listKeys,
   listMachineKeys,
@@ -26,6 +31,7 @@ import {
   listWebhooks,
   logout,
   revokeAgentKey,
+  revokeAgentPassport,
   revokeKey,
   revokeProjectKey,
   rotateMachineKey,
@@ -45,6 +51,10 @@ import type {
   CloudSealedRecord,
   IssuedCloudKey,
   IssuedAgentKey,
+  CloudAgentPassport,
+  IssuedAgentPassport,
+  PassportReceipt,
+  PassportScope,
   IssuedMachineKey,
   IssuedProjectKey,
   MachineKeyScope,
@@ -113,6 +123,17 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
   const [machineBusy, setMachineBusy] = useState(false)
   const [machineError, setMachineError] = useState("")
   const [confirmingMachineId, setConfirmingMachineId] = useState("")
+  const [passports, setPassports] = useState<CloudAgentPassport[]>([])
+  const [passportEnabled, setPassportEnabled] = useState(false)
+  const [passportName, setPassportName] = useState("")
+  const [passportPreset, setPassportPreset] = useState<"context" | "operator">("operator")
+  const [passportAllProjects, setPassportAllProjects] = useState(false)
+  const [passportExpiryDays, setPassportExpiryDays] = useState(30)
+  const [createdPassport, setCreatedPassport] = useState<IssuedAgentPassport | null>(null)
+  const [passportPrompt, setPassportPrompt] = useState("")
+  const [passportReceipts, setPassportReceipts] = useState<PassportReceipt[]>([])
+  const [passportBusy, setPassportBusy] = useState(false)
+  const [passportError, setPassportError] = useState("")
 
   const load = useCallback(async () => {
     try {
@@ -120,12 +141,14 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
         accountKeys,
         projectList,
         scopedAgentKeys,
+        passportState,
         scopedMachineKeys,
         organisationList,
       ] = await Promise.all([
         listKeys(),
         listProjects(),
         listAgentKeys().catch(() => []),
+        listAgentPassports().catch(() => ({ enabled: false, protocol: "", passports: [] })),
         listMachineKeys()
           .then((list) => {
             setMachineError("")
@@ -141,6 +164,8 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
       ])
       setKeys(accountKeys)
       setAgentKeys(scopedAgentKeys)
+      setPassports(passportState.passports)
+      setPassportEnabled(passportState.enabled)
       setMachineKeys(scopedMachineKeys)
       setOrganisations(organisationList)
       setProjects(projectList)
@@ -325,6 +350,51 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
       setError(errorText(err, "The agent key could not be created."))
     } finally {
       setCreating(false)
+    }
+  }
+
+  const handleCreatePassport = async (event: FormEvent) => {
+    event.preventDefault()
+    if (passportBusy) return
+    setPassportBusy(true)
+    setPassportError("")
+    try {
+      const scopes: PassportScope[] = passportPreset === "context"
+        ? ["context:read", "history:read", "projects:read", "usage:read", "docs:read", "receipts:read"]
+        : ["context:read", "history:read", "projects:read", "collections:read", "usage:read", "keys:read", "billing:read", "limits:read", "docs:read", "receipts:read", "actions:propose"]
+      const issued = await createAgentPassport({
+        name: passportName.trim() || "AI operator",
+        scopes,
+        projectIds: passportAllProjects ? [] : projectId ? [projectId] : [],
+        expiryDays: passportExpiryDays,
+      })
+      setCreatedPassport(issued.passport)
+      setPassportPrompt(issued.pastePrompt)
+      setPassportName("")
+      const state = await listAgentPassports()
+      setPassports(state.passports)
+      setPassportEnabled(state.enabled)
+      setNotice("Agent Passport created. Copy the paste prompt now. It is never shown again.")
+    } catch (err) {
+      setPassportError(errorText(err, "The Agent Passport could not be created."))
+    } finally {
+      setPassportBusy(false)
+    }
+  }
+
+  const handlePassportAction = async (passport: CloudAgentPassport, action: "revoke" | "receipts") => {
+    setPassportError("")
+    try {
+      if (action === "receipts") {
+        setPassportReceipts(await listPassportReceipts(passport.id))
+        return
+      }
+      await revokeAgentPassport(passport.id)
+      const state = await listAgentPassports()
+      setPassports(state.passports)
+      setNotice(`Agent Passport “${passport.name}” revoked. Its sessions stop at once.`)
+    } catch (err) {
+      setPassportError(errorText(err, "That Agent Passport action failed."))
     }
   }
 
@@ -594,6 +664,80 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
 
         <section className="cloud-panel">
           <div className="card-title">
+            <span>AGENT PASSPORT</span>
+            <b>{passportEnabled ? "AI ONLY MCP" : "GATED OFF"}</b>
+          </div>
+          <div className="cloud-info" role="note">
+            <b>One paste. Your AI knows the account.</b>
+            <p>
+              The passport carries its own manifest, scopes, projects and rules.
+              An MCP agent completes a cryptographic handshake and gets a
+              15 minute session with context, history and hash chained receipts.
+              A person cannot spend it in a browser. Writes stay proposals
+              until you approve them.
+            </p>
+          </div>
+          <Feedback message={passportError} kind="error" />
+          <form className="cloud-create" onSubmit={handleCreatePassport}>
+            <label><span>AGENT NAME</span><input type="text" value={passportName} onChange={(event) => setPassportName(event.target.value)} placeholder="Jarvis, Claude, Grok" maxLength={80} aria-label="Agent Passport name" /></label>
+            <label><span>ACCESS</span><select value={passportPreset} onChange={(event) => setPassportPreset(event.target.value as "context" | "operator")} aria-label="Agent Passport access">
+              <option value="operator">Operator context, history and proposals</option>
+              <option value="context">Context and history only</option>
+            </select></label>
+            <label><span>PROJECTS</span><select value={passportAllProjects ? "all" : "selected"} onChange={(event) => setPassportAllProjects(event.target.value === "all")} aria-label="Agent Passport projects">
+              <option value="selected">Selected project only</option>
+              <option value="all">All accessible projects</option>
+            </select></label>
+            <label><span>EXPIRY DAYS</span><input type="number" min={1} max={90} value={passportExpiryDays} onChange={(event) => setPassportExpiryDays(Number(event.target.value))} aria-label="Agent Passport expiry days" /></label>
+            <button className="btn" type="submit" disabled={passportBusy || !passportEnabled || (!passportAllProjects && !projectId)}>
+              <Icon name="plus" /> {passportBusy ? "CREATING…" : passportEnabled ? "CREATE PASSPORT" : "PASSPORT GATED"}
+            </button>
+          </form>
+          {createdPassport ? (
+            <div className="cloud-key-box">
+              <span>PASTE PROMPT FOR YOUR AI. COPY IT NOW, IT IS NEVER SHOWN AGAIN</span>
+              <code>{passportPrompt}</code>
+              <CopyButton text={passportPrompt} label="COPY PASTE PROMPT" />
+            </div>
+          ) : null}
+          <div className="cloud-keys">
+            {passports.length === 0 ? <p className="cloud-empty">No Agent Passports yet.</p> : passports.map((passport) => (
+              <article className="cloud-key-row" key={passport.id}>
+                <div className="cloud-project-main">
+                  <b>{passport.name}</b>
+                  <div className="cloud-meta-chips">
+                    <span className="cloud-chip"><b>Protocol</b>{passport.protocol}</span>
+                    <span className="cloud-chip"><b>Scopes</b>{passport.scopes.join(", ")}</span>
+                    <span className="cloud-chip"><b>Projects</b>{passport.projectIds.length ? `${passport.projectIds.length} allowed` : "All accessible"}</span>
+                    <span className="cloud-chip"><b>Expires</b>{formatApiDate(passport.expiresAt)}</span>
+                    <span className="cloud-chip"><b>Last used</b>{formatApiDate(passport.lastUsedAt)}</span>
+                  </div>
+                </div>
+                <span className={`cloud-status${passport.revokedAt ? " revoked" : ""}`}>{passport.revokedAt ? "REVOKED" : "ACTIVE"}</span>
+                <div className="cloud-project-actions">
+                  <button className="cloud-btn" type="button" onClick={() => void handlePassportAction(passport, "receipts")}>RECEIPTS</button>
+                  {!passport.revokedAt ? <button className="cloud-btn danger" type="button" onClick={() => void handlePassportAction(passport, "revoke")}>REVOKE</button> : null}
+                </div>
+              </article>
+            ))}
+          </div>
+          {passportReceipts.length ? (
+            <div className="cloud-keys">
+              {passportReceipts.slice(0, 10).map((receipt) => (
+                <article className="cloud-key-row" key={receipt.id}>
+                  <div className="cloud-project-main">
+                    <b>{receipt.action}</b>
+                    <span>{formatApiDate(receipt.createdAt)} · {receipt.receiptHash.slice(0, 16)}…</span>
+                  </div>
+                  <span className="cloud-status">RECEIPT</span>
+                </article>
+              ))}
+            </div>
+          ) : null}
+        </section>
+
+        <section className="cloud-panel">
+          <div className="card-title">
             <span>AGENT KEYS</span>
             <b>READ ONLY MCP</b>
           </div>
@@ -612,7 +756,7 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
             <div className="cloud-key-box">
               <span>YOUR AGENT KEY. COPY IT NOW, IT IS NEVER SHOWN AGAIN</span>
               <code>{createdAgentKey.apiKey}</code>
-              <button className="cloud-btn accent" type="button" onClick={() => void navigator.clipboard.writeText(createdAgentKey.apiKey)}>COPY KEY</button>
+              <CopyButton text={createdAgentKey.apiKey} label="COPY KEY" />
             </div>
           ) : null}
           <div className="cloud-keys">
@@ -647,9 +791,7 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
               it may have leaked.
             </p>
           </div>
-          {machineError ? (
-            <p className="cloud-error" role="alert">{machineError}</p>
-          ) : null}
+          <Feedback message={machineError} kind="error" />
           <form onSubmit={handleCreateMachineKey}>
             <div className="cloud-create">
               <label>
@@ -902,7 +1044,7 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
             <div className="cloud-key-box">
               <span>WEBHOOK SECRET. COPY IT NOW, IT IS NEVER SHOWN AGAIN</span>
               <code>{createdWebhook.secret}</code>
-              <button className="cloud-btn accent" type="button" onClick={() => void navigator.clipboard.writeText(createdWebhook.secret)}>COPY SECRET</button>
+              <CopyButton text={createdWebhook.secret} label="COPY SECRET" />
             </div>
           ) : null}
           <div className="cloud-keys">
@@ -1009,16 +1151,8 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
           ) : null}
         </section>
 
-        {error ? (
-          <p className="cloud-error" role="alert">
-            {error}
-          </p>
-        ) : null}
-        {notice ? (
-          <p className="cloud-notice" role="status">
-            {notice}
-          </p>
-        ) : null}
+        <Feedback message={error} kind="error" />
+        <Feedback message={notice} kind="notice" />
 
         <section className="cloud-panel">
           <div className="card-title">
@@ -1026,7 +1160,7 @@ export default function CloudKeys({ theme, toggle, go }: PageProps) {
             <b>{keys.length}</b>
           </div>
           {loading ? (
-            <p className="cloud-empty">Loading your keys…</p>
+            <SkeletonCards label="Loading your keys…" />
           ) : keys.length === 0 ? (
             <p className="cloud-empty">No keys yet.</p>
           ) : (

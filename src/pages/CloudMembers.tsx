@@ -1,8 +1,10 @@
+import { Feedback, HoldConfirm } from "../components/Micro"
 import { useCallback, useEffect, useState } from "react"
 import type { FormEvent } from "react"
 import type { PageProps } from "../types"
 import { Icon } from "../components/ui"
 import { CloudTopbar, cloudNavItems } from "../components/CloudTopbar"
+import { LiquidLoader, SkeletonCards } from "../components/GlassLoaders"
 import {
   CloudApiError,
   acceptOrganisationInvite,
@@ -516,21 +518,15 @@ export default function CloudMembers({ theme, toggle, go }: PageProps) {
           </p>
         </div>
 
-        {error ? (
-          <p className="cloud-error" role="alert">{error}</p>
-        ) : null}
-        {notice ? (
-          <p className="cloud-notice" role="status">{notice}</p>
-        ) : null}
+        <Feedback message={error} kind="error" />
+        <Feedback message={notice} kind="notice" />
 
         <section className="cloud-panel">
           <div className="card-title">
             <span>ORGANISATIONS</span>
             <b>{organisations.length}</b>
           </div>
-          {orgError ? (
-            <p className="cloud-error" role="alert">{orgError}</p>
-          ) : null}
+          <Feedback message={orgError} kind="error" />
           <form className="cloud-create" onSubmit={handleCreateOrganisation}>
             <label>
               <span>NEW ORGANISATION</span>
@@ -565,7 +561,7 @@ export default function CloudMembers({ theme, toggle, go }: PageProps) {
             </button>
           </form>
           {orgLoading ? (
-            <p className="cloud-empty">Loading organisations…</p>
+            <LiquidLoader label="Loading organisations…" />
           ) : organisations.length === 0 ? (
             <p className="cloud-empty">
               No organisations yet. Create one above or accept an invite token.
@@ -636,14 +632,11 @@ export default function CloudMembers({ theme, toggle, go }: PageProps) {
                     <span className="cloud-confirm-text">
                       Delete this organisation?
                     </span>
-                    <button
-                      className="cloud-btn danger"
-                      type="button"
+                    <HoldConfirm
+                      label="YES, DELETE"
                       disabled={orgBusy}
-                      onClick={() => void handleDeleteOrganisation()}
-                    >
-                      YES, DELETE
-                    </button>
+                      onConfirm={() => void handleDeleteOrganisation()}
+                    />
                     <button
                       className="cloud-btn"
                       type="button"
@@ -949,7 +942,7 @@ export default function CloudMembers({ theme, toggle, go }: PageProps) {
             </select>
           </div>
           {loading ? (
-            <p className="cloud-empty">Loading members…</p>
+            <SkeletonCards label="Loading members…" />
           ) : projects.length === 0 ? (
             <p className="cloud-empty">
               No Projects yet. Create one on the projects page first.
