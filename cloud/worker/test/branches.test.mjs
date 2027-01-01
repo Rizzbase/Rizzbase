@@ -47,7 +47,7 @@ test("pay as you go estimate and cap are honest and gated", () => {
     bandwidthBytes: 1024 ** 3, syncOps: 100000,
     projectCount: 4, projectLimit: 3, branchPreviewCount: 2, snapshotBytes: 0,
   });
-  assert.equal(estimate.rates.status, "proposed_not_charged");
+  assert.equal(estimate.rates.status, "approved_rates_charging_gated");
   assert.ok(estimate.totalCents > 0);
   assert.equal(paygCapState(900, 1000).action, "warn_80");
   assert.equal(paygCapState(1100, 1000).action, "pause_overage");

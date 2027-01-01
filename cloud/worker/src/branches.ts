@@ -109,19 +109,20 @@ export function retryAfterSeconds(attempt: number): number {
   return Math.min(60, 2 ** n);
 }
 
-// Pay as you go for heavy builders. These are proposed rates for Paul to
-// approve, not live prices. Metering and caps ship now; charging stays
-// gated until rates and a checkout product are approved. No charge can
+// Pay as you go for heavy builders. Rates raised a bit at Paul
+// direction on 1 January 2027. Metering, caps, wallet balance and
+// invoices ship now; charging stays gated until Bachs top up
+// products exist and a signed webhook proof passes. No charge can
 // happen from these numbers alone.
 export const PAYG_PROPOSED_RATES = {
   currency: "USD",
-  status: "proposed_not_charged",
-  storagePerGbMonthCents: 20,
-  bandwidthPerGbCents: 10,
-  syncOpsPer100kCents: 50,
-  extraProjectPerMonthCents: 100,
-  branchOrPreviewPerMonthCents: 50,
-  snapshotStoragePerGbMonthCents: 20,
+  status: "approved_rates_charging_gated",
+  storagePerGbMonthCents: 25,
+  bandwidthPerGbCents: 15,
+  syncOpsPer100kCents: 75,
+  extraProjectPerMonthCents: 150,
+  branchOrPreviewPerMonthCents: 75,
+  snapshotStoragePerGbMonthCents: 25,
 } as const;
 
 export interface PaygUsage {
