@@ -12,12 +12,13 @@ import {
   getStoredCloudEmail, getStoredCloudKey, getUsage, listAppUsers, listAudit,
   listKeys, listMembers, listObjects, listPacks, listProjects,
   regenerateMfaRecovery, resendVerification, revokeAppUserSessions,
-  simulateProjectRules,
-  updateProjectRules,
+  simulateProjectRules, updateProjectRules,
+  createBranch, createPreview, createSnapshot, deleteSnapshot, discardBranch,
+  listBranches, listSnapshots, promoteBranch, restorePointInTime, restoreSnapshot,
 } from "../cloud-api"
 import type {
   CloudAppUser, CloudAuditEvent, CloudKey, CloudMember, CloudMfaStatus,
-  CloudObject,
+  CloudObject, CloudSnapshot,
   CloudPack, CloudProject, CloudRole, CloudRuleAction, CloudRuleActor,
   CloudRules, CloudUsage, CloudUser,
 } from "../cloud-api"
@@ -114,6 +115,11 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
   const [me, setMe] = useState<CloudUser | null>(null)
   const [objects, setObjects] = useState<CloudObject[]>([])
   const [packs, setPacks] = useState<CloudPack[]>([])
+  const [branches, setBranches] = useState<CloudProject[]>([])
+  const [snapshots, setSnapshots] = useState<CloudSnapshot[]>([])
+  const [branchName, setBranchName] = useState("")
+  const [snapshotLabel, setSnapshotLabel] = useState("")
+  const [restoreAt, setRestoreAt] = useState("")
   const [currentVersion, setCurrentVersion] = useState<number | null>(null)
   const [members, setMembers] = useState<CloudMember[]>([])
   const [audit, setAudit] = useState<CloudAuditEvent[]>([])
@@ -149,6 +155,10 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
 
   const loadSection = useCallback(async (pid: string) => {
     if (!pid) return
+    if (section === "data") {
+      setBranches(await listBranches(pid).catch(() => []))
+      setSnapshots(await listSnapshots(pid).catch(() => []))
+    }
     if (section === "storage") setObjects(await listObjects(pid))
     if (section === "realtime") {
       const result = await listPacks(pid)
@@ -283,6 +293,47 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
                 <button className="cloud-btn" type="button" onClick={() => window.location.assign("/cloud")}>PUSH A FILE</button>
               </div>
               <p className="cloud-empty">To see records such as waitlist names, open the file in Studio or your app with the project passphrase. Names are never readable here, by design.</p>
+            </section>
+            <section className="cloud-panel">
+              <div className="card-title"><span>SEALED BRANCHES AND PREVIEWS</span><b>{branches.length}</b></div>
+              <p className="cloud-empty">Clone this sealed project, break things safely, then promote or discard. Preview projects delete themselves. Ciphertext only, your keys never leave your devices.</p>
+              <div className="cloud-actions">
+                <input className="cloud-field" value={branchName} onChange={(e) => setBranchName(e.target.value)} placeholder="feat/pharmacy-pos" aria-label="Branch name" />
+                <button className="cloud-btn accent" type="button" disabled={!branchName || busy === "branch"} onClick={() => { setBusy("branch"); void createBranch(project.id, branchName).then(async () => { setNotice("Sealed branch created."); setBranchName(""); await loadSection(project.id) }).catch((err) => setError(errText(err, "Branch failed."))).finally(() => setBusy("")) }}>CREATE BRANCH</button>
+                <button className="cloud-btn" type="button" disabled={!branchName || busy === "preview"} onClick={() => { setBusy("preview"); void createPreview(project.id, branchName).then(async () => { setNotice("Preview project created. It deletes itself in 72 hours."); setBranchName(""); await loadSection(project.id) }).catch((err) => setError(errText(err, "Preview failed."))).finally(() => setBusy("")) }}>CREATE PREVIEW</button>
+              </div>
+              <div className="cloud-rows">
+                {branches.map((b) => (
+                  <div className="cloud-row" key={b.id}>
+                    <span>{b.branchName ?? b.name}<small>{b.kind} · v{b.version}{b.expiresAt ? ` · expires ${formatApiDate(b.expiresAt)}` : ""}</small></span>
+                    <span className="cloud-row-actions">
+                      {b.kind === "branch" ? <button className="cloud-btn" type="button" disabled={busy === b.id} onClick={() => { if (!window.confirm("Promote this branch over the main project? A safety snapshot is taken first.")) return; setBusy(b.id); void promoteBranch(project.id, b.id).then(async () => { setNotice("Branch promoted. Safety snapshot saved."); await load() }).catch((err) => setError(errText(err, "Promote failed."))).finally(() => setBusy("")) }}>PROMOTE</button> : null}
+                      <button className="cloud-btn danger" type="button" disabled={busy === b.id} onClick={() => { if (!window.confirm("Discard this sealed clone?")) return; setBusy(b.id); void discardBranch(project.id, b.id).then(async () => { setNotice("Clone discarded."); await loadSection(project.id) }).catch((err) => setError(errText(err, "Discard failed."))).finally(() => setBusy("")) }}>DISCARD</button>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
+            <section className="cloud-panel">
+              <div className="card-title"><span>SNAPSHOTS AND RESTORE</span><b>{snapshots.length}</b></div>
+              <p className="cloud-empty">One click sealed backup with hash proof. Restore rolls back to a snapshot or the nearest history point at or before a minute. A safety snapshot is taken before every restore.</p>
+              <div className="cloud-actions">
+                <input className="cloud-field" value={snapshotLabel} onChange={(e) => setSnapshotLabel(e.target.value)} placeholder="Before risky release" aria-label="Snapshot label" />
+                <button className="cloud-btn accent" type="button" disabled={busy === "snapshot"} onClick={() => { setBusy("snapshot"); void createSnapshot(project.id, snapshotLabel || "Snapshot").then(async () => { setNotice("Sealed snapshot created and verified."); setSnapshotLabel(""); await loadSection(project.id) }).catch((err) => setError(errText(err, "Snapshot failed."))).finally(() => setBusy("")) }}>SNAPSHOT NOW</button>
+                <input className="cloud-field" type="datetime-local" value={restoreAt} onChange={(e) => setRestoreAt(e.target.value)} aria-label="Restore to minute" />
+                <button className="cloud-btn" type="button" disabled={!restoreAt || busy === "pitr"} onClick={() => { if (!window.confirm("Restore to that minute? A safety snapshot is taken first.")) return; setBusy("pitr"); void restorePointInTime(project.id, new Date(restoreAt).toISOString()).then(async () => { setNotice("Project restored to that minute."); await load() }).catch((err) => setError(errText(err, "Restore failed."))).finally(() => setBusy("")) }}>RESTORE TO MINUTE</button>
+              </div>
+              <div className="cloud-rows">
+                {snapshots.slice(0, 20).map((snap) => (
+                  <div className="cloud-row" key={snap.id}>
+                    <span>{snap.label}<small>{snap.kind} · v{snap.projectVersion} · {formatBytes(snap.sizeBytes)} · {snap.proof?.verified ? "proof verified" : "proof pending"} · {formatApiDate(snap.createdAt)}</small></span>
+                    <span className="cloud-row-actions">
+                      <button className="cloud-btn" type="button" disabled={busy === snap.id} onClick={() => { if (!window.confirm("Restore this snapshot? A safety snapshot is taken first.")) return; setBusy(snap.id); void restoreSnapshot(project.id, snap.id).then(async () => { setNotice("Snapshot restored with proof."); await load() }).catch((err) => setError(errText(err, "Restore failed."))).finally(() => setBusy("")) }}>RESTORE</button>
+                      <button className="cloud-btn danger" type="button" disabled={busy === snap.id} onClick={() => { if (!window.confirm("Delete this snapshot?")) return; setBusy(snap.id); void deleteSnapshot(project.id, snap.id).then(async () => { setNotice("Snapshot deleted."); await loadSection(project.id) }).catch((err) => setError(errText(err, "Delete failed."))).finally(() => setBusy("")) }}>DELETE</button>
+                    </span>
+                  </div>
+                ))}
+              </div>
             </section>
             <section className="cloud-panel">
               <div className="card-title"><span>CONNECT YOUR APP</span><b>API KEY</b></div>

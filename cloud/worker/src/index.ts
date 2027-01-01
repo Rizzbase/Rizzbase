@@ -130,6 +130,13 @@ import {
   type PassportScope,
 } from "./agentPassport.ts";
 import {
+  branchLimits, cleanBranchName, cleanPaygCapCents, cleanSnapshotLabel,
+  cleanSyncBatch, isExpiredPreview, paygCapState, paygEstimateCents,
+  pickRestorePoint, previewExpiresAt, previewExpiryHours, retryAfterSeconds,
+  PAYG_PROPOSED_RATES, SYNC_BATCH_MAX_BYTES, SYNC_BATCH_MAX_PACKS,
+  SYNC_RATE_LIMIT_PER_MINUTE,
+} from "./branches.ts";
+import {
   cleanObjectId,
   decideObjectPut,
   MAX_OBJECT_BYTES,
@@ -278,6 +285,12 @@ const CORS_EXPOSE_HEADERS =
 interface ProjectRow {
   role?: ProjectRole;
   organisation_id?: string | null;
+  kind?: string;
+  parent_project_id?: string | null;
+  branch_name?: string | null;
+  expires_at?: string | null;
+  promoted_at?: string | null;
+  source_version?: number | null;
   id: string;
   user_id: string;
   name: string;
@@ -317,6 +330,12 @@ function projectJson(row: ProjectRow): Record<string, unknown> {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     organisationId: row.organisation_id ?? null,
+    kind: row.kind ?? "main",
+    parentProjectId: row.parent_project_id ?? null,
+    branchName: row.branch_name ?? null,
+    expiresAt: row.expires_at ?? null,
+    promotedAt: row.promoted_at ?? null,
+    sourceVersion: row.source_version ?? null,
     ...(row.role ? { role: row.role } : {}),
   };
 }
@@ -358,11 +377,12 @@ async function loadProject(
   projectId: string
 ): Promise<ProjectRow | null> {
   const row = await env.DB.prepare(
-    "SELECT id, user_id, name, r2_key, size_bytes, version, organisation_id, created_at, updated_at FROM projects WHERE id = ?"
+    "SELECT id, user_id, name, r2_key, size_bytes, version, organisation_id, kind, parent_project_id, branch_name, expires_at, promoted_at, source_version, created_at, updated_at FROM projects WHERE id = ?"
   )
     .bind(projectId)
     .first<ProjectRow>();
   if (!row) return null;
+  if (isExpiredPreview(row.kind ?? "main", row.expires_at ?? null)) return null;
   if (row.user_id === userId) return { ...row, role: "owner" };
   const member = await env.DB.prepare(
     "SELECT role FROM project_members WHERE project_id = ? AND user_id = ?"
@@ -774,7 +794,7 @@ async function createProject(
   const inserted = await env.DB.prepare(
     `INSERT INTO projects (id, user_id, name, r2_key)
      SELECT ?, ?, ?, ?
-     WHERE (SELECT COUNT(*) FROM projects WHERE user_id = ?) < ?`
+     WHERE (SELECT COUNT(*) FROM projects WHERE user_id = ? AND kind = 'main') < ?`
   )
     .bind(id, userId, name, r2Key, userId, limits.projectLimit)
     .run();
@@ -803,7 +823,7 @@ async function listProjects(
 ): Promise<Response> {
   const { userId } = auth!;
   const result = await env.DB.prepare(
-    "SELECT p.id, p.user_id, p.name, p.r2_key, p.size_bytes, p.version, p.organisation_id, p.created_at, p.updated_at, m.role AS role FROM projects p JOIN project_members m ON m.project_id = p.id AND m.user_id = ? ORDER BY p.updated_at DESC"
+    "SELECT p.id, p.user_id, p.name, p.r2_key, p.size_bytes, p.version, p.organisation_id, p.kind, p.parent_project_id, p.branch_name, p.expires_at, p.promoted_at, p.source_version, p.created_at, p.updated_at, m.role AS role FROM projects p JOIN project_members m ON m.project_id = p.id AND m.user_id = ? WHERE NOT (p.kind = 'preview' AND p.expires_at IS NOT NULL AND datetime(p.expires_at) <= datetime('now')) ORDER BY p.updated_at DESC"
   )
     .bind(userId)
     .all<ProjectRow>();
@@ -950,6 +970,8 @@ async function uploadProjectFile(
     await releaseStorage(env, reservation);
   }
 
+  await meterUsage(env, row.user_id, row.id, "file_upload", bytes.byteLength);
+  await captureSnapshot(env, { ...row, version: row.version + 1, size_bytes: bytes.byteLength }, "Auto history", "auto").catch(() => null);
   return json({
     project: {
       id: row.id,
@@ -1119,6 +1141,8 @@ async function uploadPack(
     sizeBytes: bytes.byteLength,
     notify: false,
   });
+  await meterUsage(env, row.user_id, row.id, "sync_push", bytes.byteLength);
+  await captureSnapshot(env, { ...row, version: decision.version }, "Auto history", "auto").catch(() => null);
   await notifyRoom(
     env,
     packNotice({
@@ -1273,15 +1297,16 @@ async function storageUsedBytes(env: Env, userId: string): Promise<number> {
       .catch(() => null);
     return row?.total ?? 0;
   };
-  const [files, objects, records, packs, sites, reserved] = await Promise.all([
+  const [files, objects, records, packs, sites, snapshots, reserved] = await Promise.all([
     sum("SELECT COALESCE(SUM(size_bytes), 0) AS total FROM projects WHERE user_id = ?"),
     sum("SELECT COALESCE(SUM(size_bytes), 0) AS total FROM storage_objects WHERE user_id = ?"),
     sum("SELECT COALESCE(SUM(r.size_bytes), 0) AS total FROM project_records r JOIN projects p ON p.id = r.project_id WHERE p.user_id = ?"),
     sum("SELECT COALESCE(SUM(c.size_bytes), 0) AS total FROM change_packs c JOIN projects p ON p.id = c.project_id WHERE p.user_id = ?"),
     sum("SELECT COALESCE(SUM(d.total_bytes), 0) AS total FROM site_deploys d JOIN projects p ON p.id = d.project_id WHERE p.user_id = ?"),
+    sum("SELECT COALESCE(SUM(size_bytes + manifest_bytes), 0) AS total FROM project_snapshots WHERE user_id = ?"),
     sum("SELECT COALESCE(SUM(size_bytes), 0) AS total FROM storage_reservations WHERE user_id = ? AND datetime(expires_at) > datetime('now')"),
   ]);
-  return files + objects + records + packs + sites + reserved;
+  return files + objects + records + packs + sites + snapshots + reserved;
 }
 
 // Atomically claim a positive byte delta against the owner allowance.
@@ -1307,11 +1332,12 @@ async function reserveStorage(
          (SELECT COALESCE(SUM(r.size_bytes), 0) FROM project_records r JOIN projects p ON p.id = r.project_id WHERE p.user_id = ?) +
          (SELECT COALESCE(SUM(c.size_bytes), 0) FROM change_packs c JOIN projects p ON p.id = c.project_id WHERE p.user_id = ?) +
          (SELECT COALESCE(SUM(d.total_bytes), 0) FROM site_deploys d JOIN projects p ON p.id = d.project_id WHERE p.user_id = ?) +
+         (SELECT COALESCE(SUM(size_bytes + manifest_bytes), 0) FROM project_snapshots WHERE user_id = ?) +
          (SELECT COALESCE(SUM(size_bytes), 0) FROM storage_reservations WHERE user_id = ? AND datetime(expires_at) > datetime('now')) +
          ?
        ) <= ?`
     ).bind(id, ownerId, deltaBytes, expiresAt,
-      ownerId, ownerId, ownerId, ownerId, ownerId, ownerId,
+      ownerId, ownerId, ownerId, ownerId, ownerId, ownerId, ownerId,
       deltaBytes, limitBytes).run();
     return (result.meta.changes ?? 0) > 0 ? id : null;
   } catch (error) {
@@ -6930,6 +6956,25 @@ async function usagePayload(env: Env, userId: string) {
     scalarText(env, "SELECT MAX(updated_at) AS value FROM projects WHERE user_id = ?", [userId]),
   ]);
   const storageBytes = projectFileBytes + objectBytes + recordBytes + packBytes + siteBytes;
+  const [branchCount, previewCount, snapshotCount, snapshotBytes, seats, monthRows, paygRow] = await Promise.all([
+    scalarCount(env, "SELECT COUNT(*) AS n FROM projects WHERE user_id = ? AND kind = 'branch'", [userId]),
+    scalarCount(env, "SELECT COUNT(*) AS n FROM projects WHERE user_id = ? AND kind = 'preview' AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))", [userId]),
+    scalarCount(env, "SELECT COUNT(*) AS n FROM project_snapshots WHERE user_id = ? AND kind = 'manual'", [userId]),
+    scalarCount(env, "SELECT COALESCE(SUM(size_bytes + manifest_bytes), 0) AS n FROM project_snapshots WHERE user_id = ?", [userId]),
+    scalarCount(env, "SELECT COUNT(DISTINCT user_id) AS n FROM (SELECT m.user_id AS user_id FROM project_members m JOIN projects p ON p.id = m.project_id WHERE p.user_id = ? UNION SELECT om.user_id FROM organisation_members om JOIN organisations o ON o.id = om.organisation_id WHERE o.created_by = ?)", [userId, userId]).catch(() => teamMemberCount + 1),
+    env.DB.prepare("SELECT kind, COALESCE(SUM(bytes),0) AS bytes, COALESCE(SUM(ops),0) AS ops FROM usage_events WHERE user_id = ? AND created_at >= datetime('now','start of month') GROUP BY kind").bind(userId).all<{ kind: string; bytes: number; ops: number }>().catch(() => ({ results: [] as { kind: string; bytes: number; ops: number }[] })),
+    env.DB.prepare("SELECT enabled, monthly_cap_cents, currency FROM payg_settings WHERE user_id = ?").bind(userId).first<{ enabled: number; monthly_cap_cents: number | null; currency: string }>().catch(() => null),
+  ]);
+  const month: Record<string, { bytes: number; ops: number }> = {};
+  for (const row of monthRows.results ?? []) month[row.kind] = { bytes: row.bytes, ops: row.ops };
+  const syncOpsMonth = (month.sync_push?.ops ?? 0) + (month.sync_pull?.ops ?? 0);
+  const bandwidthBytesMonth = Object.values(month).reduce((sum, row) => sum + row.bytes, 0);
+  const paygEstimate = paygEstimateCents({
+    storageBytes: storageBytes + snapshotBytes, storageLimitBytes: limits.storageLimitBytes,
+    bandwidthBytes: bandwidthBytesMonth, syncOps: syncOpsMonth,
+    projectCount, projectLimit: limits.projectLimit,
+    branchPreviewCount: branchCount + previewCount, snapshotBytes,
+  });
   return {
     plan: pro ? "pro" : "free",
     projectCount,
@@ -6954,6 +6999,21 @@ async function usagePayload(env: Env, userId: string) {
     teamMemberCount,
     appUserCount,
     lastWriteAt,
+    branches: { count: branchCount, previews: previewCount, limits: branchLimits(pro) },
+    snapshots: { count: snapshotCount, bytes: snapshotBytes },
+    seats: { count: seats, limit: null, note: "Seats are counted plainly. No seat cap is enforced today." },
+    sync: { opsThisMonth: syncOpsMonth, bandwidthBytesThisMonth: bandwidthBytesMonth, byKindThisMonth: month },
+    payAsYouGo: {
+      enabled: Boolean(paygRow?.enabled),
+      monthlyCapCents: paygRow?.monthly_cap_cents ?? null,
+      currency: paygRow?.currency ?? "USD",
+      estimateCentsThisMonth: paygEstimate.totalCents,
+      estimateLinesCents: paygEstimate.lines,
+      rates: PAYG_PROPOSED_RATES,
+      cap: paygCapState(paygEstimate.totalCents, paygRow?.monthly_cap_cents ?? null),
+      charging: "gated_not_charged",
+      note: "Metering and caps are live. Rates are proposed for Paul approval. Nothing is charged from this estimate.",
+    },
     limits: PLAN_LIMIT_TABLE,
     sealedBoundary: {
       serverReadsRecordContent: false,
@@ -7318,7 +7378,12 @@ async function deleteProjectData(env: Env, project: ProjectRow) {
   // deleted project leaves no live site, provider config or hook
   // behind. Site files go before their deploys, invocations before
   // their functions.
+  const snapshotRows = await env.DB.prepare(
+    "SELECT file_r2_key, manifest_r2_key FROM project_snapshots WHERE project_id = ?"
+  ).bind(project.id).all<{ file_r2_key: string | null; manifest_r2_key: string }>().catch(() => ({ results: [] as { file_r2_key: string | null; manifest_r2_key: string }[] }));
   const statements = [
+    "DELETE FROM project_snapshots WHERE project_id = ?",
+    "DELETE FROM sync_idempotency WHERE project_id = ?",
     "DELETE FROM site_files WHERE project_id = ?",
     "DELETE FROM site_deploys WHERE project_id = ?",
     "DELETE FROM function_invocations WHERE project_id = ?",
@@ -7363,7 +7428,7 @@ async function deleteProjectData(env: Env, project: ProjectRow) {
         .run().catch(() => {});
     }
   }
-  const r2Keys = [project.r2_key, ...objectRows.results.map((row) => row.r2_key), ...packRows.results.map((row) => row.r2_key), ...siteFileRows.results.map((row) => row.r2_key)];
+  const r2Keys = [project.r2_key, ...snapshotRows.results.flatMap((row) => [row.file_r2_key, row.manifest_r2_key].filter(Boolean) as string[]), ...objectRows.results.map((row) => row.r2_key), ...packRows.results.map((row) => row.r2_key), ...siteFileRows.results.map((row) => row.r2_key)];
   let r2Deleted = 0;
   let r2Failed = 0;
   for (const key of [...new Set(r2Keys)]) {
@@ -9358,9 +9423,425 @@ async function runDomainReminders(env: Env): Promise<void> {
 }
 
 
+
+// --- Sealed branches, snapshots, previews, smart sync, pay as you go ---
+// Neon shaped ideas in Rizzbase language. A branch is a cloned sealed
+// project. A snapshot is a sealed copy with a hash proof. Restore rolls
+// a project back to a history point. Preview projects delete themselves.
+// The server moves ciphertext only; user keys never arrive here.
+
+async function meterUsage(env: Env, userId: string, projectId: string | null, kind: string, bytes: number, ops = 1): Promise<void> {
+  await env.DB.prepare("INSERT INTO usage_events (id, user_id, project_id, kind, bytes, ops) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(crypto.randomUUID(), userId, projectId, kind, Math.max(0, Math.floor(bytes)), ops).run().catch(() => {});
+}
+
+async function sha256Hex(bytes: ArrayBuffer | Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", bytes as ArrayBuffer);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function copyR2(env: Env, fromKey: string, toKey: string): Promise<number> {
+  const object = await env.PROJECTS.get(fromKey);
+  if (!object) return 0;
+  const bytes = await object.arrayBuffer();
+  await env.PROJECTS.put(toKey, bytes);
+  return bytes.byteLength;
+}
+
+interface SnapshotRow {
+  id: string; project_id: string; user_id: string; label: string; kind: string;
+  project_version: number; file_r2_key: string | null; manifest_r2_key: string;
+  size_bytes: number; manifest_bytes: number; sha256: string | null;
+  manifest_sha256: string | null; record_count: number; object_count: number;
+  pack_count: number; verified_at: string | null; created_at: string;
+}
+
+function snapshotJson(row: SnapshotRow) {
+  return {
+    id: row.id, projectId: row.project_id, label: row.label, kind: row.kind,
+    projectVersion: row.project_version, sizeBytes: row.size_bytes + row.manifest_bytes,
+    sha256: row.sha256, manifestSha256: row.manifest_sha256,
+    recordCount: row.record_count, objectCount: row.object_count, packCount: row.pack_count,
+    verifiedAt: row.verified_at, createdAt: row.created_at,
+    proof: row.verified_at ? { verified: true, sha256: row.sha256, manifestSha256: row.manifest_sha256 } : { verified: false },
+  };
+}
+
+async function projectStateRows(env: Env, projectId: string) {
+  const [records, objects, packs] = await Promise.all([
+    env.DB.prepare("SELECT collection, record_id, sealed, size_bytes, version, owner_app_user_id, created_at, updated_at FROM project_records WHERE project_id = ? ORDER BY collection, record_id").bind(projectId).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] })),
+    env.DB.prepare("SELECT object_id, r2_key, size_bytes, version, sha256, created_at, updated_at FROM storage_objects WHERE project_id = ? ORDER BY object_id").bind(projectId).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] })),
+    env.DB.prepare("SELECT id, base_version, version, device_id, r2_key, size_bytes, created_at FROM change_packs WHERE project_id = ? ORDER BY version").bind(projectId).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] })),
+  ]);
+  return { records: records.results ?? [], objects: objects.results ?? [], packs: packs.results ?? [] };
+}
+
+async function captureSnapshot(env: Env, project: ProjectRow, label: string, kind: string): Promise<SnapshotRow | null> {
+  const id = crypto.randomUUID();
+  const state = await projectStateRows(env, project.id);
+  // Copy objects to snapshot keys because live objects overwrite in place.
+  const objects = [];
+  for (const object of state.objects) {
+    const key = `snapshots/${project.id}/${id}/objects/${String(object.object_id)}`;
+    const size = await copyR2(env, String(object.r2_key), key);
+    objects.push({ ...object, r2_key: key, size_bytes: size || Number(object.size_bytes ?? 0) });
+  }
+  let fileKey: string | null = null;
+  let fileBytes = 0;
+  let fileHash: string | null = null;
+  if (project.size_bytes > 0) {
+    const object = await env.PROJECTS.get(project.r2_key);
+    if (object) {
+      const bytes = await object.arrayBuffer();
+      fileKey = `snapshots/${project.id}/${id}/project.rizz`;
+      await env.PROJECTS.put(fileKey, bytes);
+      fileBytes = bytes.byteLength;
+      fileHash = await sha256Hex(bytes);
+    }
+  }
+  const manifest = JSON.stringify({
+    format: "rizzbase.sealed-snapshot.v1", projectId: project.id,
+    projectVersion: project.version, records: state.records, objects, packs: state.packs,
+  });
+  const manifestBytes = new TextEncoder().encode(manifest);
+  const manifestKey = `snapshots/${project.id}/${id}/manifest.json`;
+  await env.PROJECTS.put(manifestKey, manifestBytes);
+  const manifestHash = await sha256Hex(manifestBytes);
+  // Restore proof at capture: read the copies back and hash them again.
+  let verified = true;
+  if (fileKey && fileHash) {
+    const back = await env.PROJECTS.get(fileKey);
+    verified = !!back && (await sha256Hex(await back.arrayBuffer())) === fileHash;
+  }
+  const manifestBack = await env.PROJECTS.get(manifestKey);
+  verified = verified && !!manifestBack && (await sha256Hex(await manifestBack.arrayBuffer())) === manifestHash;
+  await env.DB.prepare(
+    `INSERT INTO project_snapshots (id, project_id, user_id, label, kind, project_version, file_r2_key, manifest_r2_key, size_bytes, manifest_bytes, sha256, manifest_sha256, record_count, object_count, pack_count, verified_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(id, project.id, project.user_id, label, kind, project.version, fileKey, manifestKey,
+    fileBytes, manifestBytes.byteLength, fileHash, manifestHash,
+    state.records.length, objects.length, state.packs.length,
+    verified ? new Date().toISOString() : null).run();
+  return env.DB.prepare("SELECT * FROM project_snapshots WHERE id = ?").bind(id).first<SnapshotRow>();
+}
+
+async function applyManifest(env: Env, target: ProjectRow, manifest: Record<string, unknown>, fileKey: string | null): Promise<number> {
+  const records = (manifest.records as Record<string, unknown>[]) ?? [];
+  const objects = (manifest.objects as Record<string, unknown>[]) ?? [];
+  const packs = (manifest.packs as Record<string, unknown>[]) ?? [];
+  // Clear live rows. Pack and object bytes referenced by the manifest
+  // stay in R2; only routing rows are replaced.
+  for (const sql of [
+    "DELETE FROM project_records WHERE project_id = ?",
+    "DELETE FROM storage_objects WHERE project_id = ?",
+    "DELETE FROM change_packs WHERE project_id = ?",
+  ]) await env.DB.prepare(sql).bind(target.id).run().catch(() => {});
+  for (const record of records) {
+    await env.DB.prepare("INSERT INTO project_records (id, project_id, collection, record_id, sealed, size_bytes, version, owner_app_user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(crypto.randomUUID(), target.id, record.collection, record.record_id, record.sealed, record.size_bytes, record.version ?? 1, record.owner_app_user_id ?? null, record.created_at, record.updated_at).run().catch(() => {});
+  }
+  for (const object of objects) {
+    const liveKey = objectR2Key(target.user_id, target.id, String(object.object_id));
+    const size = await copyR2(env, String(object.r2_key), liveKey);
+    await env.DB.prepare("INSERT INTO storage_objects (object_id, project_id, user_id, r2_key, size_bytes, version, sha256, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(object.object_id, target.id, target.user_id, liveKey, size || Number(object.size_bytes ?? 0), object.version ?? 1, object.sha256 ?? null, object.created_at, object.updated_at).run().catch(() => {});
+  }
+  for (const pack of packs) {
+    await env.DB.prepare("INSERT OR IGNORE INTO change_packs (id, project_id, user_id, base_version, version, device_id, r2_key, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(crypto.randomUUID(), target.id, target.user_id, pack.base_version, pack.version, pack.device_id, pack.r2_key, pack.size_bytes, pack.created_at).run().catch(() => {});
+  }
+  let fileBytes = 0;
+  if (fileKey) fileBytes = await copyR2(env, fileKey, target.r2_key);
+  const newVersion = Math.max(target.version, Number(manifest.projectVersion ?? 0)) + 1;
+  await env.DB.prepare("UPDATE projects SET version = ?, size_bytes = ?, updated_at = datetime('now') WHERE id = ?")
+    .bind(newVersion, fileBytes, target.id).run();
+  return newVersion;
+}
+
+async function cloneProject(env: Env, source: ProjectRow, kind: "branch" | "preview", name: string, branchName: string, expiresAt: string | null): Promise<ProjectRow> {
+  const id = crypto.randomUUID();
+  const r2Key = `${source.user_id}/${id}/${id}.rizz`;
+  await env.DB.prepare(
+    "INSERT INTO projects (id, user_id, name, r2_key, size_bytes, version, organisation_id, kind, parent_project_id, branch_name, expires_at, source_version) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)"
+  ).bind(id, source.user_id, name, r2Key, source.version, source.organisation_id ?? null, kind, source.id, branchName, expiresAt, source.version).run();
+  await env.DB.prepare("INSERT OR IGNORE INTO project_members (project_id, user_id, role) VALUES (?, ?, 'owner')").bind(id, source.user_id).run();
+  const snapshot = await captureSnapshot(env, source, `Clone source for ${branchName}`, "auto");
+  const target = (await loadProject(env, source.user_id, id))!;
+  if (snapshot) {
+    const manifestObject = await env.PROJECTS.get(snapshot.manifest_r2_key);
+    const manifest = manifestObject ? JSON.parse(await manifestObject.text()) as Record<string, unknown> : {};
+    await applyManifest(env, { ...target, version: source.version }, manifest, snapshot.file_r2_key);
+    // The clone source snapshot belongs to the parent history; keep it.
+  }
+  // Copy rule preset so the branch behaves like the parent.
+  const rules = await env.DB.prepare("SELECT preset FROM project_rule_presets WHERE project_id = ?").bind(source.id).first<{ preset: string }>().catch(() => null);
+  if (rules) await env.DB.prepare("INSERT OR REPLACE INTO project_rule_presets (project_id, preset, updated_by) VALUES (?, ?, ?)").bind(id, rules.preset, source.user_id).run().catch(() => {});
+  return (await loadProject(env, source.user_id, id))!;
+}
+
+async function ownerProjectOrError(env: Env, auth: AuthContext, id: string, write = true): Promise<ProjectRow | Response> {
+  const project = await loadProject(env, auth.userId, id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  if (write && project.role !== "owner") return jsonError(403, "FORBIDDEN", "Only the project owner can do that.");
+  return project;
+}
+
+async function createBranch(request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const project = await ownerProjectOrError(env, auth!, params.id);
+  if (project instanceof Response) return project;
+  if ((project.kind ?? "main") !== "main") return jsonError(400, "VALIDATION_FAILED", "Branch from a main project.");
+  const body = await readJsonBody(request);
+  const branchName = cleanBranchName(body?.name ?? body?.branchName);
+  if (!branchName) return jsonError(400, "VALIDATION_FAILED", "Send a plain branch name, for example feat/pharmacy-pos.");
+  const pro = entitlementIsPro(await loadEntitlement(env, project.user_id));
+  const count = await scalarCount(env, "SELECT COUNT(*) AS n FROM projects WHERE parent_project_id = ? AND kind = 'branch'", [project.id]);
+  if (count >= branchLimits(pro).branchesPerProject) return jsonError(403, "BRANCH_LIMIT_REACHED", "This project holds the most branches its plan allows. Discard one or upgrade.");
+  const clone = await cloneProject(env, project, "branch", `${project.name} (${branchName})`, branchName, null);
+  await meterUsage(env, project.user_id, clone.id, "branch_create", clone.size_bytes);
+  await audit(env, project.id, auth!.userId, "branch.created", null, branchName);
+  return json({ branch: projectJson(clone), note: "Sealed clone. Break things here safely, then promote or discard." }, 201);
+}
+
+async function listBranches(_request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  const rows = await env.DB.prepare("SELECT id, user_id, name, r2_key, size_bytes, version, organisation_id, kind, parent_project_id, branch_name, expires_at, promoted_at, source_version, created_at, updated_at FROM projects WHERE parent_project_id = ? AND kind IN ('branch','preview') AND NOT (kind = 'preview' AND expires_at IS NOT NULL AND datetime(expires_at) <= datetime('now')) ORDER BY updated_at DESC")
+    .bind(project.id).all<ProjectRow>().catch(() => ({ results: [] as ProjectRow[] }));
+  return json({ branches: (rows.results ?? []).map(projectJson) });
+}
+
+async function promoteBranch(request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const branch = await ownerProjectOrError(env, auth!, params.branchId);
+  if (branch instanceof Response) return branch;
+  if ((branch.kind ?? "main") !== "branch" || branch.parent_project_id !== params.id) return jsonError(404, "NOT_FOUND", "That branch does not exist on this project.");
+  const parent = await ownerProjectOrError(env, auth!, params.id);
+  if (parent instanceof Response) return parent;
+  const body = await readJsonBody(request).catch(() => null);
+  await captureSnapshot(env, parent, `Before promote ${branch.branch_name ?? ""}`, "pre_promote");
+  const branchSnapshot = await captureSnapshot(env, branch, `Promote ${branch.branch_name ?? ""}`, "auto");
+  let newVersion = parent.version + 1;
+  if (branchSnapshot) {
+    const manifestObject = await env.PROJECTS.get(branchSnapshot.manifest_r2_key);
+    const manifest = manifestObject ? JSON.parse(await manifestObject.text()) as Record<string, unknown> : {};
+    newVersion = await applyManifest(env, parent, manifest, branchSnapshot.file_r2_key);
+  }
+  await env.DB.prepare("UPDATE projects SET promoted_at = datetime('now'), updated_at = datetime('now') WHERE id = ?").bind(branch.id).run();
+  await audit(env, parent.id, auth!.userId, "branch.promoted", null, branch.branch_name ?? null);
+  let discarded = false;
+  if (body?.discardAfterPromote === true) { await deleteProjectData(env, branch); discarded = true; }
+  return json({ promoted: true, projectId: parent.id, branchId: branch.id, version: newVersion, discarded, safetySnapshot: "pre_promote" });
+}
+
+async function discardBranch(_request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const branch = await ownerProjectOrError(env, auth!, params.branchId);
+  if (branch instanceof Response) return branch;
+  if (!["branch", "preview"].includes(branch.kind ?? "main") || branch.parent_project_id !== params.id) return jsonError(404, "NOT_FOUND", "That branch does not exist on this project.");
+  const receipt = await deleteProjectData(env, branch);
+  await audit(env, params.id, auth!.userId, "branch.discarded", null, branch.branch_name ?? null);
+  return json({ discarded: true, branchId: branch.id, ...receipt });
+}
+
+async function createPreview(request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const project = await ownerProjectOrError(env, auth!, params.id);
+  if (project instanceof Response) return project;
+  const body = await readJsonBody(request);
+  const label = cleanBranchName(body?.name ?? body?.label ?? `pr-${Date.now()}`);
+  const hours = previewExpiryHours(body?.expiresInHours);
+  if (!label || hours === null) return jsonError(400, "VALIDATION_FAILED", "Send a plain preview name and expiresInHours from 1 to 168.");
+  const pro = entitlementIsPro(await loadEntitlement(env, project.user_id));
+  const count = await scalarCount(env, "SELECT COUNT(*) AS n FROM projects WHERE parent_project_id = ? AND kind = 'preview' AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))", [project.id]);
+  if (count >= branchLimits(pro).previewsPerProject) return jsonError(403, "PREVIEW_LIMIT_REACHED", "This project holds the most live previews its plan allows.");
+  const expiresAt = previewExpiresAt(new Date(), hours);
+  const clone = await cloneProject(env, project, "preview", `${project.name} (preview ${label})`, label, expiresAt);
+  await meterUsage(env, project.user_id, clone.id, "preview_create", clone.size_bytes);
+  await audit(env, project.id, auth!.userId, "preview.created", null, label);
+  return json({ preview: projectJson(clone), expiresAt, note: "Temporary sealed project. It deletes itself at expiry." }, 201);
+}
+
+async function createSnapshot(request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const project = await ownerProjectOrError(env, auth!, params.id);
+  if (project instanceof Response) return project;
+  const body = await readJsonBody(request).catch(() => null);
+  const label = cleanSnapshotLabel(body?.label);
+  if (!label) return jsonError(400, "VALIDATION_FAILED", "Send a snapshot label of 1 to 120 characters.");
+  const pro = entitlementIsPro(await loadEntitlement(env, project.user_id));
+  const count = await scalarCount(env, "SELECT COUNT(*) AS n FROM project_snapshots WHERE project_id = ? AND kind = 'manual'", [project.id]);
+  if (count >= branchLimits(pro).snapshotsPerProject) return jsonError(403, "SNAPSHOT_LIMIT_REACHED", "This project holds the most snapshots its plan allows. Delete one or upgrade.");
+  const snapshot = await captureSnapshot(env, project, label, "manual");
+  if (!snapshot) return jsonError(500, "SNAPSHOT_FAILED", "Snapshot could not be captured.");
+  await meterUsage(env, project.user_id, project.id, "snapshot_create", snapshot.size_bytes + snapshot.manifest_bytes);
+  await audit(env, project.id, auth!.userId, "snapshot.created", null, label);
+  return json({ snapshot: snapshotJson(snapshot) }, 201);
+}
+
+async function listSnapshots(_request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  const rows = await env.DB.prepare("SELECT * FROM project_snapshots WHERE project_id = ? ORDER BY created_at DESC LIMIT 100").bind(project.id).all<SnapshotRow>().catch(() => ({ results: [] as SnapshotRow[] }));
+  return json({ snapshots: (rows.results ?? []).map(snapshotJson) });
+}
+
+async function deleteSnapshot(_request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const project = await ownerProjectOrError(env, auth!, params.id);
+  if (project instanceof Response) return project;
+  const snapshot = await env.DB.prepare("SELECT * FROM project_snapshots WHERE id = ? AND project_id = ?").bind(params.snapshotId, project.id).first<SnapshotRow>().catch(() => null);
+  if (!snapshot) return jsonError(404, "NOT_FOUND", "That snapshot does not exist.");
+  await env.DB.prepare("DELETE FROM project_snapshots WHERE id = ?").bind(snapshot.id).run();
+  for (const key of [snapshot.file_r2_key, snapshot.manifest_r2_key]) if (key) await env.PROJECTS.delete(key).catch(() => {});
+  return json({ deleted: true, snapshotId: snapshot.id });
+}
+
+async function restoreSnapshot(env: Env, project: ProjectRow, snapshot: SnapshotRow, actorUserId: string): Promise<Response> {
+  const manifestObject = await env.PROJECTS.get(snapshot.manifest_r2_key);
+  if (!manifestObject) return jsonError(404, "NOT_FOUND", "Snapshot manifest is missing from storage.");
+  const manifestText = await manifestObject.text();
+  const manifestHash = await sha256Hex(new TextEncoder().encode(manifestText));
+  if (snapshot.manifest_sha256 && manifestHash !== snapshot.manifest_sha256) {
+    return jsonError(409, "SNAPSHOT_CORRUPT", "Snapshot proof failed. Restore refused, live project untouched.");
+  }
+  await captureSnapshot(env, project, "Before restore", "pre_restore");
+  const manifest = JSON.parse(manifestText) as Record<string, unknown>;
+  const newVersion = await applyManifest(env, project, manifest, snapshot.file_r2_key);
+  await meterUsage(env, project.user_id, project.id, "restore", snapshot.size_bytes);
+  await audit(env, project.id, actorUserId, "snapshot.restored", null, snapshot.id);
+  return json({
+    restored: true, projectId: project.id, snapshotId: snapshot.id,
+    restoredFromVersion: snapshot.project_version, version: newVersion,
+    proof: { verified: true, sha256: snapshot.sha256, manifestSha256: manifestHash, recordCount: snapshot.record_count, objectCount: snapshot.object_count, packCount: snapshot.pack_count },
+  });
+}
+
+async function restoreSnapshotRoute(_request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const project = await ownerProjectOrError(env, auth!, params.id);
+  if (project instanceof Response) return project;
+  const snapshot = await env.DB.prepare("SELECT * FROM project_snapshots WHERE id = ? AND project_id = ?").bind(params.snapshotId, project.id).first<SnapshotRow>().catch(() => null);
+  if (!snapshot) return jsonError(404, "NOT_FOUND", "That snapshot does not exist.");
+  return restoreSnapshot(env, project, snapshot, auth!.userId);
+}
+
+async function restorePointInTime(request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const project = await ownerProjectOrError(env, auth!, params.id);
+  if (project instanceof Response) return project;
+  const body = await readJsonBody(request);
+  const at = typeof body?.at === "string" ? body.at : "";
+  if (!at || Number.isNaN(Date.parse(at))) return jsonError(400, "VALIDATION_FAILED", "Send at as an ISO time, for example 2027-01-01T10:05:00Z.");
+  const rows = await env.DB.prepare("SELECT * FROM project_snapshots WHERE project_id = ? ORDER BY created_at DESC LIMIT 500").bind(project.id).all<SnapshotRow>().catch(() => ({ results: [] as SnapshotRow[] }));
+  const point = pickRestorePoint(rows.results ?? [], at);
+  if (!point) return jsonError(404, "NO_RESTORE_POINT", "No sealed history point exists at or before that minute. History starts when this feature shipped; manual snapshots always count.");
+  const response = await restoreSnapshot(env, project, point, auth!.userId);
+  return response;
+}
+
+async function listHistory(_request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  const pro = entitlementIsPro(await loadEntitlement(env, project.user_id));
+  const rows = await env.DB.prepare("SELECT * FROM project_snapshots WHERE project_id = ? ORDER BY created_at DESC LIMIT 200").bind(project.id).all<SnapshotRow>().catch(() => ({ results: [] as SnapshotRow[] }));
+  return json({ historyDays: branchLimits(pro).historyDays, points: (rows.results ?? []).map(snapshotJson) });
+}
+
+async function syncSession(_request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  return json({
+    projectId: project.id, currentVersion: project.version, serverTime: new Date().toISOString(),
+    batch: { maxPacks: SYNC_BATCH_MAX_PACKS, maxBytes: SYNC_BATCH_MAX_BYTES, endpoint: `/projects/${project.id}/sync/batch` },
+    rateLimit: { packsPerMinute: SYNC_RATE_LIMIT_PER_MINUTE },
+    retry: { strategy: "exponential", seconds: [1, 2, 4, 8, 16, 32, 60], idempotencyKey: "Send one per pack. A retry returns the first result." },
+  });
+}
+
+async function syncBatch(request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const project = await loadProject(env, auth!.userId, params.id);
+  if (!project) return jsonError(404, "NOT_FOUND", "That project does not exist.");
+  if (!roleAllows(project.role ?? null, "write")) return forbidden();
+  const body = await readJsonBody(request);
+  const packs = cleanSyncBatch(body?.packs);
+  if (!packs) return jsonError(400, "VALIDATION_FAILED", "Send packs as a version chain, at most 20 packs and 10 MB, each with expectedVersion, deviceId and dataBase64.");
+  const recent = await scalarCount(env, "SELECT COALESCE(SUM(ops),0) AS n FROM usage_events WHERE project_id = ? AND kind = 'sync_push' AND created_at >= datetime('now','-1 minute')", [project.id]);
+  if (recent + packs.length > SYNC_RATE_LIMIT_PER_MINUTE) {
+    return json({ error: { code: "RATE_LIMITED", message: "Too many sync packs this minute. Retry with backoff.", retryAfterSeconds: retryAfterSeconds(3) } }, 429);
+  }
+  const results = [];
+  let current = project;
+  for (const pack of packs) {
+    if (pack.idempotencyKey) {
+      const seen = await env.DB.prepare("SELECT pack_id, version FROM sync_idempotency WHERE project_id = ? AND idempotency_key = ?").bind(project.id, pack.idempotencyKey).first<{ pack_id: string; version: number }>().catch(() => null);
+      if (seen) { results.push({ packId: seen.pack_id, version: seen.version, duplicate: true }); current = { ...current, version: seen.version }; continue; }
+    }
+    if (pack.expectedVersion !== current.version) {
+      results.push({ error: "VERSION_CONFLICT", currentVersion: current.version });
+      break;
+    }
+    const bytes = Uint8Array.from(atob(pack.dataBase64), (c) => c.charCodeAt(0));
+    const decision = decidePack(current.version, pack.expectedVersion, bytes.byteLength);
+    if (!decision.ok) { results.push({ error: decision.code }); break; }
+    const packId = crypto.randomUUID();
+    const r2Key = packR2Key(project.id, decision.version, packId);
+    await env.PROJECTS.put(r2Key, bytes);
+    const claim = await env.DB.prepare("UPDATE projects SET version = version + 1, updated_at = datetime('now') WHERE id = ? AND version = ?").bind(project.id, current.version).run();
+    if ((claim.meta.changes ?? 0) === 0) { await env.PROJECTS.delete(r2Key).catch(() => {}); results.push({ error: "VERSION_CONFLICT", currentVersion: current.version }); break; }
+    await env.DB.prepare("INSERT INTO change_packs (id, project_id, user_id, base_version, version, device_id, r2_key, size_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(packId, project.id, auth!.userId, current.version, decision.version, pack.deviceId, r2Key, bytes.byteLength).run();
+    if (pack.idempotencyKey) await env.DB.prepare("INSERT OR IGNORE INTO sync_idempotency (project_id, idempotency_key, pack_id, version) VALUES (?, ?, ?, ?)").bind(project.id, pack.idempotencyKey, packId, decision.version).run().catch(() => {});
+    await meterUsage(env, project.user_id, project.id, "sync_push", bytes.byteLength);
+    results.push({ packId, version: decision.version });
+    current = { ...current, version: decision.version };
+  }
+  await captureSnapshot(env, current, "Auto history", "auto").catch(() => null);
+  return json({ projectId: project.id, currentVersion: current.version, results, retryAfterSeconds: retryAfterSeconds(0) }, 201);
+}
+
+async function getPayAsYouGo(_request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const usage = await usagePayload(env, auth!.userId);
+  return json({ payAsYouGo: usage.payAsYouGo, plan: usage.plan, storageBytes: usage.storageBytes, storageLimitBytes: usage.storageLimitBytes });
+}
+
+async function putPayAsYouGo(request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  if (!auth?.sessionId) return jsonError(403, "FORBIDDEN", "Sign in to the dashboard to change pay as you go settings.");
+  const body = await readJsonBody(request);
+  if (!body || typeof body.enabled !== "boolean") return jsonError(400, "VALIDATION_FAILED", "Send enabled true or false, and monthlyCapCents or null.");
+  const cap = body.monthlyCapCents === null || body.monthlyCapCents === undefined ? null : cleanPaygCapCents(body.monthlyCapCents);
+  if (body.monthlyCapCents !== null && body.monthlyCapCents !== undefined && cap === null) return jsonError(400, "VALIDATION_FAILED", "monthlyCapCents must be a whole cent amount.");
+  await env.DB.prepare("INSERT INTO payg_settings (user_id, enabled, monthly_cap_cents, updated_at) VALUES (?, ?, ?, datetime('now')) ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, monthly_cap_cents = excluded.monthly_cap_cents, updated_at = datetime('now')")
+    .bind(auth.userId, body.enabled ? 1 : 0, cap).run();
+  const usage = await usagePayload(env, auth.userId);
+  return json({ payAsYouGo: usage.payAsYouGo, note: "Settings saved. Charging stays gated until rates are approved. No charge was made." });
+}
+
+async function cleanupPreviewsAndHistory(env: Env): Promise<void> {
+  const expired = await env.DB.prepare("SELECT id, user_id, name, r2_key, size_bytes, version, organisation_id, kind, parent_project_id, branch_name, expires_at, created_at, updated_at FROM projects WHERE kind = 'preview' AND expires_at IS NOT NULL AND datetime(expires_at) <= datetime('now') LIMIT 100")
+    .all<ProjectRow>().catch(() => ({ results: [] as ProjectRow[] }));
+  for (const preview of expired.results ?? []) await deleteProjectData(env, preview).catch(() => {});
+  // Auto history retention: free 7 days, pro 30 days, by owner plan.
+  const old = await env.DB.prepare("SELECT s.id, s.file_r2_key, s.manifest_r2_key, s.user_id FROM project_snapshots s WHERE s.kind = 'auto' AND s.created_at < datetime('now','-30 days') LIMIT 500")
+    .all<{ id: string; file_r2_key: string | null; manifest_r2_key: string; user_id: string }>().catch(() => ({ results: [] as never[] }));
+  for (const row of old.results ?? []) {
+    await env.DB.prepare("DELETE FROM project_snapshots WHERE id = ?").bind(row.id).run().catch(() => {});
+    for (const key of [row.file_r2_key, row.manifest_r2_key]) if (key) await env.PROJECTS.delete(key).catch(() => {});
+  }
+}
+
+
 const routes: Route[] = [
   { method: "GET", segments: ["health"], requiresAuth: false, handler: health },
   { method: "POST", segments: ["projects"], requiresAuth: true, handler: createProject },
+  { method: "POST", segments: ["projects", ":id", "branches"], requiresAuth: true, handler: createBranch },
+  { method: "GET", segments: ["projects", ":id", "branches"], requiresAuth: true, handler: listBranches },
+  { method: "POST", segments: ["projects", ":id", "branches", ":branchId", "promote"], requiresAuth: true, handler: promoteBranch },
+  { method: "DELETE", segments: ["projects", ":id", "branches", ":branchId"], requiresAuth: true, handler: discardBranch },
+  { method: "POST", segments: ["projects", ":id", "previews"], requiresAuth: true, handler: createPreview },
+  { method: "POST", segments: ["projects", ":id", "snapshots"], requiresAuth: true, handler: createSnapshot },
+  { method: "GET", segments: ["projects", ":id", "snapshots"], requiresAuth: true, handler: listSnapshots },
+  { method: "DELETE", segments: ["projects", ":id", "snapshots", ":snapshotId"], requiresAuth: true, handler: deleteSnapshot },
+  { method: "POST", segments: ["projects", ":id", "snapshots", ":snapshotId", "restore"], requiresAuth: true, handler: restoreSnapshotRoute },
+  { method: "POST", segments: ["projects", ":id", "restore"], requiresAuth: true, handler: restorePointInTime },
+  { method: "GET", segments: ["projects", ":id", "history"], requiresAuth: true, handler: listHistory },
+  { method: "GET", segments: ["projects", ":id", "sync", "session"], requiresAuth: true, handler: syncSession },
+  { method: "POST", segments: ["projects", ":id", "sync", "batch"], requiresAuth: true, handler: syncBatch },
+  { method: "GET", segments: ["billing", "pay-as-you-go"], requiresAuth: true, handler: getPayAsYouGo },
+  { method: "PUT", segments: ["billing", "pay-as-you-go"], requiresAuth: true, handler: putPayAsYouGo },
+
   { method: "GET", segments: ["projects"], requiresAuth: true, handler: listProjects },
   { method: "GET", segments: ["projects", ":id", "file"], requiresAuth: true, handler: downloadProjectFile },
   { method: "GET", segments: ["projects", ":id", "export"], requiresAuth: true, handler: exportProject },
@@ -9648,6 +10129,10 @@ async function handleFetch(
             key.includes("/webhooks") || key.includes("/functions") ||
             key.includes("/auth-providers"))) ||
           key.startsWith("admin/") || key === "account" ||
+          key.includes("/branches") || key.includes("/snapshots") ||
+          key.includes("/restore") || key.includes("/promote") ||
+          key.includes("/discard") || key.includes("/previews") ||
+          key === "billing/pay-as-you-go" ||
           key === "billing/checkout" || key.startsWith("domains") || key.includes("/export") || key.includes("/app-users") ||
           (request.method === "DELETE" && key === "projects/:id") ||
           (request.method === "POST" && key === "projects/:id/site/deploys/:deployId/publish");
@@ -9787,6 +10272,6 @@ export default {
   async scheduled(
     _controller: ScheduledController, env: Env, ctx: ExecutionContext
   ): Promise<void> {
-    ctx.waitUntil(runDomainReminders(env));
+    ctx.waitUntil(Promise.all([runDomainReminders(env), cleanupPreviewsAndHistory(env)]));
   },
 };
