@@ -66,6 +66,39 @@ function writeSession(key: string, value: unknown) {
 
 type SavedMfaSetup = { secret: string; uri: string }
 
+// Recovery codes are already in this tab, shown once by the server.
+// The download is built here with a Blob so the codes never make
+// another network trip. The file is plain text by design, because a
+// recovery file you cannot open in an emergency is useless, so the
+// filename and the file itself both say to move it offline or into a
+// password manager and clear it out of the Downloads folder.
+function downloadRecoveryCodes(codes: string[], accountEmail: string) {
+  const lines = [
+    "Rizzbase Cloud recovery codes",
+    "",
+    "KEEP THIS FILE OFFLINE. Anyone holding a code below can finish",
+    "signing in to this account with the password. Each code works once.",
+    "Move this file into a password manager or offline storage, then",
+    "delete the copy in your Downloads folder. Never send it to anyone.",
+    "Rizzbase will never ask you for a recovery code.",
+    "",
+    ...(accountEmail ? [`Account: ${accountEmail}`] : []),
+    `Saved: ${new Date().toISOString().slice(0, 10)}`,
+    "",
+    ...codes,
+    "",
+  ]
+  const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement("a")
+  link.href = url
+  link.download = "rizzbase-recovery-codes-KEEP-OFFLINE.txt"
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 const ACTIONS = [
   ["read", "Read project file, packs and objects"],
   ["write", "Push file, packs and objects, delete objects"],
@@ -546,11 +579,12 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
                 ) : null}
                 {recoveryCodes.length > 0 ? (
                   <>
-                    <p className="cloud-empty">Recovery codes. Save them now, each works once and they will not be shown again.</p>
+                    <p className="cloud-empty">Recovery codes. Save them now, each works once and they will not be shown again. Download the file or copy them, then move your copy offline or into a password manager. The file is plain text, so do not leave it sitting in Downloads.</p>
                     <p className="cloud-empty" style={{ whiteSpace: "pre-wrap", wordBreak: "break-all" }}><code>{recoveryCodes.join("\n")}</code></p>
                     <div className="cloud-actions">
+                      <button className="cloud-btn accent" type="button" onClick={() => { downloadRecoveryCodes(recoveryCodes, me?.email ?? getStoredCloudEmail() ?? ""); setNotice("Recovery codes file downloaded. Move it offline or into a password manager, then delete it from Downloads.") }}>DOWNLOAD RECOVERY CODES</button>
                       <button className="cloud-btn" type="button" onClick={() => { void navigator.clipboard?.writeText(recoveryCodes.join("\n")); setNotice("Recovery codes copied.") }}>COPY RECOVERY CODES</button>
-                      <button className="cloud-btn accent" type="button" onClick={() => { setRecoveryCodes([]); writeSession(MFA_RECOVERY_KEY, null); setNotice("Recovery codes hidden. Keep your saved copy safe.") }}>I SAVED THEM</button>
+                      <button className="cloud-btn" type="button" onClick={() => { setRecoveryCodes([]); writeSession(MFA_RECOVERY_KEY, null); setNotice("Recovery codes hidden. Keep your saved copy safe.") }}>I SAVED THEM</button>
                     </div>
                   </>
                 ) : null}
