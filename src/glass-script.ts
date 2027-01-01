@@ -61,14 +61,7 @@ export function runGlassScript(__glassOn) {
   });
 
   var cd = document.getElementById("countdown");
-  if (cd){
-    var target = new Date("2027-01-01T00:00:00+01:00").getTime();
-    var days = Math.ceil((target - Date.now()) / 86400000);
-    if (days > 1){ cd.textContent = "Launches in " + days + " days · 1 January 2027"; }
-    else if (days === 1){ cd.textContent = "Launches tomorrow · 1 January 2027"; }
-    else if (days === 0){ cd.textContent = "Launching today · 1 January 2027"; }
-    else { cd.textContent = "Mini cloud is live"; }
-  }
+  if (cd){ cd.textContent = "Cloud open now"; }
 
   /* ---------- page router ---------- */
   var pageNames = ["home", "studio", "docs", "compare", "pricing", "privacy"];

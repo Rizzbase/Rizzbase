@@ -235,7 +235,7 @@ export default function Cloud({ theme, toggle, go }: PageProps) {
           <h1>
             YOUR <span>PROJECTS.</span>
           </h1>
-          <p>Encrypted .rizz files, synced through the mini cloud. The server only ever stores ciphertext.</p>
+          <p>Encrypted .rizz files, synced through Rizzbase Cloud. The server only ever stores ciphertext.</p>
         </div>
 
         {mustChange ? (

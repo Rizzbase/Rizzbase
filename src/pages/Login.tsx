@@ -138,7 +138,7 @@ export default function Login({ theme, toggle, go }: PageProps) {
           <br />
           <span>YOUR CLOUD.</span>
         </h1>
-        <p>Your encrypted Projects, synced through the mini cloud. The server only ever sees ciphertext.</p>
+        <p>Your encrypted Projects, synced through Rizzbase Cloud. The server only ever sees ciphertext.</p>
         <p>
           New to Rizzbase Cloud? Create a free account. No application
           or approval wait.{" "}

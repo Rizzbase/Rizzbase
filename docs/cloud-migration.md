@@ -1,6 +1,6 @@
 # Moving to Rizzbase Cloud
 
-Internal early access slice. Public cloud announcement remains 1 January 2027.
+Rizzbase Cloud is open now. Local use stays free with no account.
 
 This guide moves records and app users from Supabase or Firebase into a Rizzbase Cloud project. The move runs from your own machine with a secret key. Records are sealed on your machine before upload, so plain content never travels to the server and never rests there. App users arrive with their email and their old id, and every one of them sets a fresh password, because password hashes are never imported.
 

@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from "react"
 
-// Multi language support through translate.js (xnx3/translate, MIT).
-// Safety and performance rules for this integration:
-// - Public pages only. This component is never mounted on login, cloud,
-//   admin or apply, so account text never reaches a translation service.
-// - Nothing loads until a visitor picks a language. English visitors pay
-//   zero bytes and zero requests for this feature.
-// - The library is pinned to an exact version with an integrity hash, so
-//   the bytes that run are the bytes that were reviewed.
-// - Code, preformatted text and form fields are excluded, and the switcher
-//   itself is excluded so its labels stay stable.
+// Multi language support for public pages.
+// The old translate.js giteeAI channel returns a daily quota of zero for
+// this domain, so French could be selected while the page stayed English.
+// This switcher now translates visible text nodes directly in batches,
+// caches results in the browser, restores the original English on demand,
+// and shows a failure state instead of pretending success.
+// Safety rules:
+// - Public pages only. Never mounted on login, cloud, admin or apply, so
+//   account text never reaches a translation service.
+// - Nothing is sent until a visitor picks a language.
+// - Code, preformatted text, form fields and the switcher are excluded.
 
 const LANGUAGES = [
   { id: "english", label: "English", locale: "en" },
@@ -27,73 +28,128 @@ const LANGUAGES = [
   { id: "russian", label: "Русский", locale: "ru" },
 ] as const
 
+
 type LanguageId = (typeof LANGUAGES)[number]["id"]
 
 const STORAGE_KEY = "rizzbase-language"
-const SCRIPT_SRC =
-  "https://cdn.staticfile.net/translate.js/3.18.66/translate.js"
-const SCRIPT_INTEGRITY =
-  "sha384-J3fM1QvC/Px5E8QNZj9KjrYuADHneSN4vCpv//WZPKUVzJocwGpZO/byDiEjaPCL"
+const CACHE_KEY = "rizzbase-translation-cache-v1"
+const SEPARATOR = "\n@@@\n"
+const SKIP_TAGS = new Set(["CODE", "PRE", "INPUT", "TEXTAREA", "SELECT", "SCRIPT", "STYLE", "NOSCRIPT"])
 
-type TranslateApi = {
-  selectLanguageTag: { show: boolean }
-  language: {
-    setLocal: (id: string) => void
-    setDefaultTo?: (id: string) => void
+type Original = { node: Text; text: string }
+let originals: Original[] = []
+let cache: Record<string, string> | null = null
+
+function loadCache(): Record<string, string> {
+  if (cache) return cache
+  try {
+    cache = JSON.parse(localStorage.getItem(CACHE_KEY) || "{}") as Record<string, string>
+  } catch {
+    cache = {}
   }
-  service: { use: (name: string) => void }
-  ignore: {
-    class: string[]
-    id: string[]
-    tag: string[]
-  }
-  changeLanguage: (id: string) => void
-  execute: () => void
+  return cache
 }
 
-declare global {
-  interface Window {
-    translate?: TranslateApi
+function saveCache() {
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify(cache || {}))
+  } catch {
+    // Cache is an optimisation only.
   }
 }
 
-let loadPromise: Promise<TranslateApi> | null = null
-
-function loadTranslate(): Promise<TranslateApi> {
-  if (window.translate) return Promise.resolve(window.translate)
-  if (loadPromise) return loadPromise
-  loadPromise = new Promise<TranslateApi>((resolve, reject) => {
-    const script = document.createElement("script")
-    script.src = SCRIPT_SRC
-    script.integrity = SCRIPT_INTEGRITY
-    script.crossOrigin = "anonymous"
-    script.async = true
-    script.onload = () => {
-      if (window.translate) resolve(window.translate)
-      else reject(new Error("translate.js loaded without its API"))
-    }
-    script.onerror = () => {
-      loadPromise = null
-      script.remove()
-      reject(new Error("translate.js failed to load"))
-    }
-    document.head.appendChild(script)
+function collectTextNodes(): Original[] {
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const parent = node.parentElement
+      if (!parent || SKIP_TAGS.has(parent.tagName)) return NodeFilter.FILTER_REJECT
+      if (parent.closest(".rizz-language-switcher, .ignore, [translate='no']")) return NodeFilter.FILTER_REJECT
+      const text = node.textContent || ""
+      if (!/[A-Za-z]{2,}/.test(text)) return NodeFilter.FILTER_REJECT
+      return NodeFilter.FILTER_ACCEPT
+    },
   })
-  return loadPromise
+  const found: Original[] = []
+  let current = walker.nextNode()
+  while (current) {
+    found.push({ node: current as Text, text: current.textContent || "" })
+    current = walker.nextNode()
+  }
+  return found
 }
 
-function configure(api: TranslateApi) {
-  api.selectLanguageTag.show = false
-  api.language.setLocal("english")
-  // giteeAI is the free keyless channel. The client.edge channel relies on
-  // an undocumented Edge endpoint that no longer answers.
-  api.service.use("giteeAI")
-  for (const cls of ["ignore", "rizz-language-switcher"]) {
-    if (!api.ignore.class.includes(cls)) api.ignore.class.push(cls)
+function restoreEnglish() {
+  for (const item of originals) {
+    if (item.node.isConnected) item.node.textContent = item.text
   }
-  for (const tag of ["code", "pre", "input", "textarea", "select"]) {
-    if (!api.ignore.tag.includes(tag)) api.ignore.tag.push(tag)
+}
+
+async function translateBatch(texts: string[], locale: string): Promise<string[]> {
+  const query = texts.map((text) => text.trim()).join(SEPARATOR)
+  const url =
+    "https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=" +
+    encodeURIComponent(locale) +
+    "&dt=t&q=" +
+    encodeURIComponent(query)
+  const response = await fetch(url)
+  if (!response.ok) throw new Error("Translation request failed")
+  const data = (await response.json()) as unknown
+  const segments = Array.isArray(data) && Array.isArray(data[0]) ? data[0] : []
+  const joined = segments
+    .map((segment) => (Array.isArray(segment) && typeof segment[0] === "string" ? segment[0] : ""))
+    .join("")
+  const parts = joined.split(/\n?@@@\n?/)
+  if (parts.length !== texts.length) throw new Error("Translation batch mismatch")
+  return parts.map((part) => part.trim())
+}
+
+async function translatePage(locale: string): Promise<number> {
+  if (!originals.length || originals.some((item) => !item.node.isConnected)) {
+    originals = collectTextNodes()
   }
+  restoreEnglish()
+  const store = loadCache()
+  const unique = [...new Set(originals.map((item) => item.text.trim()).filter(Boolean))]
+  const missing = unique.filter((text) => !store[locale + "\n" + text])
+  // Keep each request modest and run a few at a time.
+  const batches: string[][] = []
+  let batch: string[] = []
+  let size = 0
+  for (const text of missing) {
+    if (batch.length >= 24 || size + text.length > 1400) {
+      if (batch.length) batches.push(batch)
+      batch = []
+      size = 0
+    }
+    batch.push(text)
+    size += text.length
+  }
+  if (batch.length) batches.push(batch)
+  let cursor = 0
+  const workers = Array.from({ length: Math.min(4, batches.length) }, async () => {
+    while (cursor < batches.length) {
+      const current = batches[cursor++]
+      const translated = await translateBatch(current, locale)
+      current.forEach((text, index) => {
+        store[locale + "\n" + text] = translated[index]
+      })
+    }
+  })
+  await Promise.all(workers)
+  saveCache()
+  let changed = 0
+  for (const item of originals) {
+    const trimmed = item.text.trim()
+    const translated = store[locale + "\n" + trimmed]
+    if (translated && translated !== trimmed) {
+      const leading = item.text.match(/^\s*/)?.[0] || ""
+      const trailing = item.text.match(/\s*$/)?.[0] || ""
+      item.node.textContent = leading + translated + trailing
+      changed += 1
+    }
+  }
+  if (!changed) throw new Error("No text was translated")
+  return changed
 }
 
 export default function LanguageSwitcher() {
@@ -120,28 +176,22 @@ export default function LanguageSwitcher() {
     const locale = LANGUAGES.find((l) => l.id === id)?.locale ?? "en"
     document.documentElement.lang = locale
     document.documentElement.dir = id === "arabic" ? "rtl" : "ltr"
-    if (id === "english" && !started.current) {
+    if (id === "english") {
+      restoreEnglish()
       setStatus("idle")
       return
     }
     setStatus("loading")
     try {
-      const api = await loadTranslate()
-      if (!started.current) {
-        configure(api)
-        api.language.setDefaultTo?.(id)
-        api.execute()
-        started.current = true
-      }
-      api.changeLanguage(id)
+      await translatePage(locale)
+      started.current = true
       setStatus("idle")
     } catch {
+      restoreEnglish()
       setStatus("error")
     }
   }
 
-  // A returning visitor who already chose a language gets it back.
-  // First time visitors load nothing.
   useEffect(() => {
     if (language !== "english") void apply(language)
     // eslint-disable-next-line react-hooks/exhaustive-deps

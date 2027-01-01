@@ -230,7 +230,7 @@ export default function CloudUsage({ theme, toggle, go }: PageProps) {
             <section className="cloud-panel">
               <div className="card-title"><span>PAY AS YOU GO FOR HEAVY BUILDERS</span><b>{usage.payAsYouGo.enabled ? "METERING ON" : "METERING OFF"}</b></div>
               <div className="cloud-editor-body">
-                <p className="cloud-empty">Usage is metered plainly before any bill. Estimate this month at approved rates: ${(usage.payAsYouGo.estimateCentsThisMonth / 100).toFixed(2)}. Charging is gated until Bachs top up products exist and a signed webhook proof passes. Nothing is charged from this estimate.</p>
+                <p className="cloud-empty">Usage is metered plainly before any bill. Estimate this month at approved rates: ${(usage.payAsYouGo.estimateCentsThisMonth / 100).toFixed(2)}. Rates: storage $0.25 per GB month, bandwidth $0.15 per GB, sync $0.75 per 100k operations, extra project $1.50 monthly, branch or preview $0.75 monthly, snapshot storage $0.25 per GB month. Charging is gated until Bachs top up products exist and a signed webhook proof passes. Nothing is charged from this estimate.</p>
                 <div className="cloud-rows">
                   {Object.entries(usage.payAsYouGo.estimateLinesCents).map(([line, cents]) => (
                     <div className="cloud-row" key={line}><span>{line}</span><b>${(cents / 100).toFixed(2)}</b></div>

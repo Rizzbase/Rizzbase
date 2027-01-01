@@ -1,6 +1,6 @@
 # Cloud editor and app auth
 
-Internal early access slice. Public cloud announcement remains 1 January 2027.
+Rizzbase Cloud is open now. Local use stays free with no account.
 
 This guide covers three things that ship together: the record editor in the dashboard, app user auth for your own product, and the rule presets that decide what an app user may touch. Records stay sealed the whole way. The server stores ciphertext and routing facts only, so every content view in the editor opens records in your browser with a passphrase you supply there.
 

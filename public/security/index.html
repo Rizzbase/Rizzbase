@@ -35,7 +35,7 @@
 <h2>Temporary files and crash recovery</h2>
 <p>Crash recovery handles orphan temporary files and checkpoint locks automatically. Malformed locks, foreign host locks, unexpected entries and symlink locks fail closed rather than being cleared blindly. That boundary matters. Recovery should restore a known good state or stop, never guess its way into a damaged file.</p>
 <h2>Cloud boundary</h2>
-<p>Rizzbase Cloud is in early access testing only. The principle is sealed records. The server stores ciphertext and cannot read record contents. Encrypted content does not mean invisible metadata. Project names, sizes, timing and account details can still be visible to the service. No public cloud launch claim is made on this page. Builders can apply for early access and judge the limits before trusting it.</p>
+<p>Rizzbase Cloud is open now and optional. The principle is sealed records. The server stores ciphertext and cannot read record contents. Encrypted content does not mean invisible metadata. Project names, sizes, timing and account details can still be visible to the service. Create a free account, with no application wait, and judge the limits before trusting it.</p>
 <h2>Independent assessment</h2>
 <p>No independent security assessment has been completed yet. Rizzbase will not claim one. External review is planned as funding allows. Until then the code, tests and limits stay public for scrutiny, and mature tools such as SQLite with SQLCipher remain the safer pick where their relational model and long hardening record fit the job.</p>
 <h2>Canonical sources</h2>
