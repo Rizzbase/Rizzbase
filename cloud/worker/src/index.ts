@@ -10129,10 +10129,9 @@ async function handleFetch(
             key.includes("/webhooks") || key.includes("/functions") ||
             key.includes("/auth-providers"))) ||
           key.startsWith("admin/") || key === "account" ||
-          key.includes("/branches") || key.includes("/snapshots") ||
-          key.includes("/restore") || key.includes("/promote") ||
-          key.includes("/discard") || key.includes("/previews") ||
-          key === "billing/pay-as-you-go" ||
+          (mutating && (key.includes("/branches") || key.includes("/snapshots") ||
+            key.includes("/restore") || key.includes("/promote") ||
+            key.includes("/previews") || key === "billing/pay-as-you-go")) ||
           key === "billing/checkout" || key.startsWith("domains") || key.includes("/export") || key.includes("/app-users") ||
           (request.method === "DELETE" && key === "projects/:id") ||
           (request.method === "POST" && key === "projects/:id/site/deploys/:deployId/publish");
