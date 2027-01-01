@@ -3992,7 +3992,8 @@ function cloudGateActive(env: Env): boolean {
   const mode = (env.CLOUD_ACCESS_MODE || "").trim().toLowerCase();
   if (mode === "open") return false;
   const forced = mode === "early_access_only";
-  if (!forced && env.ENVIRONMENT !== "production") return false;
+  if (forced) return true;
+  if (env.ENVIRONMENT !== "production") return false;
   const launch = Date.parse(env.CLOUD_LAUNCH_AT || CLOUD_LAUNCH_DEFAULT);
   // A broken launch date fails closed in production, never open.
   if (Number.isNaN(launch)) return true;
@@ -4676,9 +4677,9 @@ async function resetPassword(
 }
 
 // --- Early access -------------------------------------------------------
-// Public application at rizzbase.tech/apply. Rows rest in D1 and are
-// reviewed by hand. Approval emails the applicant a sign up link when
-// Resend is configured. Login and cloud stay unlisted until launch.
+// Historical application route. While the gate is forced on, rows rest
+// in D1 for hand review. In open mode it stores nothing and points old
+// clients to free signup, so no applicant waits in an unseen queue.
 
 interface ApplicationRow {
   id: string; name: string; email: string; company: string | null;
@@ -4697,6 +4698,17 @@ function applicationJson(row: ApplicationRow): Record<string, unknown> {
 async function applyEarlyAccess(
   request: Request, env: Env, _params: Record<string, string>, _auth: AuthContext | null
 ): Promise<Response> {
+  // Signup opened 1 January 2027. Old application clients get a clear
+  // route to account creation and no new pending row is stored for a
+  // review queue nobody needs to work.
+  if (!cloudGateActive(env)) {
+    return json({
+      ok: true,
+      status: "open",
+      signupUrl: "https://rizzbase.tech/signup",
+      message: "Rizzbase Cloud signup is open. Create a free account instead of applying.",
+    });
+  }
   const body = await readJsonBody(request);
   const name = body ? cleanName(body.name, 120) : null;
   const email = body ? cleanEmail(body.email) : null;

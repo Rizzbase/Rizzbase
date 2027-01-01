@@ -140,14 +140,14 @@ export default function Login({ theme, toggle, go }: PageProps) {
         </h1>
         <p>Your encrypted Projects, synced through the mini cloud. The server only ever sees ciphertext.</p>
         <p>
-          Early access only until 1 January 2027. Approved users sign in
-          with the temporary password sent by email.{" "}
+          New to Rizzbase Cloud? Create a free account. No application
+          or approval wait.{" "}
           <button
             type="button"
             className="auth-inline-link"
-            onClick={() => window.location.assign("/apply")}
+            onClick={() => window.location.assign("/signup")}
           >
-            Apply for early access
+            Create free account
           </button>
         </p>
         <form ref={formRef} onSubmit={submit}>

@@ -12,9 +12,9 @@ import { CloudApiError, signup, storeCloudSession } from "../cloud-api"
 // sides are set, sign up is gated by Turnstile.
 const TURNSTILE_SITE_KEY = "0x4AAAAAAGe1Q5qe0hkYZoNO"
 
-// No public sign up before launch. The server refuses sign up too;
-// this screen is the honest face of that gate, not the gate itself.
-const CLOUD_LAUNCH_AT = Date.parse("2027-01-01T00:00:00+01:00")
+// Free public sign up opened 1 January 2027. The Worker still enforces
+// Turnstile when configured, auth rate limits and free plan quotas.
+const CLOUD_LAUNCH_AT = 0
 
 declare global {
   interface Window {
@@ -31,8 +31,8 @@ declare global {
   }
 }
 
-// Rizzbase Cloud sign up. Reached by direct link only (/#/signup): nothing
-// on the public site links here. On success the returned Default key is
+// Rizzbase Cloud sign up. Public links now send new users here. On
+// success the returned Default key is
 // stored and the browser lands on the cloud dashboard.
 export default function Signup({ theme, toggle, go }: PageProps) {
   const [email, setEmail] = useState("")
@@ -153,7 +153,7 @@ export default function Signup({ theme, toggle, go }: PageProps) {
           <br />
           <span>CLOUD ACCOUNT.</span>
         </h1>
-        <p>Free tier: 3 Projects and 100 MB of encrypted storage. Your files stay encrypted end to end; the server only moves ciphertext.</p>
+        <p>Free account, no application wait: 3 Projects and 100 MB of encrypted storage. Your files stay encrypted end to end; the server only moves ciphertext.</p>
         <form onSubmit={submit}>
           <label>
             <span>EMAIL</span>
@@ -187,7 +187,7 @@ export default function Signup({ theme, toggle, go }: PageProps) {
             {busy ? "CREATING ACCOUNT…" : "SIGN UP"} <Icon name="arrow" />
           </button>
         </form>
-        <small>Signing up creates your account and your first API key, named Default, and mails a verification link that expires in 24 hours.</small>
+        <small>Signing up creates your account and your first API key, named Default, and mails a verification link that expires in 24 hours. You can add authenticator MFA after sign in.</small>
       </section>
       <div className="auth-quote">
         “local files. encrypted. cloud in sync.”

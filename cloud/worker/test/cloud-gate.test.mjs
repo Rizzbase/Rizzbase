@@ -80,6 +80,7 @@ test("gate: no public signup, approval issues temporary password, forced change"
   assert.ok(pre.key.apiKey && pre.defaultKey.apiKey);
 
   env.ENVIRONMENT = "production";
+  env.CLOUD_ACCESS_MODE = "early_access_only";
 
   // Public sign up is closed, even for an admin email.
   for (const email of ["new@example.com", "paul@rizzbase.tech"]) {
@@ -132,4 +133,24 @@ test("gate: no public signup, approval issues temporary password, forced change"
   // The temporary password is dead after the change.
   assert.equal((await call(env, "POST", "/auth/login",
     { email: "ada@example.com", password: reviewed.temporaryPassword })).status, 401);
+});
+
+test("open mode: free signup works and application intake stores no pending row", async () => {
+  const { env, users, apps } = fakeEnv();
+  env.ENVIRONMENT = "production";
+  env.CLOUD_ACCESS_MODE = "open";
+
+  const signup = await call(env, "POST", "/auth/signup",
+    { email: "open@example.com", password: "correct horse battery" });
+  assert.equal(signup.status, 201);
+  const body = await signup.json();
+  assert.ok(body.key.apiKey && body.defaultKey.apiKey);
+  assert.equal(users.some(u => u.email === "open@example.com"), true);
+  assert.equal((await call(env, "GET", "/projects", null, body.key.apiKey)).status, 200);
+
+  const apply = await call(env, "POST", "/early-access",
+    { name: "Old Link", email: "old@example.com", useCase: "Notes", reason: "Sync" });
+  assert.equal(apply.status, 200);
+  assert.equal((await apply.json()).status, "open");
+  assert.equal(apps.length, 0);
 });
