@@ -18,6 +18,9 @@ database_id = "3679dc0b-0c10-4eae-9236-438cd983f0db"
 # Nothing secret goes in vars. Secrets belong in: wrangler secret put <NAME>
 [vars]
 ENVIRONMENT = "production"
+# Paul opened free Cloud signup on 1 January 2027. Turnstile, auth rate
+# limits, free plan quotas and optional MFA remain in force.
+CLOUD_ACCESS_MODE = "open"
 # Domain sales stay off until Porkbun keys, float and Bachs proof are ready.
 DOMAINS_ENABLED = "false"
 # Agent Passport stays off until Paul flips it after the gated deploy.

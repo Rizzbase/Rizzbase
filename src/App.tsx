@@ -189,7 +189,7 @@ export default function App() {
       usage: "Usage", billing: "Billing",
     }
     const titles: Record<string, string> = {
-      apply: "Apply for early access", login: "Log in", signup: "Sign up",
+      apply: "Create free Cloud account", login: "Log in", signup: "Sign up",
       verify: "Verify email", "reset-password": "Reset password",
       admin: "Admin portal", "admin-accept": "Accept admin invite",
     }

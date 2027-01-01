@@ -171,6 +171,7 @@ test("login attempts rate limit per email", async () => {
 
 test("early access never discloses status and forgot stays generic", async () => {
   const { env, sqlite } = await fakeEnv();
+  env.CLOUD_ACCESS_MODE = "early_access_only";
   sqlite.prepare(
     "INSERT INTO early_access_applications (id, name, email, use_case, reason, status) VALUES ('a1', 'Ada', 'ada@example.com', 'Notes', 'Sync', 'approved')"
   ).run();

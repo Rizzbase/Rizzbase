@@ -42,7 +42,7 @@ function fakeEnv() {
       return { meta: { changes: 1 } };
     },
   }); return make([]); } };
-  return { env: { DB, PROJECTS: { async get() { return null; } }, ENVIRONMENT: "test" }, apps };
+  return { env: { DB, PROJECTS: { async get() { return null; } }, ENVIRONMENT: "production", CLOUD_ACCESS_MODE: "early_access_only" }, apps };
 }
 function call(env, method, path, body, key) {
   return worker.fetch(new Request(`https://api.rizzbase.tech${path}`, {

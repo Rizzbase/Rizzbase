@@ -26,7 +26,7 @@ AES 256 GCM with PBKDF2 HMAC SHA256 at 600,000 rounds. Wrong passphrase fails cl
 
 > Version honesty: engine v1.4.0 is the latest release and Node rizzbase 1.4.0 is live on npm, carrying relational schemas, constraints, joins, grouped aggregates and encrypted time series. Python on PyPI remains 1.3.0 until its next registry release.
 
-> Cloud sync, storage, roles and auth are built and in gated early access. Apply at [rizzbase.tech/apply](https://rizzbase.tech/apply). Local use needs none of it.
+> Cloud sync, storage, roles and auth are open with free signup at [rizzbase.tech/signup](https://rizzbase.tech/signup). Local use needs none of it.
 
 If this shape fits your app, a star helps other developers find it.
 
@@ -66,10 +66,10 @@ JSON backups remain plaintext with a 64 MiB limit. See [V2 storage](docs/format-
 The React web preview uses sample data. The separate Wails Studio app works
 with real local Projects.
 
-Rizzbase Cloud adds encrypted sync, storage, roles and auth in gated early
-access ahead of the 1 January 2027 launch. The server stores ciphertext
-only. See the [cloud overview](cloud/README.md) and apply at
-[rizzbase.tech/apply](https://rizzbase.tech/apply).
+Rizzbase Cloud adds encrypted sync, storage, roles and auth with free
+public signup. The server stores ciphertext
+only. See the [cloud overview](cloud/README.md) and create a free account at
+[rizzbase.tech/signup](https://rizzbase.tech/signup).
 
 ## Technology stack
 
