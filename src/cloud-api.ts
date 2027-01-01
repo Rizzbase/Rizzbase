@@ -636,6 +636,53 @@ export async function putPayAsYouGo(enabled: boolean, monthlyCapCents: number | 
   return request("/billing/pay-as-you-go", { method: "PUT", body: { enabled, monthlyCapCents } })
 }
 
+export interface CloudWalletBalance {
+  currency: string; balanceMinor: number; reservedMinor: number
+  availableMinor: number; status: string; lowBalanceThresholdMinor: number
+  alerts: string[]; overagePaused: boolean; updatedAt: string
+}
+export interface CloudWalletTopup {
+  code: string; currency: string; amountMinor: number; amount: string
+  channel: string; configured: boolean
+}
+export interface CloudWallet {
+  balances: CloudWalletBalance[]; enabled: boolean; walletCurrency: string
+  monthlyCapMinor: number | null; autoPauseOverage: boolean
+  lowBalanceThresholdMinor: number; chargingEnabled: boolean; charging: string
+  estimateMinorThisMonth: number; estimateLinesMinor: Record<string, number>
+  rates: Record<string, unknown>; topups: CloudWalletTopup[]; note: string
+}
+export interface CloudWalletLedgerEntry {
+  id: string; currency: string; kind: string; amountMinor: number
+  balanceAfterMinor: number | null; reference: string; createdAt: string
+}
+export interface CloudWalletInvoice {
+  id: string; currency: string; periodKey: string; totalMinor: number
+  status: string; receiptReference: string | null; createdAt: string
+  lines: Array<{ meterKind: string; amountMinor: number; description: string }>
+}
+export async function getWallet(): Promise<CloudWallet> {
+  const body = await request<{ wallet: CloudWallet }>("/billing/wallet")
+  return body.wallet
+}
+export async function getWalletLedger(): Promise<CloudWalletLedgerEntry[]> {
+  const body = await request<{ entries: CloudWalletLedgerEntry[] }>("/billing/wallet/ledger?limit=50")
+  return body.entries
+}
+export async function getWalletInvoices(): Promise<CloudWalletInvoice[]> {
+  const body = await request<{ invoices: CloudWalletInvoice[] }>("/billing/wallet/invoices")
+  return body.invoices
+}
+export async function createWalletTopup(code: string): Promise<{ checkoutUrl: string; reference: string }> {
+  return request("/billing/wallet/topup", { method: "POST", body: { code } })
+}
+export async function putWalletSettings(settings: {
+  enabled?: boolean; monthlyCapMinor?: number | null; walletCurrency?: string
+  lowBalanceThresholdMinor?: number; autoPauseOverage?: boolean
+}): Promise<{ wallet: CloudWallet; note: string }> {
+  return request("/billing/wallet/settings", { method: "PUT", body: settings })
+}
+
 export async function exportProject(projectId: string): Promise<Blob> {
   const key = getStoredCloudKey()
   const response = await fetch(

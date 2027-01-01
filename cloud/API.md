@@ -316,17 +316,50 @@ reach the server.
   Maximum 20 packs and 10 MB per batch, 120 packs per minute per
   project. A retried idempotency key returns the first result.
 
-## Usage clarity and pay as you go
+## Usage clarity and pay as you go wallet
 
-- `GET /usage` now includes branches, previews, snapshots, seats,
+- `GET /usage` includes branches, previews, snapshots, seats,
   sync operations and bandwidth this month, and a pay as you go
   estimate with cap state.
 - `GET /billing/pay-as-you-go` and `PUT /billing/pay-as-you-go` body
   `{enabled, monthlyCapCents}` save metering and cap settings.
-- Proposed rates, not live prices and never charged from an estimate:
-  storage overage $0.20 per GB month, bandwidth $0.10 per GB, sync
-  $0.50 per 100k operations, extra project $1 per month, branch or
-  preview $0.50 per month, snapshot storage $0.20 per GB month.
-  Charging stays gated until Paul approves rates and a checkout
-  product exists. Free stays 3 projects and 100 MB. Pro stays
-  25 projects and 5 GB. Domain sales and Agent Passport gates unchanged.
+- `GET /billing/wallet` returns USD and NGN balances kept separate
+  with no silent conversion, reserved and available amounts, alerts,
+  estimate lines, rates, cap and fixed top up codes.
+- `GET /billing/wallet/ledger` returns the immutable ledger. Top up
+  credits, usage debits, reserves, releases, refund credits,
+  reversals and admin adjustments stand as entries and are never
+  edited or deleted. Corrections are new reversal entries.
+- `GET /billing/wallet/invoices` returns monthly invoices with meter
+  lines and receipt references once paid.
+- `POST /billing/wallet/topup` body `{code}` starts a Bachs checkout
+  for a fixed top up amount decided on the server. Balance credits
+  only from a signed Bachs webhook, once per checkout reference,
+  never from the redirect. Until Paul creates the fixed Bachs top
+  up products and maps them through `BACHS_TOPUP_PRODUCTS_JSON`,
+  checkout answers `503 TOPUP_NOT_CONFIGURED` and no charge can start.
+- `PUT /billing/wallet/settings` body `{enabled, monthlyCapMinor,
+  walletCurrency, lowBalanceThresholdMinor, autoPauseOverage}` saves
+  wallet settings. Overage pauses at zero balance or cap. Reads,
+  export and delete always stay open and data is never deleted for
+  zero balance.
+- Admin: `GET /admin/wallet/{userId}` reads balance and ledger.
+  `POST /admin/wallet/{userId}/adjustment` body `{currency,
+  amountMinor, kind, reason, idempotencyKey}` records an audited
+  adjustment or refund credit.
+- Refund and dispute webhooks reverse a credited top up once, capped
+  at the credited amount. Balance may go negative as a debt state.
+- Daily settlement builds the current period invoice from metered
+  lines, records low balance and cap alerts, and debits only when
+  `charging_enabled` is on, the cap allows it and available balance
+  covers it.
+- Approved rates, raised 1 January 2027, charging gated until top
+  up products and a signed webhook proof pass: storage overage
+  $0.25 per GB month, bandwidth $0.15 per GB, sync $0.75 per 100k
+  operations, extra project $1.50 per month, branch or preview
+  $0.75 per month, snapshot storage $0.25 per GB month. Nothing is
+  charged from an estimate. Free stays 3 projects and 100 MB. Pro
+  stays 25 projects and 5 GB. Domain sales and Agent Passport
+  gates unchanged.
+- Deploy note: apply `cloud/migrations/0022_payg_wallet.sql` to D1
+  before deploying these routes.

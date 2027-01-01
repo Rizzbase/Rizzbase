@@ -137,6 +137,13 @@ import {
   SYNC_RATE_LIMIT_PER_MINUTE,
 } from "./branches.ts";
 import {
+  cleanIdempotencyKey, cleanMinorAmount, cleanWalletCurrency,
+  PAYG_RATES, periodKey, settlementDecision, TOPUP_PLANS,
+  topupCheckoutBody, topupPaymentFromEvent, topupPlanByCode,
+  topupProductId, topupReversalFromEvent, walletAlertState,
+  type LedgerKind, type WalletCurrency,
+} from "./wallet.ts";
+import {
   cleanObjectId,
   decideObjectPut,
   MAX_OBJECT_BYTES,
@@ -184,6 +191,10 @@ export interface Env {
   // so billing can never half work on a missing secret.
   BACHS_API_KEY?: string;
   BACHS_WEBHOOK_SECRET?: string;
+  // JSON map of wallet top up code to Bachs fixed product id, set
+  // only after Paul creates the top up products in Bachs. Unset
+  // keeps top up checkout gated with no charge possible.
+  BACHS_TOPUP_PRODUCTS_JSON?: string;
   // Domain sales gate. All four must be set before search or checkout
   // opens: DOMAINS_ENABLED=true, Porkbun key pair as secrets, Bachs
   // secrets above, and a funded Porkbun prepaid float.
@@ -5794,6 +5805,12 @@ async function bachsWebhook(request: Request, env: Env): Promise<Response> {
         return json({ ok: true });
       }
     }
+    const topup = topupPaymentFromEvent(event);
+    if (topup && (await userExists(env, topup.userId))) {
+      await creditWalletTopup(env, topup, event.id);
+      await recordBillingEvent(env, event.id, event.type, topup.userId);
+      return json({ ok: true });
+    }
     const payment =
       event.type === "collection.succeeded"
         ? passPaymentFromEvent(event)
@@ -5839,6 +5856,11 @@ async function bachsWebhook(request: Request, env: Env): Promise<Response> {
       event.data.metadata && typeof event.data.metadata === "object"
         ? (event.data.metadata as Record<string, unknown>)
         : {};
+    const reversal = topupReversalFromEvent(event);
+    if (reversal && (await reverseWalletTopup(env, reversal, event.id))) {
+      await recordBillingEvent(env, event.id, event.type, reversal.userId);
+      return json({ ok: true, recorded: event.type });
+    }
     const namedUser =
       typeof metadata.rizzbase_user_id === "string"
         ? metadata.rizzbase_user_id
@@ -7009,10 +7031,10 @@ async function usagePayload(env: Env, userId: string) {
       currency: paygRow?.currency ?? "USD",
       estimateCentsThisMonth: paygEstimate.totalCents,
       estimateLinesCents: paygEstimate.lines,
-      rates: PAYG_PROPOSED_RATES,
+      rates: PAYG_RATES,
       cap: paygCapState(paygEstimate.totalCents, paygRow?.monthly_cap_cents ?? null),
       charging: "gated_not_charged",
-      note: "Metering and caps are live. Rates are proposed for Paul approval. Nothing is charged from this estimate.",
+      note: "Metering, caps, wallet balance and invoices are live. Charging is gated until Bachs top up products exist and a signed webhook proof passes. Nothing is charged from this estimate.",
     },
     limits: PLAN_LIMIT_TABLE,
     sealedBoundary: {
@@ -7552,6 +7574,13 @@ async function deleteAccount(
     ["DELETE FROM mfa_recovery_codes WHERE user_id = ?", [user.id]],
     ["DELETE FROM mfa_challenges WHERE user_id = ?", [user.id]],
     ["DELETE FROM user_mfa WHERE user_id = ?", [user.id]],
+    ["DELETE FROM wallet_invoice_lines WHERE invoice_id IN (SELECT id FROM wallet_invoices WHERE user_id = ?)", [user.id]],
+    ["DELETE FROM wallet_invoices WHERE user_id = ?", [user.id]],
+    ["DELETE FROM wallet_alerts WHERE user_id = ?", [user.id]],
+    ["DELETE FROM wallet_topups WHERE user_id = ?", [user.id]],
+    ["DELETE FROM wallet_ledger_entries WHERE user_id = ?", [user.id]],
+    ["DELETE FROM wallet_accounts WHERE user_id = ?", [user.id]],
+    ["DELETE FROM payg_settings WHERE user_id = ?", [user.id]],
     ["DELETE FROM billing_entitlements WHERE user_id = ?", [user.id]],
     ["DELETE FROM billing_pass_payments WHERE user_id = ?", [user.id]],
     ["UPDATE billing_events SET user_id = NULL WHERE user_id = ?", [user.id]],
@@ -9813,7 +9842,7 @@ async function putPayAsYouGo(request: Request, env: Env, _params: Record<string,
   await env.DB.prepare("INSERT INTO payg_settings (user_id, enabled, monthly_cap_cents, updated_at) VALUES (?, ?, ?, datetime('now')) ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, monthly_cap_cents = excluded.monthly_cap_cents, updated_at = datetime('now')")
     .bind(auth.userId, body.enabled ? 1 : 0, cap).run();
   const usage = await usagePayload(env, auth.userId);
-  return json({ payAsYouGo: usage.payAsYouGo, note: "Settings saved. Charging stays gated until rates are approved. No charge was made." });
+  return json({ payAsYouGo: usage.payAsYouGo, note: "Settings saved. Charging stays gated until top up products and webhook proof pass. No charge was made." });
 }
 
 async function cleanupPreviewsAndHistory(env: Env): Promise<void> {
@@ -9826,6 +9855,587 @@ async function cleanupPreviewsAndHistory(env: Env): Promise<void> {
   for (const row of old.results ?? []) {
     await env.DB.prepare("DELETE FROM project_snapshots WHERE id = ?").bind(row.id).run().catch(() => {});
     for (const key of [row.file_r2_key, row.manifest_r2_key]) if (key) await env.PROJECTS.delete(key).catch(() => {});
+  }
+}
+
+
+// --- Pay as you go wallet ---------------------------------------------------
+// Account balance, Bachs top up channel, immutable ledger, invoices,
+// alerts, admin adjustments and daily settlement. Charging stays
+// gated until top up products exist and a signed webhook proof
+// passes; metering, estimates, caps and alerts run meanwhile.
+
+interface WalletAccountRow {
+  user_id: string; currency: string; balance_minor: number;
+  reserved_minor: number; status: string;
+  low_balance_threshold_minor: number; updated_at: string;
+}
+
+async function ensureWalletAccounts(env: Env, userId: string): Promise<void> {
+  for (const currency of ["USD", "NGN"]) {
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO wallet_accounts (user_id, currency) VALUES (?, ?)"
+    ).bind(userId, currency).run().catch(() => {});
+  }
+}
+
+async function walletAccounts(env: Env, userId: string): Promise<WalletAccountRow[]> {
+  await ensureWalletAccounts(env, userId);
+  const rows = await env.DB.prepare(
+    "SELECT user_id, currency, balance_minor, reserved_minor, status, low_balance_threshold_minor, updated_at FROM wallet_accounts WHERE user_id = ? ORDER BY currency"
+  ).bind(userId).all<WalletAccountRow>().catch(() => ({ results: [] as WalletAccountRow[] }));
+  return rows.results ?? [];
+}
+
+// One ledger claim, applied once. The batch is atomic: insert the
+// entry unapplied, move the cached balance only while that exact
+// entry stands unapplied, then stamp balance after and applied.
+// A duplicate idempotency key inserts nothing and moves nothing.
+async function applyLedgerEntry(env: Env, input: {
+  userId: string; currency: WalletCurrency; kind: LedgerKind;
+  amountMinor: number; reserveDeltaMinor?: number;
+  reference: string; idempotencyKey: string;
+  sourceType?: string; sourceId?: string;
+  periodStart?: string; periodEnd?: string;
+  metadata?: Record<string, unknown>;
+}): Promise<{ applied: boolean; balanceAfterMinor: number | null }> {
+  await ensureWalletAccounts(env, input.userId);
+  const id = crypto.randomUUID();
+  const reserveDelta = input.reserveDeltaMinor ?? 0;
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT OR IGNORE INTO wallet_ledger_entries
+         (id, user_id, currency, kind, amount_minor, reserve_delta_minor,
+          reference, idempotency_key, source_type, source_id,
+          period_start, period_end, metadata_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(id, input.userId, input.currency, input.kind, input.amountMinor,
+      reserveDelta, input.reference, input.idempotencyKey,
+      input.sourceType ?? null, input.sourceId ?? null,
+      input.periodStart ?? null, input.periodEnd ?? null,
+      input.metadata ? JSON.stringify(input.metadata) : null),
+    env.DB.prepare(
+      `UPDATE wallet_accounts
+          SET balance_minor = balance_minor + ?,
+              reserved_minor = MAX(0, reserved_minor + ?),
+              updated_at = datetime('now')
+        WHERE user_id = ? AND currency = ?
+          AND EXISTS (SELECT 1 FROM wallet_ledger_entries
+                       WHERE id = ? AND applied = 0)`
+    ).bind(input.amountMinor, reserveDelta, input.userId, input.currency, id),
+    env.DB.prepare(
+      `UPDATE wallet_ledger_entries
+          SET balance_after_minor = (SELECT balance_minor FROM wallet_accounts
+                                      WHERE user_id = ? AND currency = ?),
+              reserved_after_minor = (SELECT reserved_minor FROM wallet_accounts
+                                       WHERE user_id = ? AND currency = ?),
+              applied = 1
+        WHERE id = ? AND applied = 0`
+    ).bind(input.userId, input.currency, input.userId, input.currency, id),
+  ]);
+  const row = await env.DB.prepare(
+    "SELECT balance_after_minor, applied FROM wallet_ledger_entries WHERE user_id = ? AND idempotency_key = ?"
+  ).bind(input.userId, input.idempotencyKey)
+    .first<{ balance_after_minor: number | null; applied: number }>()
+    .catch(() => null);
+  const mine = await env.DB.prepare(
+    "SELECT id FROM wallet_ledger_entries WHERE id = ?"
+  ).bind(id).first<{ id: string }>().catch(() => null);
+  return {
+    applied: Boolean(mine),
+    balanceAfterMinor: row?.balance_after_minor ?? null,
+  };
+}
+
+async function paygSettingsRow(env: Env, userId: string) {
+  return env.DB.prepare(
+    `SELECT enabled, monthly_cap_cents, currency, wallet_currency,
+            auto_pause_overage, low_balance_threshold_minor, charging_enabled
+       FROM payg_settings WHERE user_id = ?`
+  ).bind(userId).first<{
+    enabled: number; monthly_cap_cents: number | null; currency: string;
+    wallet_currency: string; auto_pause_overage: number;
+    low_balance_threshold_minor: number; charging_enabled: number;
+  }>().catch(() => null);
+}
+
+async function walletPayload(env: Env, userId: string) {
+  const [accounts, settings, usage] = await Promise.all([
+    walletAccounts(env, userId),
+    paygSettingsRow(env, userId),
+    usagePayload(env, userId),
+  ]);
+  const estimateMinor = usage.payAsYouGo.estimateCentsThisMonth;
+  const balances = accounts.map((row) => {
+    const state = walletAlertState({
+      balanceMinor: row.balance_minor,
+      reservedMinor: row.reserved_minor,
+      estimateMinor: row.currency === "USD" ? estimateMinor : 0,
+      capMinor: row.currency === "USD" ? (settings?.monthly_cap_cents ?? null) : null,
+      lowBalanceThresholdMinor: settings?.low_balance_threshold_minor ?? row.low_balance_threshold_minor,
+      enabled: Boolean(settings?.enabled),
+    });
+    return {
+      currency: row.currency,
+      balanceMinor: row.balance_minor,
+      reservedMinor: row.reserved_minor,
+      availableMinor: state.availableMinor,
+      status: row.status,
+      lowBalanceThresholdMinor: settings?.low_balance_threshold_minor ?? row.low_balance_threshold_minor,
+      alerts: state.alerts,
+      overagePaused: state.overagePaused,
+      updatedAt: row.updated_at,
+    };
+  });
+  const topups = Object.values(TOPUP_PLANS).map((plan) => ({
+    code: plan.code,
+    currency: plan.currency,
+    amountMinor: plan.amountMinor,
+    amount: plan.amount,
+    channel: "bachs",
+    configured: Boolean(topupProductId(env.BACHS_TOPUP_PRODUCTS_JSON, plan.code)),
+  }));
+  return {
+    balances,
+    enabled: Boolean(settings?.enabled),
+    walletCurrency: settings?.wallet_currency ?? "USD",
+    monthlyCapMinor: settings?.monthly_cap_cents ?? null,
+    autoPauseOverage: settings ? Boolean(settings.auto_pause_overage) : true,
+    lowBalanceThresholdMinor: settings?.low_balance_threshold_minor ?? 0,
+    chargingEnabled: Boolean(settings?.charging_enabled),
+    charging: settings?.charging_enabled ? "enabled" : "gated_not_charged",
+    estimateMinorThisMonth: estimateMinor,
+    estimateLinesMinor: usage.payAsYouGo.estimateLinesCents,
+    rates: PAYG_RATES,
+    cap: usage.payAsYouGo.cap,
+    topups,
+    note: settings?.charging_enabled
+      ? "Top up credit lands after a signed Bachs webhook, never from the redirect."
+      : "Wallet, ledger and invoices are live. Charging is gated until Bachs top up products exist and a signed webhook proof passes. No charge is made from estimates.",
+  };
+}
+
+async function getWallet(_request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  return json({ wallet: await walletPayload(env, auth!.userId) });
+}
+
+async function getWalletLedger(request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const url = new URL(request.url);
+  const currency = cleanWalletCurrency(url.searchParams.get("currency"));
+  const limitRaw = Number(url.searchParams.get("limit") ?? 50);
+  const limit = Number.isSafeInteger(limitRaw) ? Math.min(200, Math.max(1, limitRaw)) : 50;
+  const rows = await env.DB.prepare(
+    `SELECT id, currency, kind, amount_minor, reserve_delta_minor,
+            balance_after_minor, reserved_after_minor, reference,
+            source_type, source_id, period_start, period_end, created_at
+       FROM wallet_ledger_entries
+      WHERE user_id = ? AND (? IS NULL OR currency = ?)
+      ORDER BY created_at DESC, rowid DESC LIMIT ?`
+  ).bind(auth!.userId, currency, currency, limit)
+    .all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+  return json({
+    entries: (rows.results ?? []).map((row) => ({
+      id: row.id, currency: row.currency, kind: row.kind,
+      amountMinor: row.amount_minor, reserveDeltaMinor: row.reserve_delta_minor,
+      balanceAfterMinor: row.balance_after_minor,
+      reservedAfterMinor: row.reserved_after_minor,
+      reference: row.reference, sourceType: row.source_type,
+      sourceId: row.source_id, periodStart: row.period_start,
+      periodEnd: row.period_end, createdAt: row.created_at,
+    })),
+  });
+}
+
+async function getWalletInvoices(_request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const invoices = await env.DB.prepare(
+    `SELECT id, currency, period_key, period_start, period_end,
+            subtotal_minor, total_minor, status, receipt_reference,
+            issued_at, due_at, paid_at, created_at
+       FROM wallet_invoices WHERE user_id = ?
+      ORDER BY created_at DESC LIMIT 50`
+  ).bind(auth!.userId).all<Record<string, unknown>>()
+    .catch(() => ({ results: [] as Record<string, unknown>[] }));
+  const out = [];
+  for (const invoice of invoices.results ?? []) {
+    const lines = await env.DB.prepare(
+      "SELECT meter_kind, quantity, unit, rate_minor, amount_minor, description FROM wallet_invoice_lines WHERE invoice_id = ?"
+    ).bind(invoice.id).all<Record<string, unknown>>()
+      .catch(() => ({ results: [] as Record<string, unknown>[] }));
+    out.push({
+      id: invoice.id, currency: invoice.currency,
+      periodKey: invoice.period_key, periodStart: invoice.period_start,
+      periodEnd: invoice.period_end, subtotalMinor: invoice.subtotal_minor,
+      totalMinor: invoice.total_minor, status: invoice.status,
+      receiptReference: invoice.receipt_reference,
+      issuedAt: invoice.issued_at, dueAt: invoice.due_at,
+      paidAt: invoice.paid_at, createdAt: invoice.created_at,
+      lines: (lines.results ?? []).map((line) => ({
+        meterKind: line.meter_kind, quantity: line.quantity, unit: line.unit,
+        rateMinor: line.rate_minor, amountMinor: line.amount_minor,
+        description: line.description,
+      })),
+    });
+  }
+  return json({ invoices: out });
+}
+
+async function createWalletTopup(request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  if (!auth?.sessionId) {
+    return jsonError(403, "FORBIDDEN", "Sign in to the dashboard to top up.");
+  }
+  const body = await readJsonBody(request);
+  const plan = topupPlanByCode(body?.code);
+  if (!plan) return jsonError(400, "VALIDATION_FAILED", "Send a known top up code.");
+  const productId = topupProductId(env.BACHS_TOPUP_PRODUCTS_JSON, plan.code);
+  if (!env.BACHS_API_KEY || !productId) {
+    return jsonError(503, "TOPUP_NOT_CONFIGURED",
+      "Top up checkout is gated until the fixed Bachs top up products are created and mapped. No charge was started.");
+  }
+  const user = await env.DB.prepare("SELECT id, email FROM users WHERE id = ?")
+    .bind(auth.userId).first<{ id: string; email: string }>();
+  if (!user) return jsonError(404, "NOT_FOUND", "That account no longer exists.");
+  const reference = `rzb_topup_${crypto.randomUUID().replace(/-/g, "")}`;
+  await ensureWalletAccounts(env, user.id);
+  await env.DB.prepare(
+    `INSERT INTO wallet_topups
+       (id, user_id, currency, amount_minor, plan_code, product_id, checkout_reference)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).bind(crypto.randomUUID(), user.id, plan.currency, plan.amountMinor,
+    plan.code, productId, reference).run();
+  let response: Response;
+  try {
+    response = await fetch(`${bachsBaseUrl(env.BACHS_API_KEY)}/v1/checkout-sessions`, {
+      method: "POST",
+      signal: AbortSignal.timeout(15_000),
+      headers: {
+        authorization: `Bearer ${env.BACHS_API_KEY}`,
+        "content-type": "application/json",
+        "idempotency-key": reference,
+      },
+      body: JSON.stringify(topupCheckoutBody({
+        plan, productId, userId: user.id, email: user.email, reference,
+        appBaseUrl: env.APP_BASE_URL ?? "https://www.rizzbase.tech",
+      })),
+    });
+  } catch {
+    await env.DB.prepare(
+      "UPDATE wallet_topups SET status = 'failed', updated_at = datetime('now') WHERE checkout_reference = ?"
+    ).bind(reference).run().catch(() => {});
+    return jsonError(502, "BILLING_UNAVAILABLE", "The payment provider could not be reached. Try again.");
+  }
+  const payload = (await response.json().catch(() => null)) as
+    | { checkout_url?: unknown; checkout_id?: unknown } | null;
+  if (!response.ok || typeof payload?.checkout_url !== "string" ||
+      !payload.checkout_url.startsWith("https://")) {
+    await env.DB.prepare(
+      "UPDATE wallet_topups SET status = 'failed', updated_at = datetime('now') WHERE checkout_reference = ?"
+    ).bind(reference).run().catch(() => {});
+    return jsonError(502, "BILLING_UNAVAILABLE", "Top up checkout could not be created. Try again.");
+  }
+  if (typeof payload.checkout_id === "string") {
+    await env.DB.prepare(
+      "UPDATE wallet_topups SET checkout_id = ?, updated_at = datetime('now') WHERE checkout_reference = ?"
+    ).bind(payload.checkout_id, reference).run().catch(() => {});
+  }
+  await audit(env, null, user.id, "wallet.topup_checkout_created", null, plan.code);
+  return json({
+    checkoutUrl: payload.checkout_url, reference, code: plan.code,
+    currency: plan.currency, amountMinor: plan.amountMinor,
+    note: "Balance credits after a signed Bachs webhook, never from the redirect.",
+  });
+}
+
+async function putWalletSettings(request: Request, env: Env, _params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  if (!auth?.sessionId) {
+    return jsonError(403, "FORBIDDEN", "Sign in to the dashboard to change wallet settings.");
+  }
+  const body = await readJsonBody(request);
+  if (!body) return jsonError(400, "VALIDATION_FAILED", "Send wallet settings.");
+  const current = await paygSettingsRow(env, auth.userId);
+  const enabled = typeof body.enabled === "boolean" ? body.enabled : Boolean(current?.enabled);
+  const cap = body.monthlyCapMinor === undefined
+    ? (current?.monthly_cap_cents ?? null)
+    : body.monthlyCapMinor === null ? null : cleanPaygCapCents(body.monthlyCapMinor);
+  if (body.monthlyCapMinor !== undefined && body.monthlyCapMinor !== null && cap === null) {
+    return jsonError(400, "VALIDATION_FAILED", "monthlyCapMinor must be a whole minor amount.");
+  }
+  const walletCurrency = body.walletCurrency === undefined
+    ? (cleanWalletCurrency(current?.wallet_currency) ?? "USD")
+    : cleanWalletCurrency(body.walletCurrency);
+  if (!walletCurrency) return jsonError(400, "VALIDATION_FAILED", "walletCurrency must be USD or NGN.");
+  const low = body.lowBalanceThresholdMinor === undefined
+    ? (current?.low_balance_threshold_minor ?? 0)
+    : cleanMinorAmount(body.lowBalanceThresholdMinor);
+  if (low === null) return jsonError(400, "VALIDATION_FAILED", "lowBalanceThresholdMinor must be a whole minor amount.");
+  const autoPause = typeof body.autoPauseOverage === "boolean"
+    ? body.autoPauseOverage : current ? Boolean(current.auto_pause_overage) : true;
+  await env.DB.prepare(
+    `INSERT INTO payg_settings
+       (user_id, enabled, monthly_cap_cents, currency, wallet_currency,
+        auto_pause_overage, low_balance_threshold_minor, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
+     ON CONFLICT(user_id) DO UPDATE SET
+       enabled = excluded.enabled,
+       monthly_cap_cents = excluded.monthly_cap_cents,
+       currency = excluded.currency,
+       wallet_currency = excluded.wallet_currency,
+       auto_pause_overage = excluded.auto_pause_overage,
+       low_balance_threshold_minor = excluded.low_balance_threshold_minor,
+       updated_at = datetime('now')`
+  ).bind(auth.userId, enabled ? 1 : 0, cap, walletCurrency, walletCurrency,
+    autoPause ? 1 : 0, low).run();
+  await ensureWalletAccounts(env, auth.userId);
+  await env.DB.prepare(
+    "UPDATE wallet_accounts SET low_balance_threshold_minor = ?, updated_at = datetime('now') WHERE user_id = ? AND currency = ?"
+  ).bind(low, auth.userId, walletCurrency).run().catch(() => {});
+  return json({ wallet: await walletPayload(env, auth.userId), note: "Settings saved. No charge was made." });
+}
+
+// Credits one paid top up from a verified webhook. Once per checkout
+// reference, whatever order collection and checkout events arrive in.
+async function creditWalletTopup(
+  env: Env,
+  payment: NonNullable<ReturnType<typeof topupPaymentFromEvent>>,
+  eventId: string
+): Promise<boolean> {
+  const stored = await env.DB.prepare(
+    "SELECT id, user_id, currency, amount_minor, status FROM wallet_topups WHERE checkout_reference = ?"
+  ).bind(payment.reference).first<{
+    id: string; user_id: string; currency: string;
+    amount_minor: number; status: string;
+  }>().catch(() => null);
+  // A top up we never created, or one naming another account or
+  // amount, credits nothing. A human reconciles from the audit.
+  if (!stored || stored.user_id !== payment.userId ||
+      stored.currency !== payment.currency ||
+      stored.amount_minor !== payment.amountMinor) {
+    await audit(env, null, payment.userId, "wallet.topup_unmatched", null,
+      payment.reference);
+    return false;
+  }
+  const result = await applyLedgerEntry(env, {
+    userId: payment.userId, currency: payment.currency,
+    kind: "topup_credit", amountMinor: payment.amountMinor,
+    reference: `topup:${payment.reference}`,
+    idempotencyKey: `topup:${payment.reference}`,
+    sourceType: "bachs_topup", sourceId: payment.reference,
+    metadata: { planCode: payment.plan.code, eventId },
+  });
+  await env.DB.prepare(
+    `UPDATE wallet_topups
+        SET status = 'paid', checkout_id = COALESCE(checkout_id, ?),
+            charge_id = COALESCE(charge_id, ?), webhook_event_id = ?,
+            paid_at = COALESCE(paid_at, datetime('now')),
+            updated_at = datetime('now')
+      WHERE checkout_reference = ? AND status IN ('pending', 'paid')`
+  ).bind(payment.checkoutId, payment.chargeId, eventId, payment.reference)
+    .run().catch(() => {});
+  if (result.applied) {
+    await audit(env, null, payment.userId, "wallet.topup_credited", null,
+      `${payment.plan.code}:${payment.amountMinor}${payment.currency}`);
+  }
+  return true;
+}
+
+// Reverses one credited top up after a refund or dispute webhook.
+// Capped at the credited amount, once per reference. Balance may go
+// negative as a debt state; overage pauses, data is never deleted.
+async function reverseWalletTopup(
+  env: Env,
+  reversal: NonNullable<ReturnType<typeof topupReversalFromEvent>>,
+  eventId: string
+): Promise<boolean> {
+  const stored = await env.DB.prepare(
+    "SELECT id, user_id, currency, amount_minor, status FROM wallet_topups WHERE checkout_reference = ?"
+  ).bind(reversal.reference).first<{
+    id: string; user_id: string; currency: string;
+    amount_minor: number; status: string;
+  }>().catch(() => null);
+  if (!stored || stored.status !== "paid") return false;
+  if (reversal.currency && reversal.currency !== stored.currency) return false;
+  const amount = Math.min(
+    reversal.amountMinor ?? stored.amount_minor, stored.amount_minor);
+  if (amount <= 0) return false;
+  const result = await applyLedgerEntry(env, {
+    userId: stored.user_id,
+    currency: stored.currency as WalletCurrency,
+    kind: "reversal", amountMinor: -amount,
+    reference: `topup-reversal:${reversal.reference}`,
+    idempotencyKey: `topup-reversal:${reversal.reference}`,
+    sourceType: "bachs_topup_reversal", sourceId: reversal.reference ?? undefined,
+    metadata: { eventId },
+  });
+  await env.DB.prepare(
+    "UPDATE wallet_topups SET status = 'reversed', updated_at = datetime('now') WHERE checkout_reference = ?"
+  ).bind(reversal.reference).run().catch(() => {});
+  if (result.applied) {
+    await audit(env, null, stored.user_id, "wallet.topup_reversed", null,
+      `${reversal.reference}:${amount}${stored.currency}`);
+  }
+  return true;
+}
+
+async function adminWallet(request: Request, env: Env, params: Record<string, string>, auth: AuthContext | null): Promise<Response> {
+  const gate = await adminGate(env, auth, "manage");
+  if (gate) return gate;
+  if (!(await userExists(env, params.userId))) {
+    return jsonError(404, "NOT_FOUND", "That account does not exist.");
+  }
+  if (request.method === "GET") {
+    const ledger = await env.DB.prepare(
+      `SELECT id, currency, kind, amount_minor, balance_after_minor,
+              reference, source_type, created_at
+         FROM wallet_ledger_entries WHERE user_id = ?
+        ORDER BY created_at DESC, rowid DESC LIMIT 100`
+    ).bind(params.userId).all<Record<string, unknown>>()
+      .catch(() => ({ results: [] as Record<string, unknown>[] }));
+    return json({
+      wallet: await walletPayload(env, params.userId),
+      ledger: ledger.results ?? [],
+    });
+  }
+  const body = await readJsonBody(request);
+  const currency = cleanWalletCurrency(body?.currency);
+  const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
+  const idempotencyKey = cleanIdempotencyKey(body?.idempotencyKey);
+  const kind = body?.kind === "refund_credit" ? "refund_credit" : "admin_adjustment";
+  const amount = cleanMinorAmount(body?.amountMinor, { allowNegative: kind === "admin_adjustment" });
+  if (!currency || !reason || reason.length > 500 || !idempotencyKey ||
+      amount === null || amount === 0) {
+    return jsonError(400, "VALIDATION_FAILED",
+      "Send currency, a non zero whole amountMinor, a reason and an idempotencyKey.");
+  }
+  const before = (await walletAccounts(env, params.userId))
+    .find((row) => row.currency === currency);
+  const result = await applyLedgerEntry(env, {
+    userId: params.userId, currency, kind, amountMinor: amount,
+    reference: `admin:${idempotencyKey}`, idempotencyKey,
+    sourceType: "admin", sourceId: auth!.userId,
+    metadata: { reason },
+  });
+  if (result.applied) {
+    await env.DB.prepare(
+      `INSERT INTO wallet_admin_audit
+         (id, actor_user_id, target_user_id, currency, action, amount_minor,
+          balance_before_minor, balance_after_minor, reason)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(crypto.randomUUID(), auth!.userId, params.userId, currency, kind,
+      amount, before?.balance_minor ?? 0, result.balanceAfterMinor, reason)
+      .run().catch(() => {});
+    await audit(env, null, auth!.userId, `wallet.${kind}`, params.userId,
+      `${amount}${currency}:${reason}`);
+  }
+  return json({
+    applied: result.applied,
+    balanceAfterMinor: result.balanceAfterMinor,
+    wallet: await walletPayload(env, params.userId),
+  });
+}
+
+// Daily settlement and alerts. Builds or refreshes the current
+// period invoice from the estimate lines, records alert states, and
+// debits only when the charging gate is on and balance covers it.
+// While gated, invoices stay issued and unpaid and nothing charges.
+async function runWalletSettlement(env: Env): Promise<void> {
+  const users = await env.DB.prepare(
+    "SELECT user_id FROM payg_settings WHERE enabled = 1 LIMIT 500"
+  ).all<{ user_id: string }>().catch(() => ({ results: [] as { user_id: string }[] }));
+  const now = new Date();
+  const key = periodKey(now);
+  const periodStart = `${key}-01`;
+  const periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0))
+    .toISOString().slice(0, 10);
+  for (const { user_id: userId } of users.results ?? []) {
+    try {
+      const settings = await paygSettingsRow(env, userId);
+      const usage = await usagePayload(env, userId);
+      const estimate = usage.payAsYouGo.estimateCentsThisMonth;
+      const currency = cleanWalletCurrency(settings?.wallet_currency) ?? "USD";
+      const accounts = await walletAccounts(env, userId);
+      const account = accounts.find((row) => row.currency === currency);
+      const available = (account?.balance_minor ?? 0) - (account?.reserved_minor ?? 0);
+      const state = walletAlertState({
+        balanceMinor: account?.balance_minor ?? 0,
+        reservedMinor: account?.reserved_minor ?? 0,
+        estimateMinor: estimate,
+        capMinor: settings?.monthly_cap_cents ?? null,
+        lowBalanceThresholdMinor: settings?.low_balance_threshold_minor ?? 0,
+        enabled: true,
+      });
+      for (const kind of state.alerts) {
+        await env.DB.prepare(
+          `INSERT INTO wallet_alerts (id, user_id, currency, kind, threshold_minor, detail, last_sent_at)
+           VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+           ON CONFLICT(user_id, currency, kind) DO UPDATE SET
+             detail = excluded.detail, last_sent_at = datetime('now')`
+        ).bind(crypto.randomUUID(), userId, currency, kind,
+          settings?.low_balance_threshold_minor ?? 0,
+          `available=${available} estimate=${estimate}`).run().catch(() => {});
+      }
+      if (estimate <= 0) continue;
+      const invoiceId = crypto.randomUUID();
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO wallet_invoices
+           (id, user_id, currency, period_key, period_start, period_end,
+            subtotal_minor, total_minor, status, issued_at, due_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'issued', datetime('now'),
+                 datetime('now', '+14 days'))`
+      ).bind(invoiceId, userId, currency, key, periodStart, periodEnd,
+        estimate, estimate).run();
+      const invoice = await env.DB.prepare(
+        "SELECT id, status FROM wallet_invoices WHERE user_id = ? AND currency = ? AND period_key = ?"
+      ).bind(userId, currency, key)
+        .first<{ id: string; status: string }>().catch(() => null);
+      if (!invoice || invoice.status === "paid" || invoice.status === "void") continue;
+      await env.DB.prepare(
+        `UPDATE wallet_invoices
+            SET subtotal_minor = ?, total_minor = ?, status = 'issued',
+                issued_at = COALESCE(issued_at, datetime('now')),
+                updated_at = datetime('now')
+          WHERE id = ?`
+      ).bind(estimate, estimate, invoice.id).run().catch(() => {});
+      await env.DB.prepare("DELETE FROM wallet_invoice_lines WHERE invoice_id = ?")
+        .bind(invoice.id).run().catch(() => {});
+      for (const [meter, cents] of Object.entries(usage.payAsYouGo.estimateLinesCents)) {
+        if (!cents) continue;
+        await env.DB.prepare(
+          `INSERT INTO wallet_invoice_lines
+             (id, invoice_id, meter_kind, quantity, unit, rate_minor, amount_minor, description)
+           VALUES (?, ?, ?, 1, 'period', ?, ?, ?)`
+        ).bind(crypto.randomUUID(), invoice.id, meter, cents, cents,
+          `${meter} usage for ${key} at approved pay as you go rates`)
+          .run().catch(() => {});
+      }
+      const decision = settlementDecision({
+        chargingEnabled: Boolean(settings?.charging_enabled),
+        estimateMinor: estimate,
+        capMinor: settings?.monthly_cap_cents ?? null,
+        availableMinor: available,
+      });
+      if (decision.action === "debit") {
+        const result = await applyLedgerEntry(env, {
+          userId, currency, kind: "usage_debit", amountMinor: -estimate,
+          reference: `usage:${key}:${currency}`,
+          idempotencyKey: `usage:${key}:${currency}`,
+          sourceType: "wallet_invoice", sourceId: invoice.id,
+          periodStart, periodEnd,
+          metadata: { periodKey: key },
+        });
+        if (result.applied) {
+          await env.DB.prepare(
+            `UPDATE wallet_invoices
+                SET status = 'paid', paid_at = datetime('now'),
+                    receipt_reference = ?, updated_at = datetime('now')
+              WHERE id = ?`
+          ).bind(`rcpt_${invoice.id.replace(/-/g, "")}`, invoice.id)
+            .run().catch(() => {});
+          await audit(env, null, userId, "wallet.usage_debited", null,
+            `${estimate}${currency}:${key}`);
+        }
+      }
+    } catch {
+      // One account must never stop settlement for the rest.
+    }
   }
 }
 
@@ -9848,6 +10458,13 @@ const routes: Route[] = [
   { method: "POST", segments: ["projects", ":id", "sync", "batch"], requiresAuth: true, handler: syncBatch },
   { method: "GET", segments: ["billing", "pay-as-you-go"], requiresAuth: true, handler: getPayAsYouGo },
   { method: "PUT", segments: ["billing", "pay-as-you-go"], requiresAuth: true, handler: putPayAsYouGo },
+  { method: "GET", segments: ["billing", "wallet"], requiresAuth: true, handler: getWallet },
+  { method: "GET", segments: ["billing", "wallet", "ledger"], requiresAuth: true, handler: getWalletLedger },
+  { method: "GET", segments: ["billing", "wallet", "invoices"], requiresAuth: true, handler: getWalletInvoices },
+  { method: "POST", segments: ["billing", "wallet", "topup"], requiresAuth: true, handler: createWalletTopup },
+  { method: "PUT", segments: ["billing", "wallet", "settings"], requiresAuth: true, handler: putWalletSettings },
+  { method: "GET", segments: ["admin", "wallet", ":userId"], requiresAuth: true, handler: adminWallet },
+  { method: "POST", segments: ["admin", "wallet", ":userId", "adjustment"], requiresAuth: true, handler: adminWallet },
 
   { method: "GET", segments: ["projects"], requiresAuth: true, handler: listProjects },
   { method: "GET", segments: ["projects", ":id", "file"], requiresAuth: true, handler: downloadProjectFile },
@@ -10139,7 +10756,7 @@ async function handleFetch(
           (mutating && (key.includes("/branches") || key.includes("/snapshots") ||
             key.includes("/restore") || key.includes("/promote") ||
             key.includes("/previews") || key === "billing/pay-as-you-go")) ||
-          key === "billing/checkout" || key.startsWith("domains") || key.includes("/export") || key.includes("/app-users") ||
+          key.startsWith("billing/wallet") || key === "billing/checkout" || key.startsWith("domains") || key.includes("/export") || key.includes("/app-users") ||
           (request.method === "DELETE" && key === "projects/:id") ||
           (request.method === "POST" && key === "projects/:id/site/deploys/:deployId/publish");
         if (sensitive) {
@@ -10278,6 +10895,6 @@ export default {
   async scheduled(
     _controller: ScheduledController, env: Env, ctx: ExecutionContext
   ): Promise<void> {
-    ctx.waitUntil(Promise.all([runDomainReminders(env), cleanupPreviewsAndHistory(env)]));
+    ctx.waitUntil(Promise.all([runDomainReminders(env), cleanupPreviewsAndHistory(env), runWalletSettlement(env)]));
   },
 };
