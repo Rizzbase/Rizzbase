@@ -25,6 +25,10 @@ CLOUD_ACCESS_MODE = "open"
 DOMAINS_ENABLED = "false"
 # Agent Passport stays off until Paul flips it after the gated deploy.
 AGENT_PASSPORT_ENABLED = "false"
+# Fixed Bachs one time balance top up products created 2 January 2027.
+# Product ids are public configuration, not secrets. Charging remains
+# gated per account until a signed webhook proof passes.
+BACHS_TOPUP_PRODUCTS_JSON = '{"topup_usd_5":"prod_272d88ff7b4c43f5917f","topup_usd_10":"prod_0e1d9c2c47b24ff6bf93","topup_usd_25":"prod_f104c96c81684ae5b6b0","topup_usd_50":"prod_47432c3c9f344467bfad","topup_ngn_7500":"prod_8ffa7386e7b744888f50","topup_ngn_15000":"prod_57a0b3605bfa41a68172","topup_ngn_37500":"prod_0ec3d140337e4847ae61","topup_ngn_75000":"prod_255cde4197f043be8079"}'
 
 # One live room per project. Rooms forward content free pack notices and
 # presence only. They store no pack bytes and no record content.
