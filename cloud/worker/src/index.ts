@@ -7355,6 +7355,13 @@ async function exportProjectStream(
 }
 
 async function deleteProjectData(env: Env, project: ProjectRow) {
+  // Branches and previews reference the parent, so children go first.
+  // Usage history keeps its counts with the project link cleared.
+  const children = await env.DB.prepare(
+    "SELECT id, user_id, name, r2_key, size_bytes, version, organisation_id, kind, parent_project_id, branch_name, expires_at, created_at, updated_at FROM projects WHERE parent_project_id = ?"
+  ).bind(project.id).all<ProjectRow>().catch(() => ({ results: [] as ProjectRow[] }));
+  for (const child of children.results ?? []) await deleteProjectData(env, child);
+  await env.DB.prepare("UPDATE usage_events SET project_id = NULL WHERE project_id = ?").bind(project.id).run().catch(() => {});
   const objectRows = await env.DB.prepare(
     "SELECT r2_key FROM storage_objects WHERE project_id = ?"
   ).bind(project.id).all<{ r2_key: string }>().catch(() => ({ results: [] as { r2_key: string }[] }));
