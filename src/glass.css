@@ -2024,7 +2024,7 @@ html.tab-hidden *,html.tab-hidden *::before,html.tab-hidden *::after{
   .christmas-snow{display:none}
   .foot .footer-badges-track,footer .footer-badges-track{will-change:auto}
   .hero-title span{animation:none}
-  .sec,.proof,.bento,.foot{content-visibility:auto;contain-intrinsic-size:auto 640px}
+  .sec,.foot{content-visibility:auto;contain-intrinsic-size:auto 320px}
 }
 html.lite{
   --liquid-blur:blur(8px) saturate(135%);
@@ -2038,3 +2038,44 @@ html.lite .foot .footer-badges-track,html.lite footer .footer-badges-track{will-
   .christmas-snow{display:none}
   .blob{animation:none}
 }
+
+/* Homepage card balance fix, 1 January 2027. Proof was auto placed
+   into the narrow hero column, and the bento wide card spanned two
+   unequal rows with its file list pinned to the bottom, leaving a
+   tall empty middle. Cards now size to content in balanced rows. */
+.glass-site .proof{grid-template-columns:repeat(4,minmax(0,1fr));align-items:start;text-align:left}
+.glass-site .proof .stat{min-width:0;height:auto}
+.glass-site .bento{grid-template-columns:repeat(3,minmax(0,1fr));align-items:start}
+.glass-site .bento .wide{grid-column:span 2;grid-row:auto}
+.glass-site .bento .mini-file{margin-top:22px;padding-top:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.glass-site .bento .mini-file .row{margin-top:0;flex-wrap:wrap}
+.glass-site .limits,.glass-site .plans{align-items:start}
+.glass-site .limit,.glass-site .plan{height:auto}
+@media (max-width:900px){
+  .glass-site .bento{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .glass-site .bento .wide{grid-column:span 2}
+}
+@media (max-width:560px){
+  .glass-site .bento{grid-template-columns:minmax(0,1fr)}
+  .glass-site .bento .wide{grid-column:auto}
+  .glass-site .bento .mini-file{grid-template-columns:minmax(0,1fr)}
+  .glass-site .proof{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .glass-site .proof .stat{padding:18px 16px}
+  .glass-site .proof .num{font-size:32px}
+  .glass-site .proof p{font-size:13px}
+}
+/* Badge theme variants: remove the inactive image from layout
+   entirely instead of relying on opacity stacking. */
+.foot .footer-badge .badge-dark{display:none}
+[data-theme="dark"] .foot .footer-badge .badge-light{display:none}
+[data-theme="dark"] .foot .footer-badge .badge-dark{display:block}
+footer .footer-badge .badge-light{display:none}
+footer .footer-badge .badge-dark{display:block}
+/* Auth headings must never clip ascenders or descenders. */
+.auth-card h1{line-height:1.12;padding-block:.08em;overflow:visible}
+.cloud-heading h1,.product-heading h1,.editor-head h1{line-height:1.12;padding-block:.06em;overflow:visible}
+.auth-page .auth-badge{margin:0 0 16px}
+.auth-page .auth-card{overflow:visible}
+.auth-page .auth-card{padding:30px 30px 24px}
+@media (max-width:640px){.auth-page .auth-card{padding:26px 22px 22px}}
+.auth-card .auth-switch{color:var(--text)}

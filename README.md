@@ -6,7 +6,7 @@
 
 <p align="center"><strong>The database that never phones home.</strong><br/>
 Your database. Your device. Your keys.<br/>
-Local encrypted document database. V1 is one encrypted file, local use needs no account and no server, and optional cloud features are separate and gated.</p>
+Local encrypted document database. V1 is one encrypted file, local use needs no account and no server, and Rizzbase Cloud is open now and optional.</p>
 
 <p align="center">
   <a href="https://rizzbase.tech"><strong>Try the live playground</strong></a> ·
@@ -66,8 +66,7 @@ JSON backups remain plaintext with a 64 MiB limit. See [V2 storage](docs/format-
 The React web preview uses sample data. The separate Wails Studio app works
 with real local Projects.
 
-Rizzbase Cloud adds encrypted sync, storage, roles and auth with free
-public signup. The server stores ciphertext
+Rizzbase Cloud is open now and optional. It adds encrypted sync, storage, roles, auth, project branching, sealed snapshots, point in time restore, preview projects and plain usage metering with free public signup, no application wait. The server stores ciphertext
 only. See the [cloud overview](cloud/README.md) and create a free account at
 [rizzbase.tech/signup](https://rizzbase.tech/signup).
 
@@ -378,7 +377,7 @@ the imported project before switching applications. See the
   [measured engine benchmarks](docs/benchmarks.md) before choosing a Lobby
   capacity.
 - Local Projects need no realtime, cloud storage, multi-user access, or
-  remote backup. Cloud is optional and gated. The browser UI remains a sample-data preview; Studio is the
+  remote backup. Cloud is open now and optional. The browser UI remains a sample-data preview; Studio is the
   local desktop interface.
 
 ## Develop this repository

@@ -1,4 +1,4 @@
-# Supabase Auth with Rizzbase Mini Cloud
+# Supabase Auth with Rizzbase Cloud
 
 Use Supabase for user login and Rizzbase for the encrypted project file.
 The bridge belongs on your server. The browser sends its Supabase access

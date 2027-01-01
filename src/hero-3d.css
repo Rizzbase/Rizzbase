@@ -11,7 +11,8 @@
     "sub scene"
     "actions scene"
     "note scene"
-    "stage stage";
+    "stage stage"
+    "proof proof";
   column-gap: clamp(30px, 4.5vw, 64px);
   align-items: center;
   text-align: left;
@@ -314,7 +315,8 @@
       "actions"
       "scene"
       "note"
-      "stage";
+      "stage"
+      "proof";
     text-align: center;
     padding-top: 112px;
   }
@@ -447,3 +449,6 @@
   .mascot-img{animation-duration:9s,900ms}
 }
 html.lite .mascot-ring,html.lite .mascot-spark,html.lite .mascot-aurora{animation:none !important}
+
+.glass-site .hero.hero-3d > .proof{grid-area:proof;width:100%;margin-top:44px}
+@media (max-width:640px){.glass-site .hero.hero-3d > .proof{margin-top:30px}}
