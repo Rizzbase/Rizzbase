@@ -279,3 +279,54 @@ routes. Creation and handshake stay gated until
    `rizzbase_receipts` and `rizzbase_action_propose` for passport
    sessions. Proposals record owner approval work and execute nothing.
    Every passport MCP call writes a hash chained receipt and returns it.
+
+## Sealed branches, snapshots, previews, restore
+
+Ciphertext only. A branch is a cloned sealed project; user keys never
+reach the server.
+
+- `POST /projects/{id}/branches` body `{name}` creates a sealed branch.
+  Free 2 per project, Pro 10.
+- `GET /projects/{id}/branches` lists branches and live previews.
+- `POST /projects/{id}/branches/{branchId}/promote` promotes over the
+  parent after a `pre_promote` safety snapshot. Body
+  `{discardAfterPromote:true}` discards the branch after promotion.
+- `DELETE /projects/{id}/branches/{branchId}` discards a branch or preview.
+- `POST /projects/{id}/previews` body `{name, expiresInHours}` creates a
+  temporary sealed project, default 72 hours, maximum 168. Expired
+  previews are invisible and deleted by the daily job.
+- `POST /projects/{id}/snapshots` body `{label}` captures an instant
+  sealed snapshot with SHA 256 restore proof. Free 5 manual snapshots
+  per project, Pro 50.
+- `GET /projects/{id}/snapshots`, `DELETE .../snapshots/{snapshotId}`.
+- `POST /projects/{id}/snapshots/{snapshotId}/restore` verifies proof,
+  takes a `pre_restore` safety snapshot, then restores.
+- `POST /projects/{id}/restore` body `{at}` restores the newest history
+  point at or before that minute. History points are written on file
+  and pack sync mutations. Free history 7 days, Pro 30 days. History
+  starts when this feature shipped; no earlier state is invented.
+- `GET /projects/{id}/history` lists restore points.
+
+## Smart sync
+
+- `GET /projects/{id}/sync/session` returns current version, batch
+  limits, rate limit and retry guidance.
+- `POST /projects/{id}/sync/batch` body `{packs:[{expectedVersion,
+  deviceId, dataBase64, idempotencyKey}]}`. Packs must chain versions.
+  Maximum 20 packs and 10 MB per batch, 120 packs per minute per
+  project. A retried idempotency key returns the first result.
+
+## Usage clarity and pay as you go
+
+- `GET /usage` now includes branches, previews, snapshots, seats,
+  sync operations and bandwidth this month, and a pay as you go
+  estimate with cap state.
+- `GET /billing/pay-as-you-go` and `PUT /billing/pay-as-you-go` body
+  `{enabled, monthlyCapCents}` save metering and cap settings.
+- Proposed rates, not live prices and never charged from an estimate:
+  storage overage $0.20 per GB month, bandwidth $0.10 per GB, sync
+  $0.50 per 100k operations, extra project $1 per month, branch or
+  preview $0.50 per month, snapshot storage $0.20 per GB month.
+  Charging stays gated until Paul approves rates and a checkout
+  product exists. Free stays 3 projects and 100 MB. Pro stays
+  25 projects and 5 GB. Domain sales and Agent Passport gates unchanged.

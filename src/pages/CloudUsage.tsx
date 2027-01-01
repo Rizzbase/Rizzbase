@@ -6,7 +6,7 @@ import { LiquidLoader } from "../components/GlassLoaders"
 import {
   clearCloudSession, CloudApiError, deleteAccount, deleteProject,
   exportProject, exportProjectStream, getStoredCloudEmail, getStoredCloudKey, getUsage,
-  listProjects,
+  listProjects, putPayAsYouGo,
 } from "../cloud-api"
 import type { CloudProject, CloudUsage } from "../cloud-api"
 import { formatApiDate, formatBytes } from "./Cloud"
@@ -30,6 +30,7 @@ export default function CloudUsage({ theme, toggle, go }: PageProps) {
   const [busy, setBusy] = useState("")
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
+  const [paygCap, setPaygCap] = useState("")
 
   const load = async () => {
     const [usageResult, projectResult] = await Promise.all([getUsage(), listProjects()])
@@ -173,6 +174,10 @@ export default function CloudUsage({ theme, toggle, go }: PageProps) {
                   <div className="cloud-row"><span>Encrypted project files</span><b>{formatBytes(usage.storage?.projectFileBytes ?? 0)}</b></div>
                   <div className="cloud-row"><span>Sealed records</span><b>{formatBytes(usage.storage?.sealedRecordBytes ?? 0)}</b></div>
                   <div className="cloud-row"><span>Sealed objects</span><b>{formatBytes(usage.storage?.sealedObjectBytes ?? 0)}</b></div>
+                  <div className="cloud-row"><span>Branches and previews</span><b>{usage.branches?.count ?? 0} branches · {usage.branches?.previews ?? 0} previews</b></div>
+                  <div className="cloud-row"><span>Snapshots</span><b>{usage.snapshots?.count ?? 0} · {formatBytes(usage.snapshots?.bytes ?? 0)}</b></div>
+                  <div className="cloud-row"><span>Seats</span><b>{usage.seats?.count ?? 0} counted, no cap enforced</b></div>
+                  <div className="cloud-row"><span>Sync this month</span><b>{usage.sync?.opsThisMonth ?? 0} operations · {formatBytes(usage.sync?.bandwidthBytesThisMonth ?? 0)} bandwidth</b></div>
                 </div>
               </div>
             </section>
@@ -205,6 +210,26 @@ export default function CloudUsage({ theme, toggle, go }: PageProps) {
                 <p className="cloud-empty">A lapsed plan returns to Free limits. Data is not deleted for a billing lapse. Writes past the Free allowance stop until you upgrade or remove sealed data.</p>
               </div>
             </section>
+
+            {usage.payAsYouGo ? (
+            <section className="cloud-panel">
+              <div className="card-title"><span>PAY AS YOU GO FOR HEAVY BUILDERS</span><b>{usage.payAsYouGo.enabled ? "METERING ON" : "METERING OFF"}</b></div>
+              <div className="cloud-editor-body">
+                <p className="cloud-empty">Usage is metered plainly before any bill. Estimate this month at proposed rates: ${(usage.payAsYouGo.estimateCentsThisMonth / 100).toFixed(2)}. Charging is gated until rates are approved. Nothing is charged from this estimate.</p>
+                <div className="cloud-rows">
+                  {Object.entries(usage.payAsYouGo.estimateLinesCents).map(([line, cents]) => (
+                    <div className="cloud-row" key={line}><span>{line}</span><b>${(cents / 100).toFixed(2)}</b></div>
+                  ))}
+                  <div className="cloud-row"><span>Monthly cap</span><b>{usage.payAsYouGo.monthlyCapCents === null ? "No cap set" : `$${(usage.payAsYouGo.monthlyCapCents / 100).toFixed(2)}`}</b></div>
+                </div>
+                <div className="cloud-actions">
+                  <input className="cloud-field" value={paygCap} onChange={(e) => setPaygCap(e.target.value)} placeholder="Cap in dollars, for example 20" aria-label="Monthly cap in dollars" />
+                  <button className="cloud-btn accent" type="button" disabled={busy === "payg"} onClick={() => { setBusy("payg"); const cap = paygCap.trim() ? Math.round(Number(paygCap) * 100) : null; void putPayAsYouGo(true, cap).then(async () => { setNotice("Pay as you go metering and cap saved. No charge was made."); await load() }).catch((err) => setError(errorText(err, "Save failed."))).finally(() => setBusy("")) }}>ENABLE WITH CAP</button>
+                  <button className="cloud-btn" type="button" disabled={busy === "payg"} onClick={() => { setBusy("payg"); void putPayAsYouGo(false, usage.payAsYouGo?.monthlyCapCents ?? null).then(async () => { setNotice("Pay as you go metering off."); await load() }).catch((err) => setError(errorText(err, "Save failed."))).finally(() => setBusy("")) }}>TURN OFF</button>
+                </div>
+              </div>
+            </section>
+            ) : null}
 
             <section className="cloud-panel">
               <div className="card-title"><span>OFFLINE FIRST</span><b>LOCAL FILE KEEPS WORKING</b></div>

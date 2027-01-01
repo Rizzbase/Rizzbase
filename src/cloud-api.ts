@@ -42,6 +42,27 @@ export interface CloudProject {
   updatedAt: string
   role?: CloudRole
   organisationId?: string | null
+  kind?: "main" | "branch" | "preview"
+  parentProjectId?: string | null
+  branchName?: string | null
+  expiresAt?: string | null
+  promotedAt?: string | null
+  sourceVersion?: number | null
+}
+
+export interface CloudSnapshot {
+  id: string; projectId: string; label: string; kind: string
+  projectVersion: number; sizeBytes: number; sha256: string | null
+  recordCount: number; objectCount: number; packCount: number
+  verifiedAt: string | null; createdAt: string
+  proof?: { verified: boolean; sha256?: string | null }
+}
+
+export interface CloudPayAsYouGo {
+  enabled: boolean; monthlyCapCents: number | null; currency: string
+  estimateCentsThisMonth: number; estimateLinesCents: Record<string, number>
+  rates: Record<string, unknown>; charging: string; note: string
+  cap?: { capped: boolean; percentOfCap: number | null; action: string }
 }
 
 export interface CloudKey {
@@ -98,6 +119,11 @@ export interface CloudUsage {
     metadataOnly: string[]
   }
   billing?: { dollar: string; nigeria: string; lapse: string }
+  branches?: { count: number; previews: number; limits: Record<string, number> }
+  snapshots?: { count: number; bytes: number }
+  seats?: { count: number; limit: number | null; note: string }
+  sync?: { opsThisMonth: number; bandwidthBytesThisMonth: number }
+  payAsYouGo?: CloudPayAsYouGo
 }
 
 export interface CloudAuthResult {
@@ -568,6 +594,46 @@ export async function deleteSealedRecord(
 
 export async function getUsage(): Promise<CloudUsage> {
   return request<CloudUsage>("/usage")
+}
+
+
+export async function listBranches(projectId: string): Promise<CloudProject[]> {
+  const body = await request<{ branches: CloudProject[] }>(`/projects/${encodeURIComponent(projectId)}/branches`)
+  return body.branches
+}
+export async function createBranch(projectId: string, name: string): Promise<CloudProject> {
+  const body = await request<{ branch: CloudProject }>(`/projects/${encodeURIComponent(projectId)}/branches`, { method: "POST", body: { name } })
+  return body.branch
+}
+export async function promoteBranch(projectId: string, branchId: string): Promise<unknown> {
+  return request(`/projects/${encodeURIComponent(projectId)}/branches/${encodeURIComponent(branchId)}/promote`, { method: "POST", body: {} })
+}
+export async function discardBranch(projectId: string, branchId: string): Promise<unknown> {
+  return request(`/projects/${encodeURIComponent(projectId)}/branches/${encodeURIComponent(branchId)}`, { method: "DELETE" })
+}
+export async function createPreview(projectId: string, name: string, expiresInHours = 72): Promise<CloudProject> {
+  const body = await request<{ preview: CloudProject }>(`/projects/${encodeURIComponent(projectId)}/previews`, { method: "POST", body: { name, expiresInHours } })
+  return body.preview
+}
+export async function listSnapshots(projectId: string): Promise<CloudSnapshot[]> {
+  const body = await request<{ snapshots: CloudSnapshot[] }>(`/projects/${encodeURIComponent(projectId)}/snapshots`)
+  return body.snapshots
+}
+export async function createSnapshot(projectId: string, label: string): Promise<CloudSnapshot> {
+  const body = await request<{ snapshot: CloudSnapshot }>(`/projects/${encodeURIComponent(projectId)}/snapshots`, { method: "POST", body: { label } })
+  return body.snapshot
+}
+export async function restoreSnapshot(projectId: string, snapshotId: string): Promise<unknown> {
+  return request(`/projects/${encodeURIComponent(projectId)}/snapshots/${encodeURIComponent(snapshotId)}/restore`, { method: "POST", body: {} })
+}
+export async function restorePointInTime(projectId: string, at: string): Promise<unknown> {
+  return request(`/projects/${encodeURIComponent(projectId)}/restore`, { method: "POST", body: { at } })
+}
+export async function deleteSnapshot(projectId: string, snapshotId: string): Promise<unknown> {
+  return request(`/projects/${encodeURIComponent(projectId)}/snapshots/${encodeURIComponent(snapshotId)}`, { method: "DELETE" })
+}
+export async function putPayAsYouGo(enabled: boolean, monthlyCapCents: number | null): Promise<{ payAsYouGo: CloudPayAsYouGo }> {
+  return request("/billing/pay-as-you-go", { method: "PUT", body: { enabled, monthlyCapCents } })
 }
 
 export async function exportProject(projectId: string): Promise<Blob> {
