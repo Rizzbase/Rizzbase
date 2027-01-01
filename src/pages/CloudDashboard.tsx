@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react"
 import type { FormEvent } from "react"
 import type { PageProps } from "../types"
 import { CloudTopbar, cloudNavItems } from "../components/CloudTopbar"
+import QrCode from "../components/QrCode"
 import { DotMatrixLoader, LiquidLoader } from "../components/GlassLoaders"
 import {
   changePassword, CloudApiError, confirmMfa, deleteAppUser, deleteObject,
@@ -530,7 +531,10 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
                 </p>
                 {mfaSecret ? (
                   <>
-                    <p className="cloud-empty">Add this key to your authenticator app, then enter the current code. On this phone, the button opens your authenticator.</p>
+                    <p className="cloud-empty">Scan this QR code with your authenticator app, then enter the current code. On this phone, the button opens your authenticator instead. The setup key below works too if scanning is not possible.</p>
+                    <div style={{ display: "flex", justifyContent: "center", padding: "6px 0 2px" }}>
+                      <QrCode value={mfaUri} label="QR code to add Rizzbase to your authenticator app" />
+                    </div>
                     <p className="cloud-empty" style={{ wordBreak: "break-all" }}><code>{mfaSecret.replace(/(.{4})/g, "$1 ").trim()}</code></p>
                     <div className="cloud-actions">
                       <a className="cloud-btn accent" href={mfaUri}>OPEN AUTHENTICATOR</a>
@@ -567,7 +571,7 @@ export default function CloudDashboard({ theme, toggle, go, section }: PageProps
                       : enrollMfa(mfaPassword).then((r) => {
                           setMfaSecret(r.secret); setMfaUri(r.otpauthUri); setMfaPassword("")
                           writeSession(MFA_SETUP_KEY, { secret: r.secret, uri: r.otpauthUri })
-                          setNotice("Setup key ready. Add it to your authenticator, then confirm with a code.")
+                          setNotice("QR code ready. Scan it with your authenticator, then confirm with a code.")
                         })
                   void action
                     .then(async () => setMfaStatus(await getMfaStatus().catch(() => mfaStatus)))
