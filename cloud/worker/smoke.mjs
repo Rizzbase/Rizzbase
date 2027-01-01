@@ -64,7 +64,7 @@ async function call(method, path, { key, body, headers } = {}) {
 }
 
 const email = `smoke-${Date.now()}@example.com`;
-const password = "smoke-test-password-1";
+const password = `smoke-${crypto.randomUUID()}-1`;
 
 // --- Sign up ---------------------------------------------------------------
 // The sign up call runs one PBKDF2 hash at the production iteration count,
@@ -165,7 +165,7 @@ check(
 
 // --- Credential failures are indistinguishable ---------------------------------
 const wrongPassword = await call("POST", "/auth/login", {
-  body: { email, password: "wrong-password-1" },
+  body: { email, password: `wrong-${crypto.randomUUID()}-1` },
 });
 const unknownEmail = await call("POST", "/auth/login", {
   body: { email: `nobody-${Date.now()}@example.com`, password },
