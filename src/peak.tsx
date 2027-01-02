@@ -123,7 +123,7 @@ export default function Peak(){
  function resetSync(){setStep(0);setLaptop("Launch Friday");setPhone("Launch Friday");setKept("");setSyncMsg("")}
  const status=step===0?"Online":step===1?"Offline edit":step===2?"Reconnected, conflict":"Selected"
  return <section className="wrap peak" aria-label="Try Rizzbase live">
-  <div className="sec-head"><span className="kicker">TRY IT LIVE</span><h2>Proof, not <em>promises.</em></h2><p className="sec-sub">Three browser demos: a playground, a Doctor check and a sync simulation. Everything runs in your browser. Nothing is uploaded.</p></div>
+  <div className="sec-head"><span className="kicker">TRY IT LIVE</span><h2>Proof, not <em>promises.</em></h2><p className="sec-sub">Plaintext record in, sealed ciphertext out. Three browser demos: a playground, a Doctor check and a sync simulation. Everything runs in your browser. Nothing is uploaded. This demo does not run the engine or an SDK.</p><div className="peak-note"><code>{"{\"name\":\"Ada Lovelace\"}"}</code> → <code>rizz skibidi gyatt sigma …</code> sealed V1 envelope words</div></div>
   <div className="peak-card">
    <div className="peak-tabs" role="tablist" aria-label="Live demos">
     {TABS.map(([id,label],i)=><button key={id} ref={el=>{tabRefs.current[i]=el}} role="tab" id={"peak-tab-"+id} aria-controls={"peak-panel-"+id} aria-selected={tab===id} tabIndex={tab===id?0:-1} className={tab===id?"on":""} onClick={()=>setTab(id)} onKeyDown={e=>onTabKey(e,i)}>{label}</button>)}

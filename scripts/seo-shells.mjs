@@ -28,11 +28,11 @@ const shells = [
     route: 'docs/overview',
     title: 'Rizzbase Docs and Overview',
     description:
-      'Rizzbase Docs overview: thirteen short guides covering the engine, the SDKs, Studio, the CLI and the storage formats for a local encrypted document database you keep.',
+      'Rizzbase Docs overview: fourteen short guides covering the engine, the SDKs, Studio, the CLI and the storage formats for a local encrypted document database you keep.',
     canonical: 'https://www.rizzbase.tech/docs/overview',
     heading: 'Overview',
     summary: [
-      'Guides for a database you keep. Thirteen short guides covering the engine, the SDKs, Studio, the CLI and the storage formats. Everything here describes local software running on your own machine.',
+      'Guides for a database you keep. Fourteen short guides covering the engine, the SDKs, Studio, the CLI and the storage formats. Everything here describes local software running on your own machine.',
       'Rizzbase is a local encrypted document database. A project lives on your device, in storage you control. V1 is one encrypted .rizz file per project; V2 preview uses encrypted pages inside a local directory.',
     ],
   },
@@ -40,15 +40,21 @@ const shells = [
     route: 'pricing',
     title: 'Rizzbase Pricing',
     description:
-      'Rizzbase pricing: free to run and yours to keep. Local use has no hosted plans, no accounts and no subscriptions because there is no Rizzbase server in the loop.',
+      'Rizzbase pricing: local engine, SDKs and Studio free. Cloud free account open now, Pro $5 monthly, Nigeria Pro 7500 naira for 30 days.',
     canonical: 'https://www.rizzbase.tech/pricing',
     heading: 'Free to run. Yours to keep.',
     summary: [
-      'Local use has no hosted plans, no accounts and no subscriptions, because there is no Rizzbase server in the loop to pay for. The software is free and open source. The only costs are the ones that were always yours.',
+      'Local engine, SDKs and Studio are free with no account. Optional Cloud is open now with a free account, Pro plans, and opt in pay as you go wallet charging.',
       'The full local database ships in every install. The engine and SDKs are free and open source under the MIT License, and the repository is public.',
     ],
   },
 ]
+
+const docSlugs = ['installation','studio','cli','go-sdk','node-sdk','python-sdk','events','format-v1','format-v2','project-scaling','benchmarks','sdks','security']
+for (const slug of docSlugs) {
+  shells.push({ route: 'docs/' + slug, title: 'Rizzbase Docs: ' + slug, description: 'Rizzbase ' + slug + ' guide for the local encrypted document database. V1 capped at 64 MiB after encoding, V2 preview for larger projects.', canonical: 'https://www.rizzbase.tech/docs/' + slug, heading: slug, summary: ['Rizzbase ' + slug + ' guide. Local use needs no account. Cloud is optional and open now.', 'V1 is one encrypted file capped at 64 MiB after encoding. V2 preview uses an encrypted page directory for larger projects.'] })
+}
+shells.push({ route: 'studio', title: 'Rizzbase Studio Preview', description: 'Preview Rizzbase Studio, the desktop companion for encrypted local projects.', canonical: 'https://www.rizzbase.tech/studio', heading: 'Rizzbase Studio', summary: ['Studio is the desktop companion for browsing and editing encrypted local projects.', 'Project rules are not shipped yet. Protect your file and passphrase.'] })
 
 function setMetaContent(html, predicate, content) {
   let found = false

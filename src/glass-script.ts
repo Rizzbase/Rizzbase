@@ -205,10 +205,10 @@ export function runGlassScript(__glassOn) {
   var feedList = document.getElementById("feedList");
   var simEvents = [
     { ev: "yap", html: "<b>funmi</b> posted in launch-day-chaos: “hotfix is out, breathe everyone”" },
-    { ev: "join", html: "<b>ibrahim</b> joined ship-it-bestie" },
-    { ev: "yap", html: "<b>ada</b> posted in no-bugs-allowed: “all checks green on the new build”" },
-    { ev: "rule", html: "<b>owner</b> pinned the welcome yap in hot-girl-deploy" },
-    { ev: "yap", html: "<b>temi</b> posted in quiet-launch-club: “one more tester, then we open the doors”" }
+    { ev: "join", html: "<b>ibrahim</b> joined support-desk" },
+    { ev: "yap", html: "<b>ada</b> posted in quality-checks: “all checks green on the new build”" },
+    { ev: "rule", html: "<b>owner</b> pinned the welcome yap in release-notes" },
+    { ev: "yap", html: "<b>temi</b> posted in launch-day: “one more tester, then we open the doors”" }
   ];
   var simIdx = 0;
   if (simBtn && feedList){

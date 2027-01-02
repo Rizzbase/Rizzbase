@@ -102,9 +102,9 @@ export default function Signup({ theme, toggle, go }: PageProps) {
       <section className="auth-card">
         <div className="auth-badge">RIZZBASE CLOUD</div>
         <h1>
-          CREATE YOUR
+          Create your
           <br />
-          <span>CLOUD ACCOUNT.</span>
+          <span>Cloud account.</span>
         </h1>
         <p>Free account, no application wait: 3 Projects and 100 MB of encrypted storage. Your files stay encrypted end to end; the server only moves ciphertext.</p>
         <form onSubmit={submit}>
@@ -140,7 +140,7 @@ export default function Signup({ theme, toggle, go }: PageProps) {
             {busy ? "CREATING ACCOUNT…" : "SIGN UP"} <Icon name="arrow" />
           </button>
         </form>
-        <small>Signing up creates your account and your first API key, named Default, and mails a verification link that expires in 24 hours. You can add authenticator MFA after sign in.</small>
+        <small>By signing up you agree to the <a href="/terms/">Terms</a>, <a href="/privacy/">Privacy Policy</a>, and <a href="/refunds/">Refund Policy</a>. Signing up creates your account and your first API key, named Default, and mails a verification link that expires in 24 hours. You can add authenticator MFA after sign in.</small>
       </section>
       <div className="auth-quote">
         “local files. encrypted. cloud in sync.”

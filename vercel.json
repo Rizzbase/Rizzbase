@@ -5,20 +5,180 @@
       "destination": "/og-image.png"
     },
     {
-      "source": "/compare",
-      "destination": "/compare/index.html"
+      "source": "/home",
+      "destination": "/index.html"
     },
     {
-      "source": "/docs/overview",
-      "destination": "/docs/overview/index.html"
+      "source": "/studio",
+      "destination": "/studio/index.html"
+    },
+    {
+      "source": "/compare",
+      "destination": "/compare/index.html"
     },
     {
       "source": "/pricing",
       "destination": "/pricing/index.html"
     },
     {
-      "source": "/((?!assets/|brand/|.*\\..*).*)",
+      "source": "/login",
       "destination": "/index.html"
+    },
+    {
+      "source": "/signup",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/verify",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/reset-password",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/cloud",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/cloud/keys",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/cloud/members",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/cloud/users",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/cloud/billing",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/cloud/data",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/cloud/storage",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/cloud/realtime",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/cloud/rules",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/cloud/auth",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/cloud/editor",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/cloud/migrate",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/cloud/usage",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/cloud/domains",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/apply",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/admin",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/admin-accept",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/dashboard",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/lobby",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/editor",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/events",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/docs",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/docs/overview",
+      "destination": "/docs/overview/index.html"
+    },
+    {
+      "source": "/docs/installation",
+      "destination": "/docs/installation/index.html"
+    },
+    {
+      "source": "/docs/studio",
+      "destination": "/docs/studio/index.html"
+    },
+    {
+      "source": "/docs/cli",
+      "destination": "/docs/cli/index.html"
+    },
+    {
+      "source": "/docs/go-sdk",
+      "destination": "/docs/go-sdk/index.html"
+    },
+    {
+      "source": "/docs/node-sdk",
+      "destination": "/docs/node-sdk/index.html"
+    },
+    {
+      "source": "/docs/python-sdk",
+      "destination": "/docs/python-sdk/index.html"
+    },
+    {
+      "source": "/docs/events",
+      "destination": "/docs/events/index.html"
+    },
+    {
+      "source": "/docs/format-v1",
+      "destination": "/docs/format-v1/index.html"
+    },
+    {
+      "source": "/docs/format-v2",
+      "destination": "/docs/format-v2/index.html"
+    },
+    {
+      "source": "/docs/project-scaling",
+      "destination": "/docs/project-scaling/index.html"
+    },
+    {
+      "source": "/docs/benchmarks",
+      "destination": "/docs/benchmarks/index.html"
+    },
+    {
+      "source": "/docs/sdks",
+      "destination": "/docs/sdks/index.html"
+    },
+    {
+      "source": "/docs/security",
+      "destination": "/docs/security/index.html"
     }
   ],
   "redirects": [
@@ -56,6 +216,11 @@
       "source": "/rust",
       "destination": "/rust-sdk/",
       "permanent": true
+    },
+    {
+      "source": "/privacy",
+      "destination": "/privacy/",
+      "permanent": true
     }
   ],
   "headers": [
@@ -86,7 +251,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; form-action 'self' https://checkout.bachs.io; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https://api.rizzbase.tech https://www.google-analytics.com https://region1.google-analytics.com https://www.googletagmanager.com https://o4512605135765504.ingest.de.sentry.io https://translate.googleapis.com; frame-src https://challenges.cloudflare.com; worker-src 'self' blob:"
+          "value": "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; form-action 'self' https://checkout.bachs.io; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https://api.rizzbase.tech https://www.google-analytics.com https://region1.google-analytics.com https://o4512605135765504.ingest.de.sentry.io https://translate.googleapis.com; frame-src https://challenges.cloudflare.com; worker-src 'self' blob:"
         },
         {
           "key": "X-Content-Type-Options",

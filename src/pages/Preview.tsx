@@ -166,7 +166,7 @@ export function Dashboard({ theme, toggle, go }: PageProps) {
 
 export function Lobby({ theme, toggle, go }: PageProps) {
   return (
-    <AppShell page="hot-girl-deploy" theme={theme} toggle={toggle} go={go}>
+    <AppShell page="release-notes" theme={theme} toggle={toggle} go={go}>
       <main className="product-page">
         <button className="back-link" onClick={() => go("dashboard")}>
           <Icon name="back" /> ALL LOBBIES
@@ -177,7 +177,7 @@ export function Lobby({ theme, toggle, go }: PageProps) {
               <span>SAMPLE</span>
             </div>
             <h1>
-              HOT-GIRL-DEPLOY<span>.</span>
+              RELEASE-NOTES<span>.</span>
             </h1>
             <p>Example data for the interface preview.</p>
           </div>
@@ -226,7 +226,7 @@ export function Lobby({ theme, toggle, go }: PageProps) {
             </div>
             <pre>
               {`{
-  "lobby": "hot-girl-deploy",
+  "lobby": "release-notes",
   "author": `}
               <em>"mika"</em>
               {`,
@@ -267,7 +267,7 @@ export function Editor({ theme, toggle, go }: PageProps) {
         <div className="editor-head">
           <div>
             <button className="back-link" onClick={() => go("lobby")}>
-              <Icon name="back" /> HOT-GIRL-DEPLOY
+              <Icon name="back" /> RELEASE-NOTES
             </button>
             <h1>
               EDIT YAP<span>.</span>

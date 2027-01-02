@@ -373,7 +373,7 @@ export default function CloudBilling({ theme, toggle, go }: PageProps) {
             Bachs confirms the payment to our server, so closing the checkout
             tab early cannot lose a paid plan. Dollar plans renew
             automatically. Naira passes never renew automatically and stack on
-            any paid time left when you buy again.
+            any paid time left when you buy again. See <a href="/terms/">Terms</a>, <a href="/privacy/">Privacy</a>, and <a href="/refunds/">Refund Policy</a>.
           </p>
           <div className="cloud-actions">
             <button

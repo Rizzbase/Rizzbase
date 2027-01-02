@@ -45,7 +45,8 @@ function captureLater(error: unknown, source: string) {
     .catch(() => {})
 }
 
-if (import.meta.env.MODE !== 'studio' && !liteMode) {
+const publicRoute = !/^\/(login|signup|cloud|admin|apply|verify|reset)/.test(window.location.pathname)
+if (import.meta.env.MODE !== 'studio' && !liteMode && publicRoute) {
   const startTelemetry = () => {
     void import('./instrument').catch(() => {})
   }
@@ -87,7 +88,7 @@ ReactDOM.createRoot(document.getElementById('root')!, {
 }).render(
   <React.StrictMode>
     <AppErrorBoundary><App /></AppErrorBoundary>
-    {import.meta.env.MODE !== 'studio' && !liteMode && (
+    {import.meta.env.MODE !== 'studio' && !liteMode && publicRoute && (
       <Suspense fallback={null}>
         <Analytics />
         <SpeedInsights />
