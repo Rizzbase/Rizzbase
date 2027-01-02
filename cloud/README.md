@@ -28,3 +28,4 @@ The account steps can only be done by Paul, in his own Cloudflare account:
 
 1. Finish the Worker routes in the order the API design lists them: create project, list projects, download, upload with the version check, then key create and revoke. The health route and the auth middleware already work.
 2. Build cloud mode in the Python SDK: pull a project file, open it with the local engine as normal, push it back with the version the pull returned.
+
