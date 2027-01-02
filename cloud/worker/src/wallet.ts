@@ -8,9 +8,10 @@
 //   reversal entries, never edits or deletes.
 // - Top up credit comes from a signed Bachs webhook only, never from
 //   a redirect, and lands once per checkout reference.
-// - Charging stays gated until Paul approves rates, top up products
-//   exist in Bachs, and a signed webhook proof passes. Metering,
-//   estimates, caps and alerts run while the gate is shut.
+// - Charging opened at Paul direction on 2 January 2027. A user
+//   turns it on by enabling pay as you go; settlement still needs
+//   cap headroom and enough available USD balance. The first real
+//   signed Bachs top up webhook remains unproven.
 
 import type { BachsEvent } from "./billing.ts";
 
@@ -20,12 +21,11 @@ export function cleanWalletCurrency(value: unknown): WalletCurrency | null {
   return value === "USD" || value === "NGN" ? value : null;
 }
 
-// Raised a bit at Paul direction on 1 January 2027. Still gated:
-// these numbers price estimates and invoices, they charge nobody
-// until the charging gate opens.
+// Raised a bit at Paul direction on 1 January 2027. These numbers
+// price estimates and invoices for accounts that enable charging.
 export const PAYG_RATES = {
   currency: "USD",
-  status: "approved_rates_charging_gated",
+  status: "approved_rates_charging_open",
   storagePerGbMonthCents: 25,
   bandwidthPerGbCents: 15,
   syncOpsPer100kCents: 75,
@@ -35,11 +35,9 @@ export const PAYG_RATES = {
 } as const;
 
 // Fixed top up amounts. The browser sends a code only; amount,
-// currency and corridors are decided here. Product ids are not in
-// code: fixed top up products must be created in Bachs by Paul, then
-// mapped through the BACHS_TOPUP_PRODUCTS_JSON Worker var, for
-// example {"topup_usd_10":"prod_..."}. Until a code maps to a real
-// product, its checkout answers unavailable and no charge can start.
+// currency and corridors are decided here. Product ids are mapped
+// through the BACHS_TOPUP_PRODUCTS_JSON Worker var. A code without
+// a mapped product answers unavailable and no charge can start.
 export interface TopupPlan {
   code: string;
   currency: WalletCurrency;
@@ -280,27 +278,40 @@ export function walletAlertState(input: {
   return { availableMinor, alerts, overagePaused };
 }
 
-// Settlement decision for one period. Debit only when the charging
-// gate is on, the estimate is real, the cap allows it and available
-// balance covers it. Otherwise the invoice stays issued and unpaid
-// and overage pauses; data is never deleted for zero balance.
+// Settlement decision for the unpaid part of one period. Debit only
+// when charging is on for the account, the cap allows the full
+// estimate and available USD balance covers the unpaid delta.
+// Otherwise the invoice stays issued and unpaid and overage pauses;
+// data is never deleted for zero balance.
 export function settlementDecision(input: {
   chargingEnabled: boolean;
   estimateMinor: number;
+  alreadyDebitedMinor?: number;
   capMinor: number | null;
   availableMinor: number;
-}): { action: "debit" | "invoice_only" | "none"; reason: string } {
-  if (input.estimateMinor <= 0) return { action: "none", reason: "no_usage" };
+}): {
+  action: "debit" | "invoice_only" | "none";
+  reason: string;
+  debitMinor: number;
+} {
+  const alreadyDebitedMinor = Math.max(0, input.alreadyDebitedMinor ?? 0);
+  const debitMinor = Math.max(0, input.estimateMinor - alreadyDebitedMinor);
+  if (input.estimateMinor <= 0) {
+    return { action: "none", reason: "no_usage", debitMinor: 0 };
+  }
+  if (debitMinor <= 0) {
+    return { action: "none", reason: "already_debited", debitMinor: 0 };
+  }
   if (!input.chargingEnabled) {
-    return { action: "invoice_only", reason: "charging_gated" };
+    return { action: "invoice_only", reason: "charging_off", debitMinor };
   }
   if (input.capMinor !== null && input.estimateMinor > input.capMinor) {
-    return { action: "invoice_only", reason: "over_cap" };
+    return { action: "invoice_only", reason: "over_cap", debitMinor };
   }
-  if (input.availableMinor < input.estimateMinor) {
-    return { action: "invoice_only", reason: "insufficient_balance" };
+  if (input.availableMinor < debitMinor) {
+    return { action: "invoice_only", reason: "insufficient_balance", debitMinor };
   }
-  return { action: "debit", reason: "covered" };
+  return { action: "debit", reason: "covered", debitMinor };
 }
 
 export function periodKey(date: Date): string {

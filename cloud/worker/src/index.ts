@@ -7045,7 +7045,7 @@ async function usagePayload(env: Env, userId: string) {
     scalarCount(env, "SELECT COALESCE(SUM(size_bytes + manifest_bytes), 0) AS n FROM project_snapshots WHERE user_id = ?", [userId]),
     scalarCount(env, "SELECT COUNT(DISTINCT user_id) AS n FROM (SELECT m.user_id AS user_id FROM project_members m JOIN projects p ON p.id = m.project_id WHERE p.user_id = ? UNION SELECT om.user_id FROM organisation_members om JOIN organisations o ON o.id = om.organisation_id WHERE o.created_by = ?)", [userId, userId]).catch(() => teamMemberCount + 1),
     env.DB.prepare("SELECT kind, COALESCE(SUM(bytes),0) AS bytes, COALESCE(SUM(ops),0) AS ops FROM usage_events WHERE user_id = ? AND created_at >= datetime('now','start of month') GROUP BY kind").bind(userId).all<{ kind: string; bytes: number; ops: number }>().catch(() => ({ results: [] as { kind: string; bytes: number; ops: number }[] })),
-    env.DB.prepare("SELECT enabled, monthly_cap_cents, currency FROM payg_settings WHERE user_id = ?").bind(userId).first<{ enabled: number; monthly_cap_cents: number | null; currency: string }>().catch(() => null),
+    env.DB.prepare("SELECT enabled, monthly_cap_cents, currency, charging_enabled FROM payg_settings WHERE user_id = ?").bind(userId).first<{ enabled: number; monthly_cap_cents: number | null; currency: string; charging_enabled: number }>().catch(() => null),
   ]);
   const month: Record<string, { bytes: number; ops: number }> = {};
   for (const row of monthRows.results ?? []) month[row.kind] = { bytes: row.bytes, ops: row.ops };
@@ -7093,8 +7093,11 @@ async function usagePayload(env: Env, userId: string) {
       estimateLinesCents: paygEstimate.lines,
       rates: PAYG_RATES,
       cap: paygCapState(paygEstimate.totalCents, paygRow?.monthly_cap_cents ?? null),
-      charging: "gated_not_charged",
-      note: "Metering, caps, wallet balance and invoices are live. Charging is gated until Bachs top up products exist and a signed webhook proof passes. Nothing is charged from this estimate.",
+      chargingEnabled: Boolean(paygRow?.charging_enabled),
+      charging: paygRow?.charging_enabled ? "enabled" : "off",
+      note: paygRow?.charging_enabled
+        ? "Charging is on for this account. Settlement debits only the unpaid part of the estimate, only within your cap, and only when available USD balance covers it."
+        : "Charging is off for this account. Enable pay as you go to turn it on, subject to your cap and available USD balance.",
     },
     limits: PLAN_LIMIT_TABLE,
     sealedBoundary: {
@@ -9899,10 +9902,13 @@ async function putPayAsYouGo(request: Request, env: Env, _params: Record<string,
   if (!body || typeof body.enabled !== "boolean") return jsonError(400, "VALIDATION_FAILED", "Send enabled true or false, and monthlyCapCents or null.");
   const cap = body.monthlyCapCents === null || body.monthlyCapCents === undefined ? null : cleanPaygCapCents(body.monthlyCapCents);
   if (body.monthlyCapCents !== null && body.monthlyCapCents !== undefined && cap === null) return jsonError(400, "VALIDATION_FAILED", "monthlyCapCents must be a whole cent amount.");
-  await env.DB.prepare("INSERT INTO payg_settings (user_id, enabled, monthly_cap_cents, updated_at) VALUES (?, ?, ?, datetime('now')) ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, monthly_cap_cents = excluded.monthly_cap_cents, updated_at = datetime('now')")
-    .bind(auth.userId, body.enabled ? 1 : 0, cap).run();
+  await env.DB.prepare("INSERT INTO payg_settings (user_id, enabled, monthly_cap_cents, charging_enabled, updated_at) VALUES (?, ?, ?, ?, datetime('now')) ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, monthly_cap_cents = excluded.monthly_cap_cents, charging_enabled = excluded.charging_enabled, updated_at = datetime('now')")
+    .bind(auth.userId, body.enabled ? 1 : 0, cap, body.enabled ? 1 : 0).run();
+  await ensureWalletAccounts(env, auth.userId);
   const usage = await usagePayload(env, auth.userId);
-  return json({ payAsYouGo: usage.payAsYouGo, note: "Settings saved. Charging stays gated until top up products and webhook proof pass. No charge was made." });
+  return json({ payAsYouGo: usage.payAsYouGo, note: body.enabled
+    ? "Pay as you go charging is on for this account. No charge was made now; settlement still needs cap headroom and available USD balance."
+    : "Pay as you go charging is off for this account. No charge was made." });
 }
 
 async function cleanupPreviewsAndHistory(env: Env): Promise<void> {
@@ -9921,9 +9927,8 @@ async function cleanupPreviewsAndHistory(env: Env): Promise<void> {
 
 // --- Pay as you go wallet ---------------------------------------------------
 // Account balance, Bachs top up channel, immutable ledger, invoices,
-// alerts, admin adjustments and daily settlement. Charging stays
-// gated until top up products exist and a signed webhook proof
-// passes; metering, estimates, caps and alerts run meanwhile.
+// alerts, admin adjustments and daily settlement. Charging opened
+// on 2 January 2027 for accounts that enable pay as you go.
 
 interface WalletAccountRow {
   user_id: string; currency: string; balance_minor: number;
@@ -10063,15 +10068,15 @@ async function walletPayload(env: Env, userId: string) {
     autoPauseOverage: settings ? Boolean(settings.auto_pause_overage) : true,
     lowBalanceThresholdMinor: settings?.low_balance_threshold_minor ?? 0,
     chargingEnabled: Boolean(settings?.charging_enabled),
-    charging: settings?.charging_enabled ? "enabled" : "gated_not_charged",
+    charging: settings?.charging_enabled ? "enabled" : "off",
     estimateMinorThisMonth: estimateMinor,
     estimateLinesMinor: usage.payAsYouGo.estimateLinesCents,
     rates: PAYG_RATES,
     cap: usage.payAsYouGo.cap,
     topups,
     note: settings?.charging_enabled
-      ? "Top up credit lands after a signed Bachs webhook, never from the redirect."
-      : "Wallet, ledger and invoices are live. Charging is gated until Bachs top up products exist and a signed webhook proof passes. No charge is made from estimates.",
+      ? "Charging is on. Top up credit lands after a signed Bachs webhook, never from the redirect. Usage debits use USD balance only; naira balance is not converted."
+      : "Charging is off for this account. Enable pay as you go to turn it on. Top up credit lands after a signed Bachs webhook, never from the redirect.",
   };
 }
 
@@ -10229,11 +10234,14 @@ async function putWalletSettings(request: Request, env: Env, _params: Record<str
   if (low === null) return jsonError(400, "VALIDATION_FAILED", "lowBalanceThresholdMinor must be a whole minor amount.");
   const autoPause = typeof body.autoPauseOverage === "boolean"
     ? body.autoPauseOverage : current ? Boolean(current.auto_pause_overage) : true;
+  const chargingEnabled = typeof body.enabled === "boolean"
+    ? body.enabled : Boolean(current?.charging_enabled);
   await env.DB.prepare(
     `INSERT INTO payg_settings
        (user_id, enabled, monthly_cap_cents, currency, wallet_currency,
-        auto_pause_overage, low_balance_threshold_minor, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
+        auto_pause_overage, low_balance_threshold_minor, charging_enabled,
+        updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
      ON CONFLICT(user_id) DO UPDATE SET
        enabled = excluded.enabled,
        monthly_cap_cents = excluded.monthly_cap_cents,
@@ -10241,14 +10249,17 @@ async function putWalletSettings(request: Request, env: Env, _params: Record<str
        wallet_currency = excluded.wallet_currency,
        auto_pause_overage = excluded.auto_pause_overage,
        low_balance_threshold_minor = excluded.low_balance_threshold_minor,
+       charging_enabled = excluded.charging_enabled,
        updated_at = datetime('now')`
   ).bind(auth.userId, enabled ? 1 : 0, cap, walletCurrency, walletCurrency,
-    autoPause ? 1 : 0, low).run();
+    autoPause ? 1 : 0, low, chargingEnabled ? 1 : 0).run();
   await ensureWalletAccounts(env, auth.userId);
   await env.DB.prepare(
     "UPDATE wallet_accounts SET low_balance_threshold_minor = ?, updated_at = datetime('now') WHERE user_id = ? AND currency = ?"
   ).bind(low, auth.userId, walletCurrency).run().catch(() => {});
-  return json({ wallet: await walletPayload(env, auth.userId), note: "Settings saved. No charge was made." });
+  return json({ wallet: await walletPayload(env, auth.userId), note: chargingEnabled
+    ? "Settings saved. Charging is on for this account; no charge was made now."
+    : "Settings saved. Charging is off for this account; no charge was made." });
 }
 
 // Credits one paid top up from a verified webhook. Once per checkout
@@ -10394,8 +10405,9 @@ async function adminWallet(request: Request, env: Env, params: Record<string, st
 
 // Daily settlement and alerts. Builds or refreshes the current
 // period invoice from the estimate lines, records alert states, and
-// debits only when the charging gate is on and balance covers it.
-// While gated, invoices stay issued and unpaid and nothing charges.
+// debits only the unpaid delta when charging is on for the account,
+// the cap allows the full estimate and USD balance covers the delta.
+// Rates and caps are USD. Naira balance is never silently converted.
 async function runWalletSettlement(env: Env): Promise<void> {
   const users = await env.DB.prepare(
     "SELECT user_id FROM payg_settings WHERE enabled = 1 LIMIT 500"
@@ -10410,7 +10422,7 @@ async function runWalletSettlement(env: Env): Promise<void> {
       const settings = await paygSettingsRow(env, userId);
       const usage = await usagePayload(env, userId);
       const estimate = usage.payAsYouGo.estimateCentsThisMonth;
-      const currency = cleanWalletCurrency(settings?.wallet_currency) ?? "USD";
+      const currency = "USD" as const;
       const accounts = await walletAccounts(env, userId);
       const account = accounts.find((row) => row.currency === currency);
       const available = (account?.balance_minor ?? 0) - (account?.reserved_minor ?? 0);
@@ -10446,7 +10458,7 @@ async function runWalletSettlement(env: Env): Promise<void> {
         "SELECT id, status FROM wallet_invoices WHERE user_id = ? AND currency = ? AND period_key = ?"
       ).bind(userId, currency, key)
         .first<{ id: string; status: string }>().catch(() => null);
-      if (!invoice || invoice.status === "paid" || invoice.status === "void") continue;
+      if (!invoice || invoice.status === "void") continue;
       await env.DB.prepare(
         `UPDATE wallet_invoices
             SET subtotal_minor = ?, total_minor = ?, status = 'issued',
@@ -10466,20 +10478,43 @@ async function runWalletSettlement(env: Env): Promise<void> {
           `${meter} usage for ${key} at approved pay as you go rates`)
           .run().catch(() => {});
       }
+      const debited = await env.DB.prepare(
+        `SELECT COALESCE(SUM(-amount_minor), 0) AS minor
+           FROM wallet_ledger_entries
+          WHERE user_id = ? AND currency = ? AND kind = 'usage_debit'
+            AND source_type = 'wallet_invoice' AND source_id = ?
+            AND applied = 1`
+      ).bind(userId, currency, invoice.id)
+        .first<{ minor: number }>().catch(() => null);
+      const alreadyDebitedMinor = Math.max(0, debited?.minor ?? 0);
       const decision = settlementDecision({
         chargingEnabled: Boolean(settings?.charging_enabled),
         estimateMinor: estimate,
+        alreadyDebitedMinor,
         capMinor: settings?.monthly_cap_cents ?? null,
         availableMinor: available,
       });
+      if (decision.action === "none" && decision.reason === "already_debited") {
+        await env.DB.prepare(
+          `UPDATE wallet_invoices
+              SET status = 'paid',
+                  paid_at = COALESCE(paid_at, datetime('now')),
+                  receipt_reference = COALESCE(receipt_reference, ?),
+                  updated_at = datetime('now')
+            WHERE id = ?`
+        ).bind(`rcpt_${invoice.id.replace(/-/g, "")}`, invoice.id)
+          .run().catch(() => {});
+      }
       if (decision.action === "debit") {
         const result = await applyLedgerEntry(env, {
-          userId, currency, kind: "usage_debit", amountMinor: -estimate,
-          reference: `usage:${key}:${currency}`,
-          idempotencyKey: `usage:${key}:${currency}`,
+          userId, currency, kind: "usage_debit",
+          amountMinor: -decision.debitMinor,
+          reference: `usage:${key}:${currency}:${estimate}`,
+          idempotencyKey: `usage:${key}:${currency}:${estimate}`,
           sourceType: "wallet_invoice", sourceId: invoice.id,
           periodStart, periodEnd,
-          metadata: { periodKey: key },
+          metadata: { periodKey: key, estimateMinor: estimate,
+            alreadyDebitedMinor },
         });
         if (result.applied) {
           await env.DB.prepare(
@@ -10490,7 +10525,7 @@ async function runWalletSettlement(env: Env): Promise<void> {
           ).bind(`rcpt_${invoice.id.replace(/-/g, "")}`, invoice.id)
             .run().catch(() => {});
           await audit(env, null, userId, "wallet.usage_debited", null,
-            `${estimate}${currency}:${key}`);
+            `${decision.debitMinor}${currency}:${key}`);
         }
       }
     } catch {

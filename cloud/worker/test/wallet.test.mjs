@@ -10,14 +10,14 @@ const event = (type, data) => ({
   id: "evt_1", type, created_at: "2027-01-02T00:00:00Z", data,
 });
 
-test("raised rates are the approved gated rates", () => {
+test("raised rates are the approved open rates", () => {
   assert.equal(PAYG_RATES.storagePerGbMonthCents, 25);
   assert.equal(PAYG_RATES.bandwidthPerGbCents, 15);
   assert.equal(PAYG_RATES.syncOpsPer100kCents, 75);
   assert.equal(PAYG_RATES.extraProjectPerMonthCents, 150);
   assert.equal(PAYG_RATES.branchOrPreviewPerMonthCents, 75);
   assert.equal(PAYG_RATES.snapshotStoragePerGbMonthCents, 25);
-  assert.equal(PAYG_RATES.status, "approved_rates_charging_gated");
+  assert.equal(PAYG_RATES.status, "approved_rates_charging_open");
 });
 
 test("money parses to integer minor units without floats", () => {
@@ -100,7 +100,7 @@ test("refund webhook names the top up to reverse", () => {
   })), null);
 });
 
-test("alerts and settlement stay honest while charging is gated", () => {
+test("alerts and settlement require opt in cap and balance", () => {
   const low = walletAlertState({
     balanceMinor: 100, reservedMinor: 0, estimateMinor: 900,
     capMinor: 1000, lowBalanceThresholdMinor: 500, enabled: true,
@@ -129,5 +129,15 @@ test("alerts and settlement stay honest while charging is gated", () => {
     chargingEnabled: true, estimateMinor: 500,
     capMinor: 1000, availableMinor: 5000,
   }).action, "debit");
+  const delta = settlementDecision({
+    chargingEnabled: true, estimateMinor: 900,
+    alreadyDebitedMinor: 500, capMinor: 1000, availableMinor: 400,
+  });
+  assert.equal(delta.action, "debit");
+  assert.equal(delta.debitMinor, 400);
+  assert.equal(settlementDecision({
+    chargingEnabled: true, estimateMinor: 500,
+    alreadyDebitedMinor: 500, capMinor: 1000, availableMinor: 5000,
+  }).reason, "already_debited");
   assert.equal(periodKey(new Date("2027-01-02T00:00:00Z")), "2027-01");
 });

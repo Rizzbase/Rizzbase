@@ -110,13 +110,12 @@ export function retryAfterSeconds(attempt: number): number {
 }
 
 // Pay as you go for heavy builders. Rates raised a bit at Paul
-// direction on 1 January 2027. Metering, caps, wallet balance and
-// invoices ship now; charging stays gated until Bachs top up
-// products exist and a signed webhook proof passes. No charge can
-// happen from these numbers alone.
+// direction on 1 January 2027. Charging opened on 2 January 2027
+// for accounts that enable pay as you go, subject to cap and
+// available USD balance.
 export const PAYG_PROPOSED_RATES = {
   currency: "USD",
-  status: "approved_rates_charging_gated",
+  status: "approved_rates_charging_open",
   storagePerGbMonthCents: 25,
   bandwidthPerGbCents: 15,
   syncOpsPer100kCents: 75,
