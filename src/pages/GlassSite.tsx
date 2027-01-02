@@ -4,12 +4,14 @@ import { glassMarkup } from "../glass-content"
 import { runGlassScript } from "../glass-script"
 import Peak from "../peak"
 import HeroEnhancement from "../components/HeroEnhancement"
+import { MotionShowcase } from "../components/MotionEffects"
 import "../peak.css"
 import "../hero-3d.css"
 
 export default function GlassSite() {
   const ref = useRef<HTMLDivElement>(null)
   const [mount, setMount] = useState<HTMLElement | null>(null)
+  const [motionMount, setMotionMount] = useState<HTMLElement | null>(null)
   const [heroMount, setHeroMount] = useState<HTMLElement | null>(null)
 
   useEffect(() => {
@@ -55,6 +57,11 @@ export default function GlassSite() {
       host.id = "peak-host"
       why.parentElement.insertBefore(host, why)
       setMount(host)
+      const motionHost = document.createElement("div")
+      motionHost.id = "motion-showcase-host"
+      why.parentElement.insertBefore(motionHost, why)
+      setMotionMount(motionHost)
+      cleanups.push(() => motionHost.remove())
     }
     return () => cleanups.forEach((fn) => fn())
   }, [])
@@ -68,6 +75,7 @@ export default function GlassSite() {
       />
       {heroMount && createPortal(<HeroEnhancement />, heroMount)}
       {mount && createPortal(<Peak />, mount)}
+      {motionMount && createPortal(<MotionShowcase />, motionMount)}
     </>
   )
 }

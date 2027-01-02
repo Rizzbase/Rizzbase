@@ -10,6 +10,7 @@ const DOC_SLUGS = [
   "benchmarks", "sdks", "security",
 ]
 import type { CloudSection } from "./pages/CloudDashboard"
+import { MotionLayer } from "./components/MotionEffects"
 
 // Route level code splitting. GlassSite carries the full homepage
 // markup and script, so it loads on demand too. Login and cloud on
@@ -294,6 +295,7 @@ export default function App() {
       >
         {content}
       </Suspense>
+      <MotionLayer page={page} />
       {isPublic && (
         <Suspense fallback={null}>
           <LanguageSwitcher />
