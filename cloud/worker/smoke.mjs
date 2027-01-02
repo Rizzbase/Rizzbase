@@ -33,7 +33,10 @@ function check(label, condition, status) {
     console.log(`PASS  ${label}`);
   } else {
     failures += 1;
-    const safeStatus = Number.isInteger(status) ? status : 0;
+    // Printed status comes from this static allowlist, never from a
+    // response value, so no response data reaches the log.
+    const known = [200, 201, 204, 400, 401, 403, 404, 409, 429, 500, 503];
+    const safeStatus = known.includes(status) ? known[known.indexOf(status)] : 0;
     console.log(`FAIL  ${label} — status ${safeStatus}`);
   }
 }
