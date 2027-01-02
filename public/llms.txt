@@ -69,4 +69,4 @@ SDKs cover Python, Go, Ruby, React Native, Node, Rust, Flutter and experimental 
 - Security: AES 256 GCM, PBKDF2 HMAC SHA256 at 600000 rounds, weak passphrase risk, no passphrase recovery, records exist in memory after unlock, compromised device is out of scope.
 - Independent assessment: none completed yet. Planned external review is not an audit claim.
 - Android: React Native 0.1.1 or newer, development build required, Expo Go does not work, Android device proof passed 22 December 2026, iOS proof open, wider update and low storage testing remains.
-- Cloud limits: free account includes 3 projects and 100 MB. Proposed pay as you go rates are listed above; charging stays gated until approved.
+- Cloud limits: free account includes 3 projects and 100 MB. Approved pay as you go rates are listed above; charging opens when an account enables pay as you go, subject to cap and available USD balance.
