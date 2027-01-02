@@ -2081,3 +2081,11 @@ footer .footer-badge .badge-dark{display:block}
 .auth-card .auth-switch{color:var(--text)}
 .foot .footer-badge .badge-light{display:block}
 [data-theme="dark"] .foot .footer-badge .badge-light{display:none}
+
+/* Mobile nav safety: brand, menu and CTA only, never clipped */
+@media (max-width:760px){
+  .glass-site .nav{max-width:100%;overflow:hidden;justify-content:space-between}
+  .glass-site .nav .brand{font-size:17px;min-width:0}
+  .glass-site .nav .cta{padding:10px 14px;font-size:13px}
+  .glass-site .nav-toggle{flex:none}
+}

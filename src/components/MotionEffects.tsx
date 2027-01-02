@@ -175,7 +175,7 @@ export function MotionLayer({ page }: { page: string }) {
         <div ref={walkerRef} className="walking-mascot" aria-hidden="true">
           <span className={`walking-mascot-chip ${walkerPaused ? "show" : ""}`}>{walkerLabel}</span>
           <span className="walking-mascot-shadow" />
-          <img src="/mascot-hero-720.svg" alt="" width={1093} height={1300} loading="lazy" decoding="async" />
+          <img src="/mascot-hero-720.svg" alt="" width={949} height={1037} loading="lazy" decoding="async" />
         </div>
       )}
     </>
