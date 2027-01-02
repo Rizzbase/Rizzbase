@@ -959,7 +959,7 @@ CREATE TABLE sync_idempotency (
 
 -- Pay as you go settings. Enabling pay as you go also enables
 -- charging for that account; settlement still needs cap headroom
--- and available USD balance.
+-- and available USD or NGN balance at 1,500 naira per dollar.
 CREATE TABLE payg_settings (
   user_id TEXT PRIMARY KEY REFERENCES users (id),
   enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),

@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  amountToMinor, cleanIdempotencyKey, cleanMinorAmount, PAYG_RATES,
-  periodKey, settlementDecision, topupCheckoutBody, topupPaymentFromEvent,
+  amountToMinor, cleanIdempotencyKey, cleanMinorAmount,
+  combinedAvailableUsdCents, ngnKoboToUsdCentsFloor, PAYG_NGN_PER_USD,
+  PAYG_RATES, periodKey, settlementAllocationDecision, settlementDecision,
+  topupCheckoutBody, topupPaymentFromEvent, usdCentsToNgnKobo,
   topupPlanByCode, topupProductId, topupReversalFromEvent, walletAlertState,
 } from "../src/wallet.ts";
 
@@ -140,4 +142,66 @@ test("alerts and settlement require opt in cap and balance", () => {
     alreadyDebitedMinor: 500, capMinor: 1000, availableMinor: 5000,
   }).reason, "already_debited");
   assert.equal(periodKey(new Date("2027-01-02T00:00:00Z")), "2027-01");
+});
+
+
+test("NGN policy rate is explicit and exact in integer minor units", () => {
+  assert.equal(PAYG_NGN_PER_USD, 1500);
+  assert.equal(PAYG_RATES.ngnPerUsd, 1500);
+  assert.equal(PAYG_RATES.ngn.storagePerGbMonthKobo, 37500);
+  assert.equal(PAYG_RATES.ngn.bandwidthPerGbKobo, 22500);
+  assert.equal(PAYG_RATES.ngn.syncOpsPer100kKobo, 112500);
+  assert.equal(PAYG_RATES.ngn.extraProjectPerMonthKobo, 225000);
+  assert.equal(PAYG_RATES.ngn.branchOrPreviewPerMonthKobo, 112500);
+  assert.equal(PAYG_RATES.ngn.snapshotStoragePerGbMonthKobo, 37500);
+  assert.equal(usdCentsToNgnKobo(500), 750000);
+  assert.equal(ngnKoboToUsdCentsFloor(750000), 500);
+  assert.equal(ngnKoboToUsdCentsFloor(1499), 0);
+  assert.equal(combinedAvailableUsdCents({
+    availableUsdCents: 100, availableNgnKobo: 750000,
+  }), 600);
+});
+
+test("NGN balance settles usage at 1500 naira per dollar", () => {
+  const ngnOnly = settlementAllocationDecision({
+    chargingEnabled: true, estimateUsdCents: 500,
+    capUsdCents: 1000, availableUsdCents: 0,
+    availableNgnKobo: 750000, preferredCurrency: "NGN",
+  });
+  assert.equal(ngnOnly.action, "debit");
+  assert.deepEqual(ngnOnly.allocations, [{
+    currency: "NGN", debitMinor: 750000, debitUsdCents: 500, ngnPerUsd: 1500,
+  }]);
+  // Preferred currency first, split only when one balance is short.
+  const split = settlementAllocationDecision({
+    chargingEnabled: true, estimateUsdCents: 500,
+    alreadyDebitedUsdCents: 100, capUsdCents: 1000,
+    availableUsdCents: 100, availableNgnKobo: 450000,
+    preferredCurrency: "NGN",
+  });
+  assert.equal(split.debitUsdCents, 400);
+  assert.deepEqual(split.allocations.map((a) => [a.currency, a.debitMinor]), [
+    ["NGN", 450000], ["USD", 100],
+  ]);
+  // Cap is canonical USD cents and blocks before any debit.
+  assert.equal(settlementAllocationDecision({
+    chargingEnabled: true, estimateUsdCents: 1100,
+    capUsdCents: 1000, availableUsdCents: 0,
+    availableNgnKobo: 7500000, preferredCurrency: "NGN",
+  }).reason, "over_cap");
+  // Combined short balance means no partial debit.
+  const short = settlementAllocationDecision({
+    chargingEnabled: true, estimateUsdCents: 500,
+    capUsdCents: null, availableUsdCents: 100,
+    availableNgnKobo: 450000, preferredCurrency: "USD",
+  });
+  assert.equal(short.action, "invoice_only");
+  assert.equal(short.reason, "insufficient_balance");
+  assert.deepEqual(short.allocations, []);
+  // A part cent of NGN balance cannot cover a whole cent.
+  assert.equal(settlementAllocationDecision({
+    chargingEnabled: true, estimateUsdCents: 1,
+    capUsdCents: null, availableUsdCents: 0,
+    availableNgnKobo: 1499, preferredCurrency: "NGN",
+  }).reason, "insufficient_balance");
 });

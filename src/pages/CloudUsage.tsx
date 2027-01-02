@@ -230,12 +230,12 @@ export default function CloudUsage({ theme, toggle, go }: PageProps) {
             <section className="cloud-panel">
               <div className="card-title"><span>PAY AS YOU GO FOR HEAVY BUILDERS</span><b>{usage.payAsYouGo.enabled ? "METERING ON" : "METERING OFF"}</b></div>
               <div className="cloud-editor-body">
-                <p className="cloud-empty">Usage is metered plainly before any bill. Estimate this month at approved rates: ${(usage.payAsYouGo.estimateCentsThisMonth / 100).toFixed(2)}. Rates: storage $0.25 per GB month, bandwidth $0.15 per GB, sync $0.75 per 100k operations, extra project $1.50 monthly, branch or preview $0.75 monthly, snapshot storage $0.25 per GB month. Enabling pay as you go turns charging on for this account. Settlement debits only the unpaid part of the estimate, only within your cap, and only when your available USD balance covers it. Naira balance stays separate and is not converted.</p>
+                <p className="cloud-empty">Usage is metered plainly before any bill. Estimate this month at approved rates: ${(usage.payAsYouGo.estimateCentsThisMonth / 100).toFixed(2)} ({moneyLabel(usage.payAsYouGo.estimateNgnKoboThisMonth ?? usage.payAsYouGo.estimateCentsThisMonth * 1500, "NGN")} at the explicit policy rate of ₦1,500 per $1). Rates: storage $0.25 (₦375) per GB month, bandwidth $0.15 (₦225) per GB, sync $0.75 (₦1,125) per 100k operations, extra project $1.50 (₦2,250) monthly, branch or preview $0.75 (₦1,125) monthly, snapshot storage $0.25 (₦375) per GB month. Enabling pay as you go turns charging on for this account. Settlement debits only the unpaid part of the estimate, only within your cap, from your preferred USD or NGN balance first.</p>
                 <div className="cloud-rows">
                   {Object.entries(usage.payAsYouGo.estimateLinesCents).map(([line, cents]) => (
-                    <div className="cloud-row" key={line}><span>{line}</span><b>${(cents / 100).toFixed(2)}</b></div>
+                    <div className="cloud-row" key={line}><span>{line}</span><b>${(cents / 100).toFixed(2)} · {moneyLabel(usage.payAsYouGo?.estimateLinesNgnKobo?.[line] ?? cents * 1500, "NGN")}</b></div>
                   ))}
-                  <div className="cloud-row"><span>Monthly cap</span><b>{usage.payAsYouGo.monthlyCapCents === null ? "No cap set" : `$${(usage.payAsYouGo.monthlyCapCents / 100).toFixed(2)}`}</b></div>
+                  <div className="cloud-row"><span>Monthly cap</span><b>{usage.payAsYouGo.monthlyCapCents === null ? "No cap set" : `$${(usage.payAsYouGo.monthlyCapCents / 100).toFixed(2)} · ${moneyLabel(usage.payAsYouGo.monthlyCapNgnKobo ?? usage.payAsYouGo.monthlyCapCents * 1500, "NGN")}`}</b></div>
                 </div>
                 <div className="cloud-actions">
                   <input className="cloud-field" value={paygCap} onChange={(e) => setPaygCap(e.target.value)} placeholder="Cap in dollars, for example 20" aria-label="Monthly cap in dollars" />
@@ -250,7 +250,7 @@ export default function CloudUsage({ theme, toggle, go }: PageProps) {
             <section className="cloud-panel">
               <div className="card-title"><span>ACCOUNT BALANCE</span><b>{wallet.chargingEnabled ? "CHARGING ON" : "CHARGING OFF"}</b></div>
               <div className="cloud-editor-body">
-                <p className="cloud-empty">{wallet.note} Dollar and naira balances stay separate. No silent conversion.</p>
+                <p className="cloud-empty">{wallet.note} Dollar and naira balances stay separate. Conversion is explicit at ₦1,500 per $1, never silent or market based.</p>
                 <div className="cloud-rows">
                   {wallet.balances.map((balance) => (
                     <div className="cloud-row" key={balance.currency}>
@@ -258,8 +258,11 @@ export default function CloudUsage({ theme, toggle, go }: PageProps) {
                       <b>{moneyLabel(balance.availableMinor, balance.currency)} available</b>
                     </div>
                   ))}
-                  <div className="cloud-row"><span>Estimate this month</span><b>{moneyLabel(wallet.estimateMinorThisMonth, "USD")}</b></div>
-                  <div className="cloud-row"><span>Rates</span><b>Storage $0.25/GB · Bandwidth $0.15/GB · Sync $0.75/100k · Extra project $1.50 · Branch or preview $0.75 · Snapshots $0.25/GB</b></div>
+                  <div className="cloud-row"><span>Combined available</span><b>{moneyLabel(wallet.combinedAvailableUsdCents ?? 0, "USD")} · {moneyLabel(wallet.combinedAvailableNgnKobo ?? 0, "NGN")}{wallet.alerts?.length ? ` · ${wallet.alerts.join(", ")}` : ""}</b></div>
+                  <div className="cloud-row"><span>Estimate this month</span><b>{moneyLabel(wallet.estimateMinorThisMonth, "USD")} · {moneyLabel(wallet.estimateNgnKoboThisMonth ?? wallet.estimateMinorThisMonth * 1500, "NGN")}</b></div>
+                  <div className="cloud-row"><span>Monthly cap</span><b>{wallet.monthlyCapMinor === null ? "No cap set" : `${moneyLabel(wallet.monthlyCapMinor, "USD")} · ${moneyLabel(wallet.monthlyCapNgnKobo ?? wallet.monthlyCapMinor * 1500, "NGN")}`}</b></div>
+                  <div className="cloud-row"><span>Settlement currency first</span><b>{wallet.walletCurrency} at ₦1,500 per $1</b></div>
+                  <div className="cloud-row"><span>Rates</span><b>Storage $0.25/₦375 per GB · Bandwidth $0.15/₦225 per GB · Sync $0.75/₦1,125 per 100k · Extra project $1.50/₦2,250 · Branch or preview $0.75/₦1,125 · Snapshots $0.25/₦375 per GB</b></div>
                 </div>
                 <div className="cloud-actions">
                   {wallet.topups.map((topup) => (
@@ -268,6 +271,15 @@ export default function CloudUsage({ theme, toggle, go }: PageProps) {
                       title={topup.configured ? "Top up through Bachs" : "Top up checkout opens after the fixed Bachs products are created and mapped"}
                       onClick={() => { setBusy(topup.code); void createWalletTopup(topup.code).then((result) => { window.location.assign(result.checkoutUrl) }).catch((err) => setError(errorText(err, "Top up could not start."))).finally(() => setBusy("")) }}>
                       TOP UP {moneyLabel(topup.amountMinor, topup.currency)}
+                    </button>
+                  ))}
+                </div>
+                <div className="cloud-actions">
+                  {(["USD", "NGN"] as const).map((currency) => (
+                    <button className={wallet.walletCurrency === currency ? "cloud-btn accent" : "cloud-btn"} type="button" key={currency}
+                      disabled={busy === "walletCurrency"}
+                      onClick={() => { setBusy("walletCurrency"); void putWalletSettings({ walletCurrency: currency }).then(async () => { setNotice(`${currency} balance settles first at ₦1,500 per $1. No charge was made now.`); await load() }).catch((err) => setError(errorText(err, "Save failed."))).finally(() => setBusy("")) }}>
+                      SETTLE {currency} FIRST
                     </button>
                   ))}
                 </div>
@@ -295,7 +307,7 @@ export default function CloudUsage({ theme, toggle, go }: PageProps) {
                     {invoices.slice(0, 12).map((invoice) => (
                       <div className="cloud-row" key={invoice.id}>
                         <span>{invoice.periodKey} · {invoice.status}{invoice.receiptReference ? ` · receipt ${invoice.receiptReference}` : ""}</span>
-                        <b>{moneyLabel(invoice.totalMinor, invoice.currency)}</b>
+                        <b>{moneyLabel(invoice.totalMinor, invoice.currency)}{invoice.currency === "USD" ? ` · ${moneyLabel(invoice.totalNgnKobo ?? invoice.totalMinor * 1500, "NGN")}` : ""}</b>
                       </div>
                     ))}
                   </div>

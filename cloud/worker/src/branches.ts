@@ -112,7 +112,7 @@ export function retryAfterSeconds(attempt: number): number {
 // Pay as you go for heavy builders. Rates raised a bit at Paul
 // direction on 1 January 2027. Charging opened on 2 January 2027
 // for accounts that enable pay as you go, subject to cap and
-// available USD balance.
+// available USD or NGN balance at 1,500 naira per dollar.
 export const PAYG_PROPOSED_RATES = {
   currency: "USD",
   status: "approved_rates_charging_open",

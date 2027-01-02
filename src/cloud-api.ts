@@ -60,7 +60,9 @@ export interface CloudSnapshot {
 
 export interface CloudPayAsYouGo {
   enabled: boolean; monthlyCapCents: number | null; currency: string
+  monthlyCapNgnKobo?: number | null; ngnPerUsd?: number
   estimateCentsThisMonth: number; estimateLinesCents: Record<string, number>
+  estimateNgnKoboThisMonth?: number; estimateLinesNgnKobo?: Record<string, number>
   rates: Record<string, unknown>; charging: string; note: string
   cap?: { capped: boolean; percentOfCap: number | null; action: string }
 }
@@ -645,7 +647,9 @@ export async function putPayAsYouGo(enabled: boolean, monthlyCapCents: number | 
 
 export interface CloudWalletBalance {
   currency: string; balanceMinor: number; reservedMinor: number
-  availableMinor: number; status: string; lowBalanceThresholdMinor: number
+  availableMinor: number; availableUsdCentsEquivalent?: number
+  estimateMinorThisMonth?: number; monthlyCapMinor?: number | null
+  status: string; lowBalanceThresholdMinor: number
   alerts: string[]; overagePaused: boolean; updatedAt: string
 }
 export interface CloudWalletTopup {
@@ -657,6 +661,10 @@ export interface CloudWallet {
   monthlyCapMinor: number | null; autoPauseOverage: boolean
   lowBalanceThresholdMinor: number; chargingEnabled: boolean; charging: string
   estimateMinorThisMonth: number; estimateLinesMinor: Record<string, number>
+  estimateNgnKoboThisMonth?: number; estimateLinesNgnKobo?: Record<string, number>
+  monthlyCapNgnKobo?: number | null; ngnPerUsd?: number
+  combinedAvailableUsdCents?: number; combinedAvailableNgnKobo?: number
+  alerts?: string[]; overagePaused?: boolean
   rates: Record<string, unknown>; topups: CloudWalletTopup[]; note: string
 }
 export interface CloudWalletLedgerEntry {
@@ -665,8 +673,9 @@ export interface CloudWalletLedgerEntry {
 }
 export interface CloudWalletInvoice {
   id: string; currency: string; periodKey: string; totalMinor: number
+  totalNgnKobo?: number; ngnPerUsd?: number
   status: string; receiptReference: string | null; createdAt: string
-  lines: Array<{ meterKind: string; amountMinor: number; description: string }>
+  lines: Array<{ meterKind: string; amountMinor: number; amountNgnKobo?: number; description: string }>
 }
 export async function getWallet(): Promise<CloudWallet> {
   const body = await request<{ wallet: CloudWallet }>("/billing/wallet")
