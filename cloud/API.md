@@ -325,15 +325,20 @@ reach the server.
   `{enabled, monthlyCapCents}` save metering and cap settings.
   Enabling pay as you go also turns charging on for that account.
   Turning it off turns charging off.
-- `GET /billing/wallet` returns USD and NGN balances kept separate
-  with no silent conversion, reserved and available amounts, alerts,
-  estimate lines, rates, cap and fixed top up codes.
+- `GET /billing/wallet` returns USD and NGN balances kept separate,
+  reserved and available amounts, combined available balance, alerts,
+  estimate lines in USD cents and NGN kobo, rates, cap in both
+  currencies and fixed top up codes. Conversion is explicit at the
+  approved policy rate of 1,500 naira per dollar, never silent or
+  market based. One USD cent is exactly 1,500 NGN kobo.
 - `GET /billing/wallet/ledger` returns the immutable ledger. Top up
   credits, usage debits, reserves, releases, refund credits,
   reversals and admin adjustments stand as entries and are never
   edited or deleted. Corrections are new reversal entries.
 - `GET /billing/wallet/invoices` returns monthly invoices with meter
-  lines and receipt references once paid.
+  lines and receipt references once paid. Invoice totals stay
+  canonical in USD cents and also carry `totalNgnKobo` and line
+  `amountNgnKobo` at 1,500 naira per dollar.
 - `POST /billing/wallet/topup` body `{code}` starts a Bachs checkout
   for a fixed top up amount decided on the server. Balance credits
   only from a signed Bachs webhook, once per checkout reference,
@@ -342,8 +347,11 @@ reach the server.
   mapped product answers `503 TOPUP_NOT_CONFIGURED`.
 - `PUT /billing/wallet/settings` body `{enabled, monthlyCapMinor,
   walletCurrency, lowBalanceThresholdMinor, autoPauseOverage}` saves
-  wallet settings. An explicit `enabled` value also turns charging
-  on or off for that account; omitting it preserves charging state.
+  wallet settings. `monthlyCapMinor` and
+  `lowBalanceThresholdMinor` are canonical USD cents;
+  `walletCurrency` chooses which balance settles first. An explicit
+  `enabled` value also turns charging on or off for that account;
+  omitting it preserves charging state.
   Overage pauses at zero balance or cap. Reads,
   export and delete always stay open and data is never deleted for
   zero balance.
@@ -354,15 +362,21 @@ reach the server.
 - Refund and dispute webhooks reverse a credited top up once, capped
   at the credited amount. Balance may go negative as a debt state.
 - Daily settlement builds the current period invoice from metered
-  lines, records low balance and cap alerts, and debits only the
-  unpaid delta when `charging_enabled` is on, the cap allows the
-  full estimate and available USD balance covers the delta. Rates
-  and caps are USD. Naira balance is not silently converted.
+  lines, records low balance and cap alerts on combined balance,
+  and debits only the unpaid delta when `charging_enabled` is on,
+  the cap allows the full estimate and combined USD and NGN
+  balance covers the delta. Preferred currency settles first; a
+  split debit across both balances happens only when one balance
+  cannot cover the full delta. Each ledger entry is idempotent
+  and NGN entries carry the 1,500 naira per dollar policy rate.
+  No partial debit happens when combined balance is short.
 - Approved rates, raised 1 January 2027, charging opened
-  2 January 2027 for accounts that enable pay as you go: storage
-  overage $0.25 per GB month, bandwidth $0.15 per GB, sync $0.75
-  per 100k operations, extra project $1.50 per month, branch or
-  preview $0.75 per month, snapshot storage $0.25 per GB month.
+  2 January 2027 for accounts that enable pay as you go, NGN policy
+  rate set 2 January 2027: storage overage $0.25 or ₦375 per GB
+  month, bandwidth $0.15 or ₦225 per GB, sync $0.75 or ₦1,125
+  per 100k operations, extra project $1.50 or ₦2,250 per month,
+  branch or preview $0.75 or ₦1,125 per month, snapshot storage
+  $0.25 or ₦375 per GB month.
   Free stays 3 projects and 100 MB. Pro
   stays 25 projects and 5 GB. Domain sales and Agent Passport
   gates unchanged.

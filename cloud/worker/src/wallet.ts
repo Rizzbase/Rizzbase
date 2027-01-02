@@ -3,14 +3,15 @@
 //
 // Money rules:
 // - Integer minor units only. USD cents, NGN kobo. No floats.
-// - USD and NGN balances stay separate. No silent conversion, ever.
+// - USD and NGN balances stay separate. Conversion is explicit at
+//   the approved policy rate below, never silent or market based.
 // - Balance is a cache. The ledger is truth, and corrections are new
 //   reversal entries, never edits or deletes.
 // - Top up credit comes from a signed Bachs webhook only, never from
 //   a redirect, and lands once per checkout reference.
 // - Charging opened at Paul direction on 2 January 2027. A user
 //   turns it on by enabling pay as you go; settlement still needs
-//   cap headroom and enough available USD balance. The first real
+//   cap headroom and enough available USD or NGN balance. The first real
 //   signed Bachs top up webhook remains unproven.
 
 import type { BachsEvent } from "./billing.ts";
@@ -23,16 +24,64 @@ export function cleanWalletCurrency(value: unknown): WalletCurrency | null {
 
 // Raised a bit at Paul direction on 1 January 2027. These numbers
 // price estimates and invoices for accounts that enable charging.
+// Explicit conversion policy approved by Paul on 2 January 2027:
+// one US dollar settles as 1,500 naira. Integer arithmetic makes
+// one USD cent exactly 1,500 NGN kobo, so NGN usage debits never
+// need rounding. Estimates and caps stay canonical in USD cents;
+// NGN amounts are exact conversions of those cents.
+export const PAYG_NGN_PER_USD = 1500;
+export const PAYG_KOBO_PER_USD_CENT = 1500;
+
 export const PAYG_RATES = {
   currency: "USD",
   status: "approved_rates_charging_open",
+  ngnPerUsd: PAYG_NGN_PER_USD,
+  koboPerUsdCent: PAYG_KOBO_PER_USD_CENT,
   storagePerGbMonthCents: 25,
   bandwidthPerGbCents: 15,
   syncOpsPer100kCents: 75,
   extraProjectPerMonthCents: 150,
   branchOrPreviewPerMonthCents: 75,
   snapshotStoragePerGbMonthCents: 25,
+  ngn: {
+    currency: "NGN",
+    storagePerGbMonthKobo: 25 * PAYG_KOBO_PER_USD_CENT,
+    bandwidthPerGbKobo: 15 * PAYG_KOBO_PER_USD_CENT,
+    syncOpsPer100kKobo: 75 * PAYG_KOBO_PER_USD_CENT,
+    extraProjectPerMonthKobo: 150 * PAYG_KOBO_PER_USD_CENT,
+    branchOrPreviewPerMonthKobo: 75 * PAYG_KOBO_PER_USD_CENT,
+    snapshotStoragePerGbMonthKobo: 25 * PAYG_KOBO_PER_USD_CENT,
+  },
 } as const;
+
+export function usdCentsToNgnKobo(cents: number): number {
+  if (!Number.isSafeInteger(cents)) return 0;
+  const kobo = cents * PAYG_KOBO_PER_USD_CENT;
+  return Number.isSafeInteger(kobo) ? kobo : 0;
+}
+
+// Floor, never round up: a part cent of NGN balance cannot cover a
+// whole cent of usage. Negative debt converts toward zero here;
+// settlement coverage checks handle debt through combined balance.
+export function ngnKoboToUsdCentsFloor(kobo: number): number {
+  if (!Number.isSafeInteger(kobo)) return 0;
+  return Math.trunc(kobo / PAYG_KOBO_PER_USD_CENT);
+}
+
+export function paygMinorInCurrency(
+  usdCents: number,
+  currency: WalletCurrency
+): number {
+  return currency === "NGN" ? usdCentsToNgnKobo(usdCents) : usdCents;
+}
+
+export function combinedAvailableUsdCents(input: {
+  availableUsdCents: number;
+  availableNgnKobo: number;
+}): number {
+  return input.availableUsdCents +
+    ngnKoboToUsdCentsFloor(input.availableNgnKobo);
+}
 
 // Fixed top up amounts. The browser sends a code only; amount,
 // currency and corridors are decided here. Product ids are mapped
@@ -280,7 +329,7 @@ export function walletAlertState(input: {
 
 // Settlement decision for the unpaid part of one period. Debit only
 // when charging is on for the account, the cap allows the full
-// estimate and available USD balance covers the unpaid delta.
+// estimate and available balance covers the unpaid delta.
 // Otherwise the invoice stays issued and unpaid and overage pauses;
 // data is never deleted for zero balance.
 export function settlementDecision(input: {
@@ -316,4 +365,79 @@ export function settlementDecision(input: {
 
 export function periodKey(date: Date): string {
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+
+export interface SettlementAllocation {
+  currency: WalletCurrency;
+  debitMinor: number;
+  debitUsdCents: number;
+  ngnPerUsd: number;
+}
+
+// Multi currency settlement for one unpaid delta. The account
+// preferred currency is spent first, then the other balance, so a
+// mixed USD and NGN wallet can settle without a silent conversion:
+// every NGN debit is an exact multiple of 1,500 kobo per USD cent
+// and carries the policy rate in its ledger metadata. No partial
+// debit happens when combined balance cannot cover the full delta.
+export function settlementAllocationDecision(input: {
+  chargingEnabled: boolean;
+  estimateUsdCents: number;
+  alreadyDebitedUsdCents?: number;
+  capUsdCents: number | null;
+  availableUsdCents: number;
+  availableNgnKobo: number;
+  preferredCurrency?: WalletCurrency;
+}): {
+  action: "debit" | "invoice_only" | "none";
+  reason: string;
+  debitUsdCents: number;
+  allocations: SettlementAllocation[];
+} {
+  const already = Math.max(0, input.alreadyDebitedUsdCents ?? 0);
+  const debitUsdCents = Math.max(0, input.estimateUsdCents - already);
+  if (input.estimateUsdCents <= 0) {
+    return { action: "none", reason: "no_usage", debitUsdCents: 0, allocations: [] };
+  }
+  if (debitUsdCents <= 0) {
+    return { action: "none", reason: "already_debited", debitUsdCents: 0, allocations: [] };
+  }
+  if (!input.chargingEnabled) {
+    return { action: "invoice_only", reason: "charging_off", debitUsdCents, allocations: [] };
+  }
+  if (input.capUsdCents !== null && input.estimateUsdCents > input.capUsdCents) {
+    return { action: "invoice_only", reason: "over_cap", debitUsdCents, allocations: [] };
+  }
+  const combined = combinedAvailableUsdCents({
+    availableUsdCents: input.availableUsdCents,
+    availableNgnKobo: input.availableNgnKobo,
+  });
+  if (combined < debitUsdCents) {
+    return { action: "invoice_only", reason: "insufficient_balance", debitUsdCents, allocations: [] };
+  }
+  const preferred = input.preferredCurrency ?? "USD";
+  const order: WalletCurrency[] = preferred === "NGN" ? ["NGN", "USD"] : ["USD", "NGN"];
+  const availableCents: Record<WalletCurrency, number> = {
+    USD: Math.max(0, input.availableUsdCents),
+    NGN: Math.max(0, ngnKoboToUsdCentsFloor(input.availableNgnKobo)),
+  };
+  let remaining = debitUsdCents;
+  const allocations: SettlementAllocation[] = [];
+  for (const currency of order) {
+    if (remaining <= 0) break;
+    const portion = Math.min(remaining, availableCents[currency]);
+    if (portion <= 0) continue;
+    allocations.push({
+      currency,
+      debitUsdCents: portion,
+      debitMinor: paygMinorInCurrency(portion, currency),
+      ngnPerUsd: PAYG_NGN_PER_USD,
+    });
+    remaining -= portion;
+  }
+  if (remaining > 0) {
+    return { action: "invoice_only", reason: "insufficient_balance", debitUsdCents, allocations: [] };
+  }
+  return { action: "debit", reason: "covered", debitUsdCents, allocations };
 }

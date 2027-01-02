@@ -138,7 +138,10 @@ import {
 } from "./branches.ts";
 import {
   cleanIdempotencyKey, cleanMinorAmount, cleanWalletCurrency,
-  PAYG_RATES, periodKey, settlementDecision, TOPUP_PLANS,
+  combinedAvailableUsdCents, PAYG_KOBO_PER_USD_CENT, PAYG_NGN_PER_USD,
+  PAYG_RATES,
+  paygMinorInCurrency, periodKey, settlementAllocationDecision,
+  TOPUP_PLANS, usdCentsToNgnKobo,
   topupCheckoutBody, topupPaymentFromEvent, topupPlanByCode,
   topupProductId, topupReversalFromEvent, walletAlertState,
   type LedgerKind, type WalletCurrency,
@@ -7091,13 +7094,20 @@ async function usagePayload(env: Env, userId: string) {
       currency: paygRow?.currency ?? "USD",
       estimateCentsThisMonth: paygEstimate.totalCents,
       estimateLinesCents: paygEstimate.lines,
+      estimateNgnKoboThisMonth: usdCentsToNgnKobo(paygEstimate.totalCents),
+      estimateLinesNgnKobo: Object.fromEntries(
+        Object.entries(paygEstimate.lines).map(([line, cents]) => [line, usdCentsToNgnKobo(cents)])
+      ),
+      monthlyCapNgnKobo: paygRow?.monthly_cap_cents === null || paygRow?.monthly_cap_cents === undefined
+        ? null : usdCentsToNgnKobo(paygRow.monthly_cap_cents),
+      ngnPerUsd: PAYG_NGN_PER_USD,
       rates: PAYG_RATES,
       cap: paygCapState(paygEstimate.totalCents, paygRow?.monthly_cap_cents ?? null),
       chargingEnabled: Boolean(paygRow?.charging_enabled),
       charging: paygRow?.charging_enabled ? "enabled" : "off",
       note: paygRow?.charging_enabled
-        ? "Charging is on for this account. Settlement debits only the unpaid part of the estimate, only within your cap, and only when available USD balance covers it."
-        : "Charging is off for this account. Enable pay as you go to turn it on, subject to your cap and available USD balance.",
+        ? "Charging is on for this account. Settlement debits only the unpaid part of the estimate, only within your cap, and only when available USD or NGN balance covers it at the explicit policy rate of 1,500 naira per dollar."
+        : "Charging is off for this account. Enable pay as you go to turn it on, subject to your cap and available USD or NGN balance at 1,500 naira per dollar.",
     },
     limits: PLAN_LIMIT_TABLE,
     sealedBoundary: {
@@ -9907,7 +9917,7 @@ async function putPayAsYouGo(request: Request, env: Env, _params: Record<string,
   await ensureWalletAccounts(env, auth.userId);
   const usage = await usagePayload(env, auth.userId);
   return json({ payAsYouGo: usage.payAsYouGo, note: body.enabled
-    ? "Pay as you go charging is on for this account. No charge was made now; settlement still needs cap headroom and available USD balance."
+    ? "Pay as you go charging is on for this account. No charge was made now; settlement still needs cap headroom and available USD or NGN balance at 1,500 naira per dollar."
     : "Pay as you go charging is off for this account. No charge was made." });
 }
 
@@ -10031,13 +10041,33 @@ async function walletPayload(env: Env, userId: string) {
     usagePayload(env, userId),
   ]);
   const estimateMinor = usage.payAsYouGo.estimateCentsThisMonth;
+  const availableOf = (currency: string) => {
+    const row = accounts.find((item) => item.currency === currency);
+    return (row?.balance_minor ?? 0) - (row?.reserved_minor ?? 0);
+  };
+  const combinedAvailable = combinedAvailableUsdCents({
+    availableUsdCents: availableOf("USD"),
+    availableNgnKobo: availableOf("NGN"),
+  });
+  const combinedState = walletAlertState({
+    balanceMinor: combinedAvailable,
+    reservedMinor: 0,
+    estimateMinor,
+    capMinor: settings?.monthly_cap_cents ?? null,
+    lowBalanceThresholdMinor: settings?.low_balance_threshold_minor ?? 0,
+    enabled: Boolean(settings?.enabled),
+  });
   const balances = accounts.map((row) => {
+    const currency = row.currency as WalletCurrency;
     const state = walletAlertState({
       balanceMinor: row.balance_minor,
       reservedMinor: row.reserved_minor,
-      estimateMinor: row.currency === "USD" ? estimateMinor : 0,
-      capMinor: row.currency === "USD" ? (settings?.monthly_cap_cents ?? null) : null,
-      lowBalanceThresholdMinor: settings?.low_balance_threshold_minor ?? row.low_balance_threshold_minor,
+      estimateMinor: paygMinorInCurrency(estimateMinor, currency),
+      capMinor: settings?.monthly_cap_cents === null || settings?.monthly_cap_cents === undefined
+        ? null : paygMinorInCurrency(settings.monthly_cap_cents, currency),
+      // Low balance is judged on combined USD equivalent balance,
+      // so a zero USD row beside a funded NGN row is not paused.
+      lowBalanceThresholdMinor: -1,
       enabled: Boolean(settings?.enabled),
     });
     return {
@@ -10045,10 +10075,16 @@ async function walletPayload(env: Env, userId: string) {
       balanceMinor: row.balance_minor,
       reservedMinor: row.reserved_minor,
       availableMinor: state.availableMinor,
+      availableUsdCentsEquivalent: currency === "NGN"
+        ? Math.trunc(state.availableMinor / PAYG_KOBO_PER_USD_CENT) : state.availableMinor,
+      estimateMinorThisMonth: paygMinorInCurrency(estimateMinor, currency),
+      monthlyCapMinor: settings?.monthly_cap_cents === null || settings?.monthly_cap_cents === undefined
+        ? null : paygMinorInCurrency(settings.monthly_cap_cents, currency),
       status: row.status,
-      lowBalanceThresholdMinor: settings?.low_balance_threshold_minor ?? row.low_balance_threshold_minor,
-      alerts: state.alerts,
-      overagePaused: state.overagePaused,
+      lowBalanceThresholdMinor: paygMinorInCurrency(
+        settings?.low_balance_threshold_minor ?? 0, currency),
+      alerts: state.alerts.filter((alert) => alert !== "paused"),
+      overagePaused: combinedState.overagePaused,
       updatedAt: row.updated_at,
     };
   });
@@ -10071,11 +10107,19 @@ async function walletPayload(env: Env, userId: string) {
     charging: settings?.charging_enabled ? "enabled" : "off",
     estimateMinorThisMonth: estimateMinor,
     estimateLinesMinor: usage.payAsYouGo.estimateLinesCents,
+    estimateNgnKoboThisMonth: usage.payAsYouGo.estimateNgnKoboThisMonth,
+    estimateLinesNgnKobo: usage.payAsYouGo.estimateLinesNgnKobo,
+    monthlyCapNgnKobo: usage.payAsYouGo.monthlyCapNgnKobo,
+    ngnPerUsd: PAYG_NGN_PER_USD,
+    combinedAvailableUsdCents: combinedAvailable,
+    combinedAvailableNgnKobo: usdCentsToNgnKobo(combinedAvailable),
+    alerts: combinedState.alerts,
+    overagePaused: combinedState.overagePaused,
     rates: PAYG_RATES,
     cap: usage.payAsYouGo.cap,
     topups,
     note: settings?.charging_enabled
-      ? "Charging is on. Top up credit lands after a signed Bachs webhook, never from the redirect. Usage debits use USD balance only; naira balance is not converted."
+      ? "Charging is on. Top up credit lands after a signed Bachs webhook, never from the redirect. Usage settles from your preferred USD or NGN balance first at the explicit policy rate of 1,500 naira per dollar."
       : "Charging is off for this account. Enable pay as you go to turn it on. Top up credit lands after a signed Bachs webhook, never from the redirect.",
   };
 }
@@ -10130,13 +10174,19 @@ async function getWalletInvoices(_request: Request, env: Env, _params: Record<st
       id: invoice.id, currency: invoice.currency,
       periodKey: invoice.period_key, periodStart: invoice.period_start,
       periodEnd: invoice.period_end, subtotalMinor: invoice.subtotal_minor,
-      totalMinor: invoice.total_minor, status: invoice.status,
+      totalMinor: invoice.total_minor,
+      totalNgnKobo: invoice.currency === "USD"
+        ? usdCentsToNgnKobo(Number(invoice.total_minor)) : invoice.total_minor,
+      ngnPerUsd: PAYG_NGN_PER_USD,
+      status: invoice.status,
       receiptReference: invoice.receipt_reference,
       issuedAt: invoice.issued_at, dueAt: invoice.due_at,
       paidAt: invoice.paid_at, createdAt: invoice.created_at,
       lines: (lines.results ?? []).map((line) => ({
         meterKind: line.meter_kind, quantity: line.quantity, unit: line.unit,
         rateMinor: line.rate_minor, amountMinor: line.amount_minor,
+        amountNgnKobo: invoice.currency === "USD"
+          ? usdCentsToNgnKobo(Number(line.amount_minor)) : line.amount_minor,
         description: line.description,
       })),
     });
@@ -10406,8 +10456,11 @@ async function adminWallet(request: Request, env: Env, params: Record<string, st
 // Daily settlement and alerts. Builds or refreshes the current
 // period invoice from the estimate lines, records alert states, and
 // debits only the unpaid delta when charging is on for the account,
-// the cap allows the full estimate and USD balance covers the delta.
-// Rates and caps are USD. Naira balance is never silently converted.
+// the cap allows the full estimate and combined balance covers the
+// delta. Estimates, caps and invoices stay canonical in USD cents.
+// NGN balance settles at the explicit policy rate of 1,500 naira
+// per dollar, preferred currency first, split across both balances
+// only when one balance cannot cover the full delta.
 async function runWalletSettlement(env: Env): Promise<void> {
   const users = await env.DB.prepare(
     "SELECT user_id FROM payg_settings WHERE enabled = 1 LIMIT 500"
@@ -10424,11 +10477,19 @@ async function runWalletSettlement(env: Env): Promise<void> {
       const estimate = usage.payAsYouGo.estimateCentsThisMonth;
       const currency = "USD" as const;
       const accounts = await walletAccounts(env, userId);
-      const account = accounts.find((row) => row.currency === currency);
-      const available = (account?.balance_minor ?? 0) - (account?.reserved_minor ?? 0);
+      const availableOf = (code: string) => {
+        const row = accounts.find((item) => item.currency === code);
+        return (row?.balance_minor ?? 0) - (row?.reserved_minor ?? 0);
+      };
+      const availableUsd = availableOf("USD");
+      const availableNgn = availableOf("NGN");
+      const available = combinedAvailableUsdCents({
+        availableUsdCents: availableUsd,
+        availableNgnKobo: availableNgn,
+      });
       const state = walletAlertState({
-        balanceMinor: account?.balance_minor ?? 0,
-        reservedMinor: account?.reserved_minor ?? 0,
+        balanceMinor: available,
+        reservedMinor: 0,
         estimateMinor: estimate,
         capMinor: settings?.monthly_cap_cents ?? null,
         lowBalanceThresholdMinor: settings?.low_balance_threshold_minor ?? 0,
@@ -10442,7 +10503,7 @@ async function runWalletSettlement(env: Env): Promise<void> {
              detail = excluded.detail, last_sent_at = datetime('now')`
         ).bind(crypto.randomUUID(), userId, currency, kind,
           settings?.low_balance_threshold_minor ?? 0,
-          `available=${available} estimate=${estimate}`).run().catch(() => {});
+          `availableUsdCents=${available} availableUsd=${availableUsd} availableNgnKobo=${availableNgn} estimateUsdCents=${estimate} ngnPerUsd=${PAYG_NGN_PER_USD}`).run().catch(() => {});
       }
       if (estimate <= 0) continue;
       const invoiceId = crypto.randomUUID();
@@ -10475,24 +10536,31 @@ async function runWalletSettlement(env: Env): Promise<void> {
              (id, invoice_id, meter_kind, quantity, unit, rate_minor, amount_minor, description)
            VALUES (?, ?, ?, 1, 'period', ?, ?, ?)`
         ).bind(crypto.randomUUID(), invoice.id, meter, cents, cents,
-          `${meter} usage for ${key} at approved pay as you go rates`)
+          `${meter} usage for ${key} at approved pay as you go rates; NGN equivalent ${usdCentsToNgnKobo(cents)} kobo at 1500 naira per dollar`)
           .run().catch(() => {});
       }
-      const debited = await env.DB.prepare(
-        `SELECT COALESCE(SUM(-amount_minor), 0) AS minor
+      const debitedRows = await env.DB.prepare(
+        `SELECT currency, COALESCE(SUM(-amount_minor), 0) AS minor
            FROM wallet_ledger_entries
-          WHERE user_id = ? AND currency = ? AND kind = 'usage_debit'
+          WHERE user_id = ? AND kind = 'usage_debit'
             AND source_type = 'wallet_invoice' AND source_id = ?
-            AND applied = 1`
-      ).bind(userId, currency, invoice.id)
-        .first<{ minor: number }>().catch(() => null);
-      const alreadyDebitedMinor = Math.max(0, debited?.minor ?? 0);
-      const decision = settlementDecision({
+            AND applied = 1
+          GROUP BY currency`
+      ).bind(userId, invoice.id)
+        .all<{ currency: string; minor: number }>()
+        .catch(() => ({ results: [] as { currency: string; minor: number }[] }));
+      const alreadyDebitedMinor = Math.max(0, (debitedRows.results ?? [])
+        .reduce((sum, row) => sum + (row.currency === "NGN"
+          ? Math.trunc(row.minor / PAYG_KOBO_PER_USD_CENT)
+          : row.minor), 0));
+      const decision = settlementAllocationDecision({
         chargingEnabled: Boolean(settings?.charging_enabled),
-        estimateMinor: estimate,
-        alreadyDebitedMinor,
-        capMinor: settings?.monthly_cap_cents ?? null,
-        availableMinor: available,
+        estimateUsdCents: estimate,
+        alreadyDebitedUsdCents: alreadyDebitedMinor,
+        capUsdCents: settings?.monthly_cap_cents ?? null,
+        availableUsdCents: availableUsd,
+        availableNgnKobo: availableNgn,
+        preferredCurrency: cleanWalletCurrency(settings?.wallet_currency) ?? "USD",
       });
       if (decision.action === "none" && decision.reason === "already_debited") {
         await env.DB.prepare(
@@ -10506,17 +10574,29 @@ async function runWalletSettlement(env: Env): Promise<void> {
           .run().catch(() => {});
       }
       if (decision.action === "debit") {
-        const result = await applyLedgerEntry(env, {
-          userId, currency, kind: "usage_debit",
-          amountMinor: -decision.debitMinor,
-          reference: `usage:${key}:${currency}:${estimate}`,
-          idempotencyKey: `usage:${key}:${currency}:${estimate}`,
-          sourceType: "wallet_invoice", sourceId: invoice.id,
-          periodStart, periodEnd,
-          metadata: { periodKey: key, estimateMinor: estimate,
-            alreadyDebitedMinor },
-        });
-        if (result.applied) {
+        let settledUsdCents = alreadyDebitedMinor;
+        for (const allocation of decision.allocations) {
+          const result = await applyLedgerEntry(env, {
+            userId, currency: allocation.currency, kind: "usage_debit",
+            amountMinor: -allocation.debitMinor,
+            reference: `usage:${key}:${allocation.currency}:${estimate}`,
+            idempotencyKey: `usage:${key}:${allocation.currency}:${estimate}`,
+            sourceType: "wallet_invoice", sourceId: invoice.id,
+            periodStart, periodEnd,
+            metadata: { periodKey: key, estimateUsdCents: estimate,
+              alreadyDebitedUsdCents: alreadyDebitedMinor,
+              debitUsdCents: allocation.debitUsdCents,
+              ngnPerUsd: allocation.ngnPerUsd },
+          });
+          // A duplicate idempotency key means this allocation was
+          // already applied by an earlier settlement run.
+          settledUsdCents += allocation.debitUsdCents;
+          if (result.applied) {
+            await audit(env, null, userId, "wallet.usage_debited", null,
+              `${allocation.debitMinor}${allocation.currency}:${key}:ngnPerUsd=${allocation.ngnPerUsd}`);
+          }
+        }
+        if (settledUsdCents >= estimate) {
           await env.DB.prepare(
             `UPDATE wallet_invoices
                 SET status = 'paid', paid_at = datetime('now'),
@@ -10524,8 +10604,6 @@ async function runWalletSettlement(env: Env): Promise<void> {
               WHERE id = ?`
           ).bind(`rcpt_${invoice.id.replace(/-/g, "")}`, invoice.id)
             .run().catch(() => {});
-          await audit(env, null, userId, "wallet.usage_debited", null,
-            `${decision.debitMinor}${currency}:${key}`);
         }
       }
     } catch {
