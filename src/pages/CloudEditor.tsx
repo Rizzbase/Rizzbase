@@ -428,15 +428,11 @@ function parseJsonImport(
   return { collections, users: [...users.values()] }
 }
 
-function readHistory(): string[] {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(HISTORY_KEY) ?? "[]") as unknown
-    return Array.isArray(parsed)
-      ? parsed.filter((item): item is string => typeof item === "string").slice(0, 20)
-      : []
-  } catch {
-    return []
-  }
+// Query history can carry sensitive literals from the records being
+// inspected, so it lives in memory for this tab only and is never
+// written to web storage. Legacy copies are purged on load.
+function purgeLegacyHistory() {
+  try { localStorage.removeItem(HISTORY_KEY) } catch { /* private mode */ }
 }
 
 export default function CloudEditor({
@@ -459,7 +455,7 @@ export default function CloudEditor({
   const [checked, setChecked] = useState<string[]>([])
   const [saved, setSaved] = useState<CloudSavedQuery[]>([])
   const [saveName, setSaveName] = useState("")
-  const [history, setHistory] = useState<string[]>(readHistory)
+  const [history, setHistory] = useState<string[]>([])
   const [insertCollection, setInsertCollection] = useState("waitlist")
   const [insertId, setInsertId] = useState("")
   const [insertJson, setInsertJson] = useState('{\n  "email": "ada@example.com"\n}')
@@ -496,6 +492,7 @@ export default function CloudEditor({
   }, [])
 
   useEffect(() => {
+    purgeLegacyHistory()
     if (!getStoredCloudKey()) {
       window.location.assign("/login")
       return
@@ -535,9 +532,7 @@ export default function CloudEditor({
 
   const rememberQuery = (text: string) => {
     setHistory((current) => {
-      const next = [text, ...current.filter((item) => item !== text)].slice(0, 20)
-      localStorage.setItem(HISTORY_KEY, JSON.stringify(next))
-      return next
+      return [text, ...current.filter((item) => item !== text)].slice(0, 20)
     })
   }
 

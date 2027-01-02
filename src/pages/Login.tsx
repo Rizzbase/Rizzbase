@@ -3,66 +3,37 @@ import { useEffect, useRef, useState } from "react"
 import type { FormEvent } from "react"
 import type { PageProps } from "../types"
 import { Icon, Logo, ThemeToggle } from "../components/ui"
-import { CloudApiError, login, loginMfa, storeCloudSession } from "../cloud-api"
+import {
+  CloudApiError, getMfaChallengeStatus, login, loginMfa, storeCloudSession,
+} from "../cloud-api"
 
 // Rizzbase Cloud log in. Reached by direct link only (/login): nothing on
 // the public site links here. On success the returned Dashboard key is
 // stored and the browser lands on the cloud dashboard.
-// Phones often kill or reload the browser tab while the user is in the
-// authenticator app. The pending MFA challenge therefore lives in
-// sessionStorage, not only in React state, so returning to the tab
-// resumes at the code step instead of restarting at the password.
-// The token is short lived, attempt capped and hashed server side,
-// and it is cleared on success, expiry or starting again. The
-// password and the code itself are never stored.
-const CHALLENGE_KEY = "rizzbase-mfa-challenge"
-const CHALLENGE_TTL_MS = 10 * 60 * 1000
+// The pending MFA challenge token lives only in an httpOnly cookie set
+// by the server, scoped to the MFA routes for ten minutes. Page script
+// never sees it and nothing credential shaped rests in web storage, so
+// a phone killing the tab during the authenticator round trip resumes
+// at the code step through the challenge status check below. The
+// password and the code itself are never stored either.
+const LEGACY_CHALLENGE_KEY = "rizzbase-mfa-challenge"
 
-type SavedChallenge = { email: string; token: string; expiresAt: number }
-
-function readChallenge(): SavedChallenge | null {
+function purgeLegacyChallenge() {
   try {
-    const raw = sessionStorage.getItem(CHALLENGE_KEY)
-    if (!raw) return null
-    const saved = JSON.parse(raw) as SavedChallenge
-    if (!saved.token || saved.expiresAt < Date.now()) {
-      sessionStorage.removeItem(CHALLENGE_KEY)
-      return null
-    }
-    return saved
+    // Older builds kept the challenge token in sessionStorage. Remove
+    // any copy still resting there; the cookie flow replaces it.
+    sessionStorage.removeItem(LEGACY_CHALLENGE_KEY)
   } catch {
-    return null
-  }
-}
-
-function saveChallenge(email: string, token: string) {
-  try {
-    const saved: SavedChallenge = {
-      email,
-      token,
-      expiresAt: Date.now() + CHALLENGE_TTL_MS,
-    }
-    sessionStorage.setItem(CHALLENGE_KEY, JSON.stringify(saved))
-  } catch {
-    // Storage can be unavailable in private modes. Sign in still works.
-  }
-}
-
-function clearChallenge() {
-  try {
-    sessionStorage.removeItem(CHALLENGE_KEY)
-  } catch {
-    // Nothing to clear.
+    // Storage can be unavailable in private modes.
   }
 }
 
 export default function Login({ theme, toggle, go }: PageProps) {
-  const [saved] = useState<SavedChallenge | null>(readChallenge)
-  const [email, setEmail] = useState(saved?.email ?? "")
+  const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
-  const [challengeToken, setChallengeToken] = useState(saved?.token ?? "")
+  const [mfaPending, setMfaPending] = useState(false)
   const [mfaCode, setMfaCode] = useState("")
   const [showPassword, setShowPassword] = useState(false)
   const formRef = useRef<HTMLFormElement>(null)
@@ -73,7 +44,7 @@ export default function Login({ theme, toggle, go }: PageProps) {
   useEffect(() => {
     const code = mfaCode.trim()
     if (
-      challengeToken &&
+      mfaPending &&
       /^\d{6}$/.test(code) &&
       !busy &&
       autoSubmitted.current !== code
@@ -81,7 +52,25 @@ export default function Login({ theme, toggle, go }: PageProps) {
       autoSubmitted.current = code
       formRef.current?.requestSubmit()
     }
-  }, [mfaCode, challengeToken, busy])
+  }, [mfaCode, mfaPending, busy])
+
+  // Resume the code step after a reload or tab kill. The server reads
+  // its httpOnly challenge cookie and answers only whether a live
+  // challenge exists and which account it belongs to.
+  useEffect(() => {
+    purgeLegacyChallenge()
+    let live = true
+    getMfaChallengeStatus()
+      .then((status) => {
+        if (!live || !status.pending) return
+        setMfaPending(true)
+        if (status.email) setEmail(status.email)
+      })
+      .catch(() => {
+        // No live challenge or no connection: password step stands.
+      })
+    return () => { live = false }
+  }, [])
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -89,16 +78,14 @@ export default function Login({ theme, toggle, go }: PageProps) {
     setError("")
     setBusy(true)
     try {
-      const result = challengeToken
-        ? await loginMfa(challengeToken, mfaCode.trim())
+      const result = mfaPending
+        ? await loginMfa(mfaCode.trim())
         : await login(email, password)
       if ("mfaRequired" in result) {
-        setChallengeToken(result.challengeToken)
-        saveChallenge(email, result.challengeToken)
+        setMfaPending(true)
         setPassword("")
         return
       }
-      clearChallenge()
       storeCloudSession(result.user.email, result.key.apiKey)
       window.location.assign("/cloud")
     } catch (err) {
@@ -109,11 +96,10 @@ export default function Login({ theme, toggle, go }: PageProps) {
       // An expired or exhausted challenge cannot succeed on retry.
       // Drop it and return to the password step with the reason.
       if (
-        challengeToken &&
+        mfaPending &&
         /expir|challenge|too many|attempt/i.test(message)
       ) {
-        clearChallenge()
-        setChallengeToken("")
+        setMfaPending(false)
         setMfaCode("")
         autoSubmitted.current = ""
       }
@@ -151,7 +137,7 @@ export default function Login({ theme, toggle, go }: PageProps) {
           </button>
         </p>
         <form ref={formRef} onSubmit={submit}>
-          {challengeToken ? (
+          {mfaPending ? (
             <p className="auth-mfa-account" role="status">
               Password accepted for <b>{email}</b>. Enter your two factor
               code to finish signing in.
@@ -190,7 +176,7 @@ export default function Login({ theme, toggle, go }: PageProps) {
               </button>
             </>
           )}
-          {challengeToken ? (
+          {mfaPending ? (
             <label>
               <span>TWO FACTOR CODE</span>
               <input
@@ -209,15 +195,14 @@ export default function Login({ theme, toggle, go }: PageProps) {
           ) : null}
           <Feedback message={error} kind="error" />
           <button className={`btn${busy ? " micro-progress" : ""}`} type="submit" disabled={busy}>
-            {busy ? (challengeToken ? "VERIFYING…" : "LOGGING IN…") : challengeToken ? "VERIFY CODE" : "LOG IN"} <Icon name="arrow" />
+            {busy ? (mfaPending ? "VERIFYING…" : "LOGGING IN…") : mfaPending ? "VERIFY CODE" : "LOG IN"} <Icon name="arrow" />
           </button>
-          {challengeToken ? (
+          {mfaPending ? (
             <button
               type="button"
               className="auth-inline-link auth-start-again"
               onClick={() => {
-                clearChallenge()
-                setChallengeToken("")
+                setMfaPending(false)
                 setMfaCode("")
                 setPassword("")
                 setError("")
@@ -239,7 +224,7 @@ export default function Login({ theme, toggle, go }: PageProps) {
             Reset it by email
           </button>
         </p>
-        <small>{challengeToken
+        <small>{mfaPending
           ? "Password accepted. Enter the code from your authenticator app, or one recovery code. This attempt expires in 10 minutes."
           : "Log in rotates one dashboard session for this browser. It never creates an API key."}</small>
       </section>

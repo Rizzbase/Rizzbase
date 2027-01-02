@@ -21,26 +21,21 @@ const BASE = (process.env.SMOKE_BASE_URL ?? "http://127.0.0.1:8787").replace(
 
 let failures = 0;
 
-// Failure details are built only from safe fields: HTTP status codes,
-// server error codes, key names and static labels. Response bodies, the
-// test email, the test password and issued API keys never enter a detail
-// string, so nothing this script prints can carry a credential. There is
-// deliberately no masking helper: a value that must not be printed is
-// kept out of the output path entirely instead of being rewritten on
-// its way to the log.
-function check(label, condition, detail = "") {
+// Output is built only from static labels and numeric HTTP status
+// codes. Response bodies, the test email, the test password, issued
+// API keys, key names and header values never enter the output path,
+// so nothing this script prints can carry a credential. There is
+// deliberately no detail string and no masking helper: a value that
+// must not be printed is kept out entirely instead of being rewritten
+// on its way to the log.
+function check(label, condition, status) {
   if (condition) {
     console.log(`PASS  ${label}`);
   } else {
     failures += 1;
-    console.log(`FAIL  ${label}${detail ? ` — ${detail}` : ""}`);
+    const safeStatus = Number.isInteger(status) ? status : 0;
+    console.log(`FAIL  ${label} — status ${safeStatus}`);
   }
-}
-
-// The one detail shape for a failed call: status plus the server error
-// code, both safe to print.
-function errDetail(result) {
-  return `status ${result.status}, error code ${result.body?.error?.code ?? "none"}`;
 }
 
 async function call(method, path, { key, body, headers } = {}) {
@@ -80,11 +75,11 @@ const signupMs = performance.now() - signupStart;
 console.log(
   `INFO  sign up (one PBKDF2 hash at production cost) took ${signupMs.toFixed(0)} ms`
 );
-check("sign up answers 201", signup.status === 201, `got ${signup.status}`);
+check("sign up answers 201", signup.status === 201, signup.status);
 check(
   "sign up returns the user",
   signup.body?.user?.email === email,
-  errDetail(signup)
+  signup.status
 );
 const defaultKey = signup.body?.key?.apiKey;
 check(
@@ -92,7 +87,7 @@ check(
   signup.body?.key?.name === "Default" &&
     typeof defaultKey === "string" &&
     defaultKey.startsWith("rzb_"),
-  `key name: ${signup.body?.key?.name}, key issued: ${typeof defaultKey === "string"}`
+  signup.status
 );
 
 // --- The returned key works -------------------------------------------------
@@ -100,14 +95,14 @@ const projects = await call("GET", "/projects", { key: defaultKey });
 check(
   "sign up key lists projects",
   projects.status === 200 && Array.isArray(projects.body?.projects),
-  `got ${projects.status}`
+  projects.status
 );
 
 const created = await call("POST", "/projects", {
   key: defaultKey,
   body: { name: "Smoke Project" },
 });
-check("key creates a project", created.status === 201, `got ${created.status}`);
+check("key creates a project", created.status === 201, created.status);
 
 // --- Duplicate sign up -------------------------------------------------------
 const duplicate = await call("POST", "/auth/signup", {
@@ -117,7 +112,7 @@ check(
   "duplicate sign up answers 409 EMAIL_ALREADY_REGISTERED",
   duplicate.status === 409 &&
     duplicate.body?.error?.code === "EMAIL_ALREADY_REGISTERED",
-  `got ${errDetail(duplicate)}`
+  duplicate.status
 );
 
 // --- Bad input ----------------------------------------------------------------
@@ -127,40 +122,40 @@ const badSignup = await call("POST", "/auth/signup", {
 check(
   "bad sign up input answers 400 VALIDATION_FAILED",
   badSignup.status === 400 && badSignup.body?.error?.code === "VALIDATION_FAILED",
-  `got ${errDetail(badSignup)}`
+  badSignup.status
 );
 
 // --- Log in rotates the Dashboard key -----------------------------------------
 const login1 = await call("POST", "/auth/login", { body: { email, password } });
-check("log in answers 200", login1.status === 200, `got ${login1.status}`);
+check("log in answers 200", login1.status === 200, login1.status);
 const dashKey1 = login1.body?.key?.apiKey;
 check(
   "log in returns a key named Dashboard",
   login1.body?.key?.name === "Dashboard" && typeof dashKey1 === "string",
-  `key name: ${login1.body?.key?.name}, key issued: ${typeof dashKey1 === "string"}`
+  login1.status
 );
 
 const login2 = await call("POST", "/auth/login", { body: { email, password } });
 const dashKey2 = login2.body?.key?.apiKey;
-check("second log in answers 200", login2.status === 200, `got ${login2.status}`);
+check("second log in answers 200", login2.status === 200, login2.status);
 
 const oldDash = await call("GET", "/projects", { key: dashKey1 });
 check(
   "first Dashboard key is revoked by the second log in",
   oldDash.status === 401,
-  `got ${oldDash.status}`
+  oldDash.status
 );
 const newDash = await call("GET", "/projects", { key: dashKey2 });
 check(
   "second Dashboard key works",
   newDash.status === 200,
-  `got ${newDash.status}`
+  newDash.status
 );
 const defaultStill = await call("GET", "/projects", { key: defaultKey });
 check(
   "Default key from sign up still works after log ins",
   defaultStill.status === 200,
-  `got ${defaultStill.status}`
+  defaultStill.status
 );
 
 // --- Credential failures are indistinguishable ---------------------------------
@@ -174,13 +169,13 @@ check(
   "wrong password answers 401 INVALID_CREDENTIALS",
   wrongPassword.status === 401 &&
     wrongPassword.body?.error?.code === "INVALID_CREDENTIALS",
-  `got ${errDetail(wrongPassword)}`
+  wrongPassword.status
 );
 check(
   "unknown email answers the identical 401 body",
   unknownEmail.status === 401 &&
     JSON.stringify(unknownEmail.body) === JSON.stringify(wrongPassword.body),
-  `got ${errDetail(unknownEmail)}`
+  unknownEmail.status
 );
 
 // --- Key list carries no hash material ------------------------------------------
@@ -191,7 +186,7 @@ check(
   keyList.status === 200 &&
     keyNames.includes("Default") &&
     keyNames.includes("Dashboard"),
-  `got ${keyList.status}, keys listed: ${keyNames.join(", ") || "none"}`
+  keyList.status
 );
 check(
   "GET /keys returns no hash or plain key material",
@@ -199,7 +194,7 @@ check(
     !keyList.text.includes("key_hash") &&
     !keyList.text.includes("keyHash") &&
     !keyList.text.includes("rzb_"),
-  `got ${keyList.status}`
+  keyList.status
 );
 
 // --- Usage matches the projects ---------------------------------------------------
@@ -211,7 +206,7 @@ check(
     usage.body?.projectLimit === 3 &&
     usage.body?.storageBytes === 0 &&
     usage.body?.storageLimitBytes === 100 * 1024 * 1024,
-  `got ${usage.status}, projects ${usage.body?.projectCount ?? "unknown"}, storage bytes ${usage.body?.storageBytes ?? "unknown"}`
+  usage.status
 );
 
 // --- CORS ----------------------------------------------------------------------------
@@ -231,7 +226,7 @@ check(
     (preflight.headers.get("access-control-allow-headers") ?? "").includes(
       "X-Api-Key"
     ),
-  `got ${preflight.status}`
+  preflight.status
 );
 
 const healthCors = await call("GET", "/health", {
@@ -243,7 +238,7 @@ check(
     "https://rizzbase.tech" &&
     healthCors.headers.get("access-control-expose-headers") ===
       "X-Project-Version",
-  `allow-origin: ${healthCors.headers.get("access-control-allow-origin")}`
+  healthCors.status
 );
 
 const healthBlocked = await call("GET", "/health", {
@@ -252,12 +247,12 @@ const healthBlocked = await call("GET", "/health", {
 check(
   "a disallowed origin gets no CORS headers",
   healthBlocked.headers.get("access-control-allow-origin") === null,
-  `allow-origin: ${healthBlocked.headers.get("access-control-allow-origin")}`
+  healthBlocked.status
 );
 
 console.log(
   failures === 0
-    ? `\nAll smoke checks passed against ${BASE}.`
-    : `\n${failures} smoke check(s) failed against ${BASE}.`
+    ? "\nAll smoke checks passed."
+    : `\n${failures} smoke check(s) failed.`
 );
 process.exit(failures === 0 ? 0 : 1);
