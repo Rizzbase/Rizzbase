@@ -7,6 +7,7 @@ import HeroEnhancement from "../components/HeroEnhancement"
 import { MotionShowcase } from "../components/MotionEffects"
 import "../peak.css"
 import "../hero-3d.css"
+import { docs, renderDocMarkdown } from "../docs"
 
 export default function GlassSite() {
   const ref = useRef<HTMLDivElement>(null)
@@ -38,6 +39,12 @@ export default function GlassSite() {
       // even if an interaction script fails.
     }
     setupReadGraph(ref.current, cleanups)
+    // Canonical markdown wins over embedded doc copy. This keeps CLI,
+    // Python, Go, installation, Events, format, and limits truthful.
+    docs.forEach((doc) => {
+      const article = ref.current?.querySelector<HTMLElement>(`[data-doc="${doc.slug}"] .doc-body, [data-doc="${doc.slug}"] article, [data-doc="${doc.slug}"]`)
+      if (article) article.innerHTML = renderDocMarkdown(doc.markdown)
+    })
     const hero = ref.current?.querySelector<HTMLElement>(".hero")
     const heroNote = hero?.querySelector(".hero-note")
     if (hero && heroNote?.parentElement === hero) {
@@ -55,7 +62,9 @@ export default function GlassSite() {
     if (why && why.parentElement) {
       const host = document.createElement("div")
       host.id = "peak-host"
-      why.parentElement.insertBefore(host, why)
+      const heroEl = ref.current?.querySelector(".hero")
+      if (heroEl) heroEl.appendChild(host)
+      else why.parentElement.insertBefore(host, why)
       setMount(host)
       const motionHost = document.createElement("div")
       motionHost.id = "motion-showcase-host"

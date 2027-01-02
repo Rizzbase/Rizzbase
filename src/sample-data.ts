@@ -1,9 +1,9 @@
 export const lobbies = [
-  { name: "hot-girl-deploy" },
-  { name: "no-bugs-allowed" },
-  { name: "ship-it-bestie" },
+  { name: "release-notes" },
+  { name: "quality-checks" },
+  { name: "support-desk" },
   { name: "main-character-api" },
-  { name: "delulu-is-solulu" },
+  { name: "field-sales" },
   { name: "touch-grass-prod" },
 ]
 

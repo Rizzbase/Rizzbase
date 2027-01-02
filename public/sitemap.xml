@@ -99,4 +99,19 @@
     <loc>https://www.rizzbase.tech/encrypted-local-database/</loc>
     <lastmod>2026-12-31</lastmod>
   </url>
+  <url><loc>https://www.rizzbase.tech/studio</loc></url>
+  <url><loc>https://www.rizzbase.tech/terms/</loc></url>
+  <url><loc>https://www.rizzbase.tech/refunds/</loc></url>
+  <url><loc>https://www.rizzbase.tech/docs/installation</loc></url>
+  <url><loc>https://www.rizzbase.tech/docs/studio</loc></url>
+  <url><loc>https://www.rizzbase.tech/docs/cli</loc></url>
+  <url><loc>https://www.rizzbase.tech/docs/go-sdk</loc></url>
+  <url><loc>https://www.rizzbase.tech/docs/node-sdk</loc></url>
+  <url><loc>https://www.rizzbase.tech/docs/python-sdk</loc></url>
+  <url><loc>https://www.rizzbase.tech/docs/events</loc></url>
+  <url><loc>https://www.rizzbase.tech/docs/format-v1</loc></url>
+  <url><loc>https://www.rizzbase.tech/docs/format-v2</loc></url>
+  <url><loc>https://www.rizzbase.tech/docs/project-scaling</loc></url>
+  <url><loc>https://www.rizzbase.tech/docs/sdks</loc></url>
+  <url><loc>https://www.rizzbase.tech/docs/security</loc></url>
 </urlset>

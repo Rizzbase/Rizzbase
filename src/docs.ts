@@ -143,3 +143,7 @@ marked.setOptions({ gfm: true, breaks: false });
 export function renderDoc(markdown: string): string {
   return marked.parse(markdown, { async: false }) as string;
 }
+
+export function renderDocMarkdown(markdown: string): string {
+  return marked.parse(markdown) as string
+}

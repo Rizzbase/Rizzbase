@@ -49,7 +49,7 @@ function MiniDashboard({ go }: { go: Go }) {
           ))}
         </div>
         <div className="code-strip">
-          <span>await db</span>.createYap(lobby.id, <b>"welcome"</b>, data);
+          <span>await db</span>.appendEvent(<b>"welcome"</b>, data, <b>"app"</b>);
         </div>
       </div>
     </div>

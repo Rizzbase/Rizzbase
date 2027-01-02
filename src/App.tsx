@@ -9,6 +9,26 @@ const DOC_SLUGS = [
   "python-sdk", "events", "format-v1", "format-v2", "project-scaling",
   "benchmarks", "sdks", "security",
 ]
+
+const ROUTE_META: Record<string, { title: string; description: string; path: string }> = {
+  home: { title: "Rizzbase | Build your backend. Own your database.", description: "Local encrypted document database. One V1 file capped at 64 MiB after encoding, V2 preview for larger projects, many SDKs plus Studio.", path: "/" },
+  studio: { title: "Rizzbase Studio Preview", description: "Preview Rizzbase Studio, the desktop companion for encrypted local projects.", path: "/studio" },
+  compare: { title: "Rizzbase Compared With SQLite and SQLCipher", description: "Honest comparison of Rizzbase, SQLite, and SQLCipher.", path: "/compare" },
+  pricing: { title: "Rizzbase Pricing", description: "Free local engine, SDKs and Studio. Cloud free account open now, Pro $5 monthly, Nigeria Pro ₦7,500 for 30 days.", path: "/pricing" },
+  signup: { title: "Create Rizzbase Cloud Account", description: "Free Rizzbase Cloud account with 3 projects and 100 MB encrypted storage.", path: "/signup" },
+  login: { title: "Sign in to Rizzbase Cloud", description: "Sign in to Rizzbase Cloud.", path: "/login" },
+}
+function applyRouteMeta(page: string, docSlug?: string) {
+  const meta = docSlug ? { title: `Rizzbase Docs: ${docSlug}`, description: `Rizzbase ${docSlug} guide.`, path: `/docs/${docSlug}` } : ROUTE_META[page]
+  if (!meta) return
+  document.title = meta.title
+  const set = (selector: string, attr: string, value: string) => { const el = document.head.querySelector(selector); if (el) el.setAttribute(attr, value) }
+  set('meta[name="description"]', 'content', meta.description)
+  set('link[rel="canonical"]', 'href', `https://www.rizzbase.tech${meta.path}`)
+  set('meta[property="og:title"]', 'content', meta.title)
+  set('meta[property="og:description"]', 'content', meta.description)
+  set('meta[property="og:url"]', 'content', `https://www.rizzbase.tech${meta.path}`)
+}
 import type { CloudSection } from "./pages/CloudDashboard"
 import { MotionLayer } from "./components/MotionEffects"
 
@@ -93,12 +113,12 @@ export default function App() {
       "admin-accept",
     ].includes(root)
       ? root
-      : "home"
+      : "notfound"
   }
   const getDocSlug = (): string => {
     const parts = routePath().replace(/^\//, "").split("/")
     const slug = parts[1] ?? ""
-    return DOC_SLUGS.includes(slug) ? slug : "overview"
+    return DOC_SLUGS.includes(slug) ? slug : "notfound"
   }
   const getCloudView = (): string => {
     const parts = routePath().replace(/^\//, "").split("/")
@@ -112,7 +132,7 @@ export default function App() {
   const [routeLoading, setRouteLoading] = useState(false)
   const routeTimer = useRef<number | undefined>(undefined)
   const lastHash = useRef(window.location.pathname)
-  const [, setDocSlug] = useState<string>(getDocSlug)
+  const [docSlug, setDocSlug] = useState<string>(getDocSlug)
   const [cloudView, setCloudView] = useState<string>(getCloudView)
   const [theme, setTheme] = useState<Theme>(() => {
     const pref = localStorage.getItem("rizzbase-theme")
@@ -194,12 +214,14 @@ export default function App() {
       verify: "Verify email", "reset-password": "Reset password",
       admin: "Admin portal", "admin-accept": "Accept admin invite",
     }
-    document.title = page === "cloud"
+    if (page === "privacy") { window.location.replace("/privacy/"); return }
+    applyRouteMeta(page, page === "docs" ? docSlug : undefined)
+    document.title = page === "notfound" || docSlug === "notfound" ? "Page not found | Rizzbase" : page === "cloud"
       ? `${cloudTitles[cloudView] ?? "Cloud"} | Rizzbase Cloud`
       : titles[page]
         ? `${titles[page]} | Rizzbase Cloud`
         : "Rizzbase | Local Encrypted Document Database SDKs"
-  }, [page, cloudView])
+  }, [page, cloudView, docSlug])
 
   const go = (next: Page) => {
     window.history.pushState(null, "", next === "docs" ? "/docs/overview" : `/${next}`)
@@ -260,6 +282,7 @@ export default function App() {
       ) : (
         <Cloud theme={theme} toggle={toggle} go={go} />
       )
+  else if (page === "notfound" || docSlug === "notfound") content = (<main className="auth-page"><section className="auth-card"><div className="auth-badge">404</div><h1>Page not found.</h1><p>That route does not exist. Check the address or start from the homepage.</p><a className="btn" href="/">Go home</a></section></main>)
   else if (isPublic) content = <GlassSite />
   else content = <Landing theme={theme} toggle={toggle} go={go} />
 

@@ -1477,3 +1477,10 @@ html[data-theme="dark"] .cloud-menu { background-color: rgba(10, 18, 15, 0.95); 
   .cloud-rail-group { margin-bottom: 8px; }
   .cloud-rail-toggle { width: 44px; height: 44px; }
 }
+
+/* Audit truth and contrast pass 2027 01 02 */
+:root{--accent:#05685F;--accent-deep:#04554E}
+.glass-site footer{padding-bottom:118px}
+.language-switcher{max-width:calc(100vw - 24px)}
+@media(max-width:760px){.offline-banner{bottom:82px!important}.glass-site footer{padding-bottom:132px}}
+#peak-host{margin-top:28px}

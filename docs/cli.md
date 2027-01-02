@@ -9,8 +9,8 @@ The `rizzbase` executable is the whole database. SDKs are thin wrappers around i
 rizzbase < request.json
 ```
 - `rizzbase --version` writes one JSON object and exits 0 without reading stdin:
-  `{"version":"dev","projectFormatVersion":2}`. `version` is injected at
-  build time and defaults to `dev`; `projectFormatVersion` is the highest
+  `{"version":"1.4.0","projectFormatVersion":2}`. `version` is injected at
+  build time and defaults to `1.4.0`; `projectFormatVersion` is the highest
   project format supported by that engine.
 - `rizzbase --help` prints usage. Other extra argv is an error (exit 2).
 - Reads **one** JSON object from stdin (max 64 KiB), writes **one** JSON object to stdout.
@@ -234,3 +234,10 @@ for the recommended procedure.
 - `doctor` reports whether a lock owner is active, stale, or unknown and never removes a lock. Malformed metadata and locks on another host are unknown, not stale; unknown locks are never recovered automatically.
 - Writes are atomic rename after full sync; the old file stays intact until publish.
 - The supported engine/project-format matrix and local-only locking scope are documented in the [SDK overview](./sdks.md) and [concurrency contract](./concurrency.md).
+
+
+## Session mode
+
+`rizzbase session` reads newline delimited JSON requests on stdin and writes one JSON response per line. Use it for repeated operations in one unlocked process. One shot mode remains `rizzbase` with one JSON request on stdin. There are no `create`, `info`, `doctor`, `export`, or `events tail` subcommands; those names are JSON operations where supported, and export is handled by SDKs.
+
+Additional operation groups in engine 1.4.0 include sync, Events (`event.append`, `event.list`, `event.query`), relation schema, aggregate, join, and time series operations. See the SDK docs for typed wrappers.

@@ -42,7 +42,7 @@ documents = (
     .execute()
 )
 page = db.query_collection(collection["id"]).limit(10).execute_page()
-# Pass page["nextCursor"] to .cursor(next_cursor) for the next page.
+# Pass page["nextCursor"] to .after(next_cursor) for the next page.
 ```
 
 For SDK binary selection and compatibility requirements, see the
