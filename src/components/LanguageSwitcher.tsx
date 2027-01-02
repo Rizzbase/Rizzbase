@@ -234,9 +234,9 @@ export default function LanguageSwitcher() {
         }
         .rizz-language-switcher option { color: #102018; }
         @media (max-width: 640px) {
-          .rizz-language-switcher { padding: 6px 8px; }
+          .rizz-language-switcher { padding: 4px 6px; right: 10px; bottom: 10px; opacity: .94; }
           .rizz-language-switcher .rizz-language-label { display: none; }
-          .rizz-language-switcher select { max-width: 116px; }
+          .rizz-language-switcher select { max-width: 92px; min-height: 32px; font-size: 12px; padding: 4px 6px; }
         }
         @media (prefers-reduced-motion: reduce) {
           .rizz-language-switcher { backdrop-filter: none; }

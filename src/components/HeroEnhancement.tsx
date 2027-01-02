@@ -108,11 +108,11 @@ export default function HeroEnhancement() {
       <img
         className="mascot-img"
         src="/mascot-hero.svg"
-        srcSet="/mascot-hero-720.svg 720w, /mascot-hero.svg 1093w"
+        srcSet="/mascot-hero-720.svg 640w, /mascot-hero.svg 1000w"
         sizes="(max-width: 640px) 78vw, 520px"
         alt=""
-        width={1093}
-        height={1300}
+        width={949}
+        height={1037}
         fetchPriority="high"
       />
       <div className="mascot-floor" aria-hidden="true" />

@@ -181,3 +181,10 @@ html.lite .sync-packet{animation-duration:9s}
   .walking-mascot img{animation:none!important}
   .walking-mascot-chip{display:none}
 }
+
+/* Phone walker: small, no chip over text */
+@media (max-width:760px){
+  .walking-mascot{width:42px;height:46px;bottom:84px}
+  .walking-mascot img{width:42px;height:46px}
+  .walking-mascot-chip{display:none}
+}
