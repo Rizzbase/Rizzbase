@@ -133,7 +133,6 @@ export interface CloudAuthResult {
 
 export interface CloudMfaChallenge {
   mfaRequired: true
-  challengeToken: string
 }
 
 export interface CloudMfaStatus {
@@ -275,15 +274,23 @@ export async function login(
   })
 }
 
-export async function loginMfa(
-  challengeToken: string,
-  code: string,
-): Promise<CloudAuthResult> {
+// The challenge token lives in an httpOnly cookie set by the login
+// call. Page script sends only the code, so no credential is ever
+// held or stored by the browser tab.
+export async function loginMfa(code: string): Promise<CloudAuthResult> {
   return request<CloudAuthResult>("/auth/mfa/login", {
     method: "POST",
-    body: { challengeToken, code },
+    body: { code },
     auth: false,
   })
+}
+
+export async function getMfaChallengeStatus(): Promise<{
+  pending: boolean
+  email?: string
+  expiresAt?: string
+}> {
+  return request("/auth/mfa/challenge", { auth: false })
 }
 
 export async function getMfaStatus(): Promise<CloudMfaStatus> {

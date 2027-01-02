@@ -151,7 +151,7 @@ function fakeEnv() {
   };
 }
 
-function call(env, method, path, body, apiKey) {
+function call(env, method, path, body, apiKey, cookie) {
   return worker.fetch(
     new Request(`https://api.rizzbase.tech${path}`, {
       method,
@@ -159,6 +159,7 @@ function call(env, method, path, body, apiKey) {
       headers: {
         "content-type": "application/json",
         ...(apiKey ? { "X-Api-Key": apiKey } : {}),
+        ...(cookie ? { Cookie: cookie } : {}),
       },
     }),
     env,
@@ -234,19 +235,32 @@ test("enroll, confirm, login challenge, replay guard, recovery and disable", asy
   const loginBody = await login.json();
   assert.equal(loginBody.mfaRequired, true);
   assert.equal(loginBody.key, undefined);
+  // The challenge token never reaches page script: it rides only in
+  // an httpOnly cookie scoped to the MFA routes.
+  assert.equal(loginBody.challengeToken, undefined);
+  const challengeCookie = login.headers.get("set-cookie") ?? "";
+  assert.match(challengeCookie, /^rzb_mfa_challenge=/);
+  assert.match(challengeCookie, /HttpOnly/);
+  assert.match(challengeCookie, /Path=\/auth\/mfa/);
+  const cookiePair = challengeCookie.split(";")[0];
+
+  // Resume check answers pending plus email, never the token.
+  const resume = await call(env, "GET", "/auth/mfa/challenge", null, null, cookiePair);
+  assert.equal(resume.status, 200);
+  const resumeBody = await resume.json();
+  assert.equal(resumeBody.pending, true);
+  assert.equal(resumeBody.email, "paul@example.com");
+  assert.equal(resumeBody.challengeToken, undefined);
+  const noCookie = await (await call(env, "GET", "/auth/mfa/challenge")).json();
+  assert.equal(noCookie.pending, false);
 
   // The confirm code cannot be replayed for login.
-  const replay = await call(env, "POST", "/auth/mfa/login", {
-    challengeToken: loginBody.challengeToken,
-    code,
-  });
+  const replay = await call(env, "POST", "/auth/mfa/login", { code }, null, cookiePair);
   assert.equal(replay.status, 401);
 
   // A recovery code finishes sign in, once.
-  const recovered = await call(env, "POST", "/auth/mfa/login", {
-    challengeToken: loginBody.challengeToken,
-    code: confirmBody.recoveryCodes[0],
-  });
+  const recovered = await call(env, "POST", "/auth/mfa/login",
+    { code: confirmBody.recoveryCodes[0] }, null, cookiePair);
   assert.equal(recovered.status, 200);
   const recoveredBody = await recovered.json();
   assert.match(recoveredBody.key.apiKey, /^rzb_sess_/);
@@ -255,19 +269,16 @@ test("enroll, confirm, login challenge, replay guard, recovery and disable", asy
     email: "paul@example.com",
     password: "correct horse battery",
   });
-  const challenge2 = (await login2.json()).challengeToken;
-  const reuse = await call(env, "POST", "/auth/mfa/login", {
-    challengeToken: challenge2,
-    code: confirmBody.recoveryCodes[0],
-  });
+  assert.equal((await login2.clone().json()).challengeToken, undefined);
+  const cookie2 = (login2.headers.get("set-cookie") ?? "").split(";")[0];
+  const reuse = await call(env, "POST", "/auth/mfa/login",
+    { code: confirmBody.recoveryCodes[0] }, null, cookie2);
   assert.equal(reuse.status, 401);
 
   // Fresh TOTP code finishes sign in.
   const freshCode = await totpCode(secretBytes, step + 1);
-  const totpLogin = await call(env, "POST", "/auth/mfa/login", {
-    challengeToken: challenge2,
-    code: freshCode,
-  });
+  const totpLogin = await call(env, "POST", "/auth/mfa/login",
+    { code: freshCode }, null, cookie2);
   assert.equal(totpLogin.status, 200);
   const session2 = (await totpLogin.json()).key.apiKey;
 

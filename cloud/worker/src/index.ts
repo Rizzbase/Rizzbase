@@ -4179,6 +4179,33 @@ function withSessionCookie(response: Response, token: string): Response {
   return stamped;
 }
 
+// The MFA challenge token never reaches page script. It rides in an
+// httpOnly cookie scoped to the MFA routes for its ten minute life, so
+// tab reloads and authenticator app switches resume the code step
+// without any credential resting in web storage.
+const MFA_CHALLENGE_COOKIE = "rzb_mfa_challenge";
+
+function mfaChallengeCookie(token: string): string {
+  return `${MFA_CHALLENGE_COOKIE}=${encodeURIComponent(token)}; HttpOnly; Secure; SameSite=Lax; Path=/auth/mfa; Max-Age=${10 * 60}`;
+}
+
+function clearMfaChallengeCookie(response: Response): Response {
+  const stamped = new Response(response.body, response);
+  stamped.headers.append("Set-Cookie",
+    `${MFA_CHALLENGE_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/auth/mfa; Max-Age=0`);
+  return stamped;
+}
+
+function readMfaChallengeCookie(request: Request): string | null {
+  const raw = (request.headers.get("Cookie") ?? "")
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${MFA_CHALLENGE_COOKIE}=`))
+    ?.slice(MFA_CHALLENGE_COOKIE.length + 1);
+  if (!raw) return null;
+  try { return decodeURIComponent(raw); } catch { return null; }
+}
+
 async function issueSession(env: Env, userId: string) {
   await env.DB.prepare(
     "UPDATE sessions SET revoked_at = datetime('now') WHERE user_id = ? AND revoked_at IS NULL"
@@ -4260,7 +4287,12 @@ async function login(
         "Two factor sign in is not configured on the server right now. Try again later.");
     }
     const challengeToken = await issueMfaChallenge(env, row.id);
-    return json({ mfaRequired: true, challengeToken });
+    const stamped = new Response(
+      JSON.stringify({ mfaRequired: true }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+    stamped.headers.append("Set-Cookie", mfaChallengeCookie(challengeToken));
+    return stamped;
   }
   // One live dashboard session per account. Login rotates the session
   // token and creates no API key, so the keys list only ever holds keys
@@ -4512,6 +4544,30 @@ async function mfaConfirm(
   return json({ ok: true, enabled: true, recoveryCodes });
 }
 
+// Lets the login page resume the code step after a tab reload without
+// holding the token: the cookie proves a live challenge, and only the
+// account email comes back for display.
+async function mfaChallengeStatus(
+  request: Request, env: Env, _params: Record<string, string>, _auth: AuthContext | null
+): Promise<Response> {
+  const challengeToken = readMfaChallengeCookie(request);
+  if (!challengeToken) return json({ pending: false });
+  const challenge = await env.DB.prepare(
+    "SELECT user_id, attempts, expires_at, used_at FROM mfa_challenges WHERE token_hash = ?"
+  ).bind(await hashApiKey(challengeToken))
+    .first<{ user_id: string; attempts: number; expires_at: string; used_at: string | null }>()
+    .catch(() => null);
+  if (!challenge || challenge.used_at ||
+      challenge.expires_at <= new Date().toISOString() ||
+      challenge.attempts >= 5) {
+    return clearMfaChallengeCookie(json({ pending: false }));
+  }
+  const user = await env.DB.prepare(
+    "SELECT email FROM users WHERE id = ?"
+  ).bind(challenge.user_id).first<{ email: string }>().catch(() => null);
+  return json({ pending: true, email: user?.email ?? "", expiresAt: challenge.expires_at });
+}
+
 async function mfaLogin(
   request: Request, env: Env, _params: Record<string, string>, _auth: AuthContext | null
 ): Promise<Response> {
@@ -4519,8 +4575,10 @@ async function mfaLogin(
     return rateLimited();
   }
   const body = await readJsonBody(request);
-  const challengeToken =
-    body && typeof body.challengeToken === "string" ? body.challengeToken : null;
+  // Cookie first: current clients never hold the token. The body form
+  // stays for older clients that still send it explicitly.
+  const challengeToken = readMfaChallengeCookie(request) ??
+    (body && typeof body.challengeToken === "string" ? body.challengeToken : null);
   const invalid = () => jsonError(401, "MFA_CODE_INVALID",
     "That code did not match, or the sign in attempt expired. Sign in again.");
   if (!challengeToken) return invalid();
@@ -4554,7 +4612,9 @@ async function mfaLogin(
   if (!user) return invalid();
   const key = await issueSession(env, user.id);
   await audit(env, null, user.id, "mfa.login_verified", null, null);
-  return withSessionCookie(json({ user: userJson(user), key, session: key }), key.apiKey);
+  return clearMfaChallengeCookie(
+    withSessionCookie(json({ user: userJson(user), key, session: key }), key.apiKey)
+  );
 }
 
 async function mfaDisable(
@@ -10588,6 +10648,7 @@ const routes: Route[] = [
   { method: "POST", segments: ["auth", "mfa", "enroll"], requiresAuth: true, handler: mfaEnroll },
   { method: "POST", segments: ["auth", "mfa", "confirm"], requiresAuth: true, handler: mfaConfirm },
   { method: "POST", segments: ["auth", "mfa", "login"], requiresAuth: false, handler: mfaLogin },
+  { method: "GET", segments: ["auth", "mfa", "challenge"], requiresAuth: false, handler: mfaChallengeStatus },
   { method: "POST", segments: ["auth", "mfa", "disable"], requiresAuth: true, handler: mfaDisable },
   { method: "POST", segments: ["auth", "mfa", "recovery", "regenerate"], requiresAuth: true, handler: mfaRegenerateRecovery },
   { method: "GET", segments: ["billing", "status"], requiresAuth: true, handler: billingStatus },
