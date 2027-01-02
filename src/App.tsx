@@ -91,6 +91,7 @@ export default function App() {
   const getPage = (): Page => {
     const parts = routePath().replace(/^\//, "").split("/")
     if (parts[0] === "admin" && parts[1] === "accept") return "admin-accept"
+    if (!parts[0] || parts[0] === "index.html") return "home"
     const root = parts[0] as Page
     return [
       "home",
@@ -117,7 +118,9 @@ export default function App() {
   }
   const getDocSlug = (): string => {
     const parts = routePath().replace(/^\//, "").split("/")
+    if (parts[0] !== "docs") return "overview"
     const slug = parts[1] ?? ""
+    if (!slug) return "overview"
     return DOC_SLUGS.includes(slug) ? slug : "notfound"
   }
   const getCloudView = (): string => {
@@ -224,7 +227,7 @@ export default function App() {
   }, [page, cloudView, docSlug])
 
   const go = (next: Page) => {
-    window.history.pushState(null, "", next === "docs" ? "/docs/overview" : `/${next}`)
+    window.history.pushState(null, "", next === "home" ? "/" : next === "docs" ? "/docs/overview" : `/${next}`)
     setPage(next)
     if (next === "docs") setDocSlug("overview")
     if (next === "cloud") setCloudView("main")
