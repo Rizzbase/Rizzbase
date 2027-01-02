@@ -5,10 +5,6 @@
       "destination": "/og-image.png"
     },
     {
-      "source": "/home",
-      "destination": "/index.html"
-    },
-    {
       "source": "/studio",
       "destination": "/studio/index.html"
     },
@@ -182,6 +178,201 @@
     }
   ],
   "redirects": [
+    {
+      "source": "/home",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/home/",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/homepage",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/homepage/",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/index",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/default.htm",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/default.html",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/index.htm",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/index.html",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/main",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/main/",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/landing",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/landing/",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/docs/",
+      "destination": "/docs/overview",
+      "permanent": true
+    },
+    {
+      "source": "/docs",
+      "destination": "/docs/overview",
+      "permanent": true
+    },
+    {
+      "source": "/login/",
+      "destination": "/login",
+      "permanent": true
+    },
+    {
+      "source": "/signup/",
+      "destination": "/signup",
+      "permanent": true
+    },
+    {
+      "source": "/verify/",
+      "destination": "/verify",
+      "permanent": true
+    },
+    {
+      "source": "/reset-password/",
+      "destination": "/reset-password",
+      "permanent": true
+    },
+    {
+      "source": "/cloud/",
+      "destination": "/cloud",
+      "permanent": true
+    },
+    {
+      "source": "/apply/",
+      "destination": "/apply",
+      "permanent": true
+    },
+    {
+      "source": "/admin/",
+      "destination": "/admin",
+      "permanent": true
+    },
+    {
+      "source": "/dashboard/",
+      "destination": "/dashboard",
+      "permanent": true
+    },
+    {
+      "source": "/lobby/",
+      "destination": "/lobby",
+      "permanent": true
+    },
+    {
+      "source": "/editor/",
+      "destination": "/editor",
+      "permanent": true
+    },
+    {
+      "source": "/events/",
+      "destination": "/events",
+      "permanent": true
+    },
+    {
+      "source": "/cloud/keys/",
+      "destination": "/cloud/keys",
+      "permanent": true
+    },
+    {
+      "source": "/cloud/members/",
+      "destination": "/cloud/members",
+      "permanent": true
+    },
+    {
+      "source": "/cloud/users/",
+      "destination": "/cloud/users",
+      "permanent": true
+    },
+    {
+      "source": "/cloud/billing/",
+      "destination": "/cloud/billing",
+      "permanent": true
+    },
+    {
+      "source": "/cloud/data/",
+      "destination": "/cloud/data",
+      "permanent": true
+    },
+    {
+      "source": "/cloud/storage/",
+      "destination": "/cloud/storage",
+      "permanent": true
+    },
+    {
+      "source": "/cloud/realtime/",
+      "destination": "/cloud/realtime",
+      "permanent": true
+    },
+    {
+      "source": "/cloud/rules/",
+      "destination": "/cloud/rules",
+      "permanent": true
+    },
+    {
+      "source": "/cloud/auth/",
+      "destination": "/cloud/auth",
+      "permanent": true
+    },
+    {
+      "source": "/cloud/editor/",
+      "destination": "/cloud/editor",
+      "permanent": true
+    },
+    {
+      "source": "/cloud/migrate/",
+      "destination": "/cloud/migrate",
+      "permanent": true
+    },
+    {
+      "source": "/cloud/usage/",
+      "destination": "/cloud/usage",
+      "permanent": true
+    },
+    {
+      "source": "/cloud/domains/",
+      "destination": "/cloud/domains",
+      "permanent": true
+    },
     {
       "source": "/sdks",
       "destination": "/sdks/",
