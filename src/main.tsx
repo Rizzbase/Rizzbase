@@ -6,6 +6,7 @@ import './index.css'
 import './glass.css'
 import './design-polish.css'
 import './micro-interactions.css'
+import './motion-effects.css'
 
 // Telemetry loads after first paint so it never competes with LCP.
 const Analytics = lazy(() =>
@@ -32,6 +33,7 @@ const liteMode =
   (typeof navigator.hardwareConcurrency === "number" &&
     navigator.hardwareConcurrency <= 4)
 if (liteMode) document.documentElement.classList.add("lite")
+document.documentElement.classList.add("motion-js")
 
 document.addEventListener("visibilitychange", () => {
   document.documentElement.classList.toggle("tab-hidden", document.hidden)
